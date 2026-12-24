@@ -16,20 +16,20 @@ const details = {
   lavanda: {"category":"Suporte","frame":[1773,6,128,128]},
   vitoria: {"category":"Defesa","frame":[1909,6,128,128]},
   bananeira: {"category":"Suporte","frame":[5,142,128,128]},
-  dioneia: {"category":"Ataque","frame":[1942,1480,100,100]},
-  marujo: {"category":"Defesa","frame":[141,142,128,128]},
+  dioneia: {"category":"Ataque","frame":[155,156,100,100]},
+  marujo: {"category":"Defesa","frame":[277,142,128,128]},
   cuspidor: {"category":"Defesa","frame":[413,142,128,128]},
-  mergulhador: {"category":"Ataque","frame":[1229,142,128,128]},
-  geada: {"category":"Defesa","frame":[1637,142,128,128]},
-  roqueiro: {"category":"Suporte","frame":[1365,142,128,128]},
-  bomba: {"category":"Ataque","frame":[821,142,128,128]},
-  apicultor: {"category":"Suporte","frame":[413,278,128,128]},
-  maquinista: {"category":"Ataque","frame":[549,278,128,128]},
-  ferreiro: {"category":"Ataque","frame":[685,278,128,128]},
-  arqueiro: {"category":"Ataque","frame":[821,278,128,128]},
-  medico: {"category":"Suporte","frame":[957,142,128,128]},
-  cartografo: {"category":"Suporte","frame":[957,278,128,128]},
-  ninja: {"category":"Ataque","frame":[1501,142,128,128]}
+  mergulhador: {"category":"Ataque","frame":[549,142,128,128]},
+  geada: {"category":"Defesa","frame":[685,142,128,128]},
+  roqueiro: {"category":"Suporte","frame":[821,142,128,128]},
+  bomba: {"category":"Ataque","frame":[957,142,128,128]},
+  apicultor: {"category":"Suporte","frame":[1093,142,128,128]},
+  maquinista: {"category":"Ataque","frame":[1229,142,128,128]},
+  ferreiro: {"category":"Ataque","frame":[1365,142,128,128]},
+  arqueiro: {"category":"Ataque","frame":[1501,142,128,128]},
+  medico: {"category":"Suporte","frame":[1637,142,128,128]},
+  cartografo: {"category":"Suporte","frame":[1773,142,128,128]},
+  ninja: {"category":"Ataque","frame":[1909,142,128,128]}
 };
 const rules = {
   defesa: "Plante reforços nos vasos e aguente 20 ondas. A cada cinco, um chefe vem atrás do broto.",
@@ -49,10 +49,14 @@ const symbol = id => '<svg aria-hidden="true"><use href="#' + id + '"/></svg>';
 function select(buttons, selected) {
   for (const b of buttons) b.setAttribute('aria-pressed', b === selected);
 }
-function animate(node, name='reveal') {
-  node.classList.remove(name);
-  void node.offsetWidth;
-  node.classList.add(name);
+function animate(node) {
+  if (!node.classList.contains('reveal')) {
+    node.classList.add('reveal');
+  } else {
+    for (const animation of node.getAnimations()) {
+      if (animation.animationName === 'appear') animation.currentTime = 0;
+    }
+  }
 }
 
 const menu = get('#menu');
@@ -70,15 +74,19 @@ document.addEventListener('keydown',e=>{
 });
 const sections = all('main > section');
 const links = all('#nav a');
+let currentSection;
 function markSection(){
   const active = sections.filter(s=>s.getBoundingClientRect().top <= innerHeight * .4).at(-1) || sections[0];
+  if (active === currentSection) return;
+  currentSection = active;
   for(const link of links){
     if(link.hash === '#' + active.id) link.setAttribute('aria-current','location');
     else link.removeAttribute('aria-current');
   }
 }
 window.addEventListener('scroll',markSection,{passive:true});
-markSection();
+window.addEventListener('resize',markSection);
+requestAnimationFrame(markSection);
 const downloads=get('#downloads');
 const systems=all('[data-system]');
 const preferredSystem=/^win/i.test(navigator.userAgentData?.platform || navigator.platform) ? 'windows' : 'linux';
@@ -116,14 +124,16 @@ const scenes = [
 ];
 const hero = get('.hero');
 const reduced=matchMedia('(prefers-reduced-motion: reduce)');
+const canPrepareMedia=()=>!navigator.connection?.saveData && !['slow-2g','2g'].includes(navigator.connection?.effectiveType);
 // Stop decoding outside the visible section, in background tabs and under dialogs.
-function watchSection(section,update){
+function watchSection(section,update,options){
   let visible=false;
   const sync=()=>update(visible && !document.hidden && !get('dialog[open]'));
-  new IntersectionObserver(([entry])=>{
-    visible=entry.isIntersecting;
+  new IntersectionObserver(entries=>{
+    const entry=entries.at(-1);
+    visible=entry.isIntersecting && entry.intersectionRatio >= (options?.threshold ?? 0);
     sync();
-  }).observe(section);
+  },options).observe(section);
   const observer=new MutationObserver(sync);
   for(const dialog of all('dialog'))observer.observe(dialog,{attributes:true,attributeFilter:['open']});
   document.addEventListener('visibilitychange',sync);
@@ -133,6 +143,14 @@ const film=get('#opening');
 const toggleFilm=get('#toggle-film');
 const cinema=get('#cinema');
 let playIntro=!reduced.matches;
+// Give the opening a head start over the gallery. A slow or blocked video
+// must never prevent a visitor from seeing or choosing a character.
+const introReady = new Promise(resolve=>{
+  if(!playIntro || document.hidden || location.hash || scrollY) return resolve();
+  if(canPrepareMedia()) film.preload='auto';
+  const timer=setTimeout(resolve,1100);
+  film.addEventListener('loadeddata',()=>{clearTimeout(timer);resolve()},{once:true});
+});
 function filmControl(){
   const playing=!film.paused;
   toggleFilm.setAttribute('aria-label',t(playing?'Pausar vídeo':film.currentTime?'Continuar vídeo':'Ver vídeo de abertura'));
@@ -182,7 +200,22 @@ get('#expand-film').onclick=()=>{
   trailer.currentTime=0;
   trailer.play().catch(()=>{}); // Native playback controls stay available.
 };
-cinema.onclose=()=>cinema.querySelector('video').pause();
+let resumeCinema=false;
+cinema.onclose=()=>{
+  resumeCinema=false;
+  cinema.querySelector('video').pause();
+};
+document.addEventListener('visibilitychange',()=>{
+  if(!cinema.open) return;
+  const trailer=cinema.querySelector('video');
+  if(document.hidden){
+    resumeCinema=!trailer.paused;
+    trailer.pause();
+  }else if(resumeCinema){
+    resumeCinema=false;
+    trailer.play().catch(()=>{});
+  }
+});
 const sceneKeys = all('.scenes button');
 sceneKeys.forEach((button,index)=>{
   button.onclick=()=>{
@@ -209,9 +242,12 @@ hero.onpointerleave=()=>{
 
 const teamButtons=all('.teams button');
 const group=get('.portraits');
+watchSection(group,near=>{
+  if(near) introReady.then(()=>group.classList.add('ready'));
+},{rootMargin:'320px 0px'});
 const model=get('.illustration');
 const roles={Ataque:'crosshair',Defesa:'shield',Suporte:'heart'};
-const displayActor=characterStage(model);
+const displayActor=characterStage(model,introReady);
 let roster, current;
 function caption(){
   const item=roster[current];
@@ -237,9 +273,9 @@ function team(button,transform=true){
     option.title=t(item.name);
     const [x,y,w,h]=details[item.id].frame;
     option.style.setProperty('--cx',100*x/(2048-w)+'%');
-    option.style.setProperty('--cy',100*y/(2464-h)+'%');
+    option.style.setProperty('--cy',100*y/(272-h)+'%');
     option.style.setProperty('--w',2048/w*100+'%');
-    option.style.setProperty('--h',2464/h*100+'%');
+    option.style.setProperty('--h',272/h*100+'%');
     option.onclick=()=>showHero(index);
     return option;
   }));
@@ -257,7 +293,10 @@ const shots={
   colheita:'Mapas/Vistas/fazenda-rua',treino:'Habilidades/Dr-Ponto'
 };
 const modes=Object.keys(shots).map(id=>data.modes.find(m=>m.id===id));
-const clip=get('#gameplay'), still=get('#mode-fallback'), pauseModes=get('#toggle-modes');
+const still=get('#mode-fallback'), pauseModes=get('#toggle-modes');
+let clip=get('#gameplay'), standby=clip.cloneNode(false), prepared=-1;
+standby.removeAttribute('id');
+standby.muted=true;
 const progress=get('.elapsed');
 let modeIndex=0, rotating=!reduced.matches, inView=false, fallbackTimer;
 const modeKeys=modes.map((m,index)=>{
@@ -285,6 +324,18 @@ function translateModes(){
 function nextMode(){
   if (rotating && inView) showMode((modeIndex+1)%modes.length);
 }
+function loadMode(video,index){
+  video.preload=rotating?'auto':'metadata';
+  const format=video.canPlayType('video/mp4; codecs="avc1.64001f"')?'mp4':'webm';
+  video.src='media/Modos/'+modes[index].id+'.'+format;
+}
+function prepareNext(){
+  // Buffer a single successor, only once the current clip has a head start.
+  if(prepared!==-1 || !rotating || !inView || clip.paused || !canPrepareMedia()) return;
+  if(clip.currentTime<1 || !clip.buffered.length || clip.buffered.end(0)<clip.duration-.1) return;
+  prepared=(modeIndex+1)%modes.length;
+  loadMode(standby,prepared);
+}
 function playMode(){
   clearTimeout(fallbackTimer);
   if(!inView){clip.pause();return}
@@ -292,33 +343,50 @@ function playMode(){
     if(rotating) fallbackTimer=setTimeout(nextMode,6000);
     return;
   }
-  if(!clip.hasAttribute('src')){
-    clip.preload='auto';
-    const format=clip.canPlayType('video/mp4; codecs="avc1.64001f"')?'mp4':'webm';
-    clip.src='media/Modos/'+modes[modeIndex].id+'.'+format;
-  }
+  if(!clip.hasAttribute('src')) loadMode(clip,modeIndex);
   if(!rotating){clip.pause();return}
   if(clip.ended){nextMode();return}
-  clip.play().catch(error=>{
-    if(error.name==='NotAllowedError'){
+  const playing=clip;
+  playing.play().catch(error=>{
+    if(playing===clip && error.name==='NotAllowedError'){
       rotating=false;
       modeControl();
     }
   });
 }
 function showMode(index){
+  progress.style.transition='none';
+  progress.style.transform='scaleX(0)';
+  if(index===modeIndex && !clip.error && clip.readyState>=2 && clip.seekable.length){
+    clip.currentTime=0;
+    playMode();
+    return;
+  }
+  clip.pause();
+  if(index===prepared){
+    // Reuse the actual buffered element, including its decoded first frame.
+    clip.removeAttribute('id');
+    standby.id='gameplay';
+    clip.replaceWith(standby);
+    [clip,standby]=[standby,clip];
+  }else if(clip.hasAttribute('src')){
+    clip.removeAttribute('src');
+    clip.load();
+  }
+  if(standby.hasAttribute('src')){
+    standby.removeAttribute('src');
+    standby.load();
+  }
+  prepared=-1;
   modeIndex=index;
   select(modeKeys,modeKeys[index]);
   modeCaption();
-  clip.pause();
-  clip.removeAttribute('src');
   clip.hidden=false;
   still.hidden=true;
-  progress.style.transition='none';
-  progress.style.transform='scaleX(0)';
-  playMode();
+  if(clip.error) modeError();
+  else playMode();
 }
-clip.onerror=()=>{
+function modeError(){
   // Never request a photo for a working clip, even while buffering.
   if(!clip.error || !clip.hasAttribute('src'))return;
   if(clip.src.endsWith('.mp4') && clip.canPlayType('video/webm')){
@@ -329,13 +397,17 @@ clip.onerror=()=>{
     still.hidden=false;
   }
   playMode();
-};
-clip.onended=nextMode;
-clip.ontimeupdate=()=>{
-  if(!(clip.duration>0)) return;
-  progress.style.removeProperty('transition');
-  progress.style.transform='scaleX('+clip.currentTime/clip.duration+')';
-};
+}
+for(const video of [clip,standby]){
+  video.onerror=()=>{if(video===clip) modeError()};
+  video.onended=()=>{if(video===clip && video.ended) nextMode()};
+  video.ontimeupdate=()=>{
+    if(video!==clip || !(clip.duration>0)) return;
+    progress.style.removeProperty('transition');
+    progress.style.transform='scaleX('+clip.currentTime/clip.duration+')';
+    prepareNext();
+  };
+}
 pauseModes.onclick=()=>{
   rotating=!rotating;
   modeControl();
@@ -348,6 +420,9 @@ reduced.addEventListener('change',()=>{
 });
 translateModes();
 showMode(0);
+watchSection(get('.monitor'),near=>{
+  if(near && canPrepareMedia() && rotating && still.hidden && !clip.hasAttribute('src')) loadMode(clip,modeIndex);
+},{rootMargin:'48px 0px'});
 watchSection(get('.monitor'),visible=>{
   inView=visible;
   playMode();
@@ -376,7 +451,7 @@ function showPage(i){
   get('#places').replaceChildren(...maps.slice(page*3,page*3+3).map((map,index)=>{
     const card=document.createElement('button');
     card.className='place';
-    card.innerHTML='<img loading="lazy" src="'+mapPath(map.id)+'" alt="">'+t(map.name)+symbol('open');
+    card.innerHTML='<img loading="lazy" decoding="async" src="'+mapPath(map.id)+'" alt="">'+t(map.name)+symbol('open');
     const visitor = document.createElement('span');
     visitor.className='visitor';
     visitor.style.setProperty('--guest','url('+picture(guides[page*3+index])+')');
@@ -386,6 +461,9 @@ function showPage(i){
   }));
   animate(get('#places'));
 }
+watchSection(get('#places'),near=>{
+  if(near && canPrepareMedia()) get('#places').classList.add('ready');
+},{rootMargin:'320px 0px'});
 showPage(0);
 get('.paging .prev').onclick=()=>showPage(page-1);
 get('.paging .next').onclick=()=>showPage(page+1);
@@ -401,3 +479,16 @@ document.addEventListener('site-language',()=>{
   if(dialog.open) showMap(maps.find(m=>m.id===dialog.dataset.map),dialog.dataset.aerial==='true');
   showPage(page);
 });
+
+const req = get('#requisitos');
+watchSection(req,near=>{ if(near) req.classList.add('ready') },{rootMargin:'520px 0px'});
+const profiles = all('[data-spec]');
+for (const b of profiles) b.onclick = () => {
+  select(profiles, b);
+  req.querySelector('table').dataset.active = b.dataset.spec;
+};
+get('.requirements').onclick = () => {
+  downloads.close();
+  req.focus({preventScroll:true});
+  req.scrollIntoView({block:'start'});
+};

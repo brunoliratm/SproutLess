@@ -6,13 +6,15 @@
 <meta name="theme-color" content="#081f20">
 <title>Sproutless — Plantas ou zumbis?</title>
 <link rel="icon" href="imagens/Identidade/Sproutless.png">
-<link rel="stylesheet" href="site.css">
+<link rel="stylesheet" href="site.css?v=45f1c2d76c">
+<link rel="preload" as="font" href="assets/lilita-one.ttf" type="font/ttf" crossorigin>
+<link rel="preload" as="font" href="assets/nunito.ttf" type="font/ttf" crossorigin>
 <script defer src="elenco.js"></script>
 <script defer src="textos-jogo.js"></script>
-<script defer src="idioma.js"></script>
+<script defer src="idioma.js?v=46e3ef0642"></script>
 <script defer src="media/Elenco/modelos.js"></script>
-<script defer src="vitrine.js"></script>
-<script defer src="site.js"></script>
+<script defer src="vitrine.js?v=e6c8d2584b"></script>
+<script defer src="site.js?v=5c7d9732ba"></script>
 </head>
 <body>
 <svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
@@ -39,6 +41,13 @@
  <symbol id="map" viewBox="0 0 24 24"><path d="m2 5 7-3 6 3 7-3v17l-7 3-6-3-7 3ZM9 2v17m6-14v17"/></symbol>
  <symbol id="leaf" viewBox="0 0 80 52"><path fill="#baf35b" d="M2 50Q8 8 79 2 55 54 2 50"/><path fill="#4cb838" d="M2 50Q29 25 62 14L45 25 79 2Q55 54 2 50"/></symbol>
  <symbol id="shine" viewBox="0 0 40 40"><path fill="currentColor" d="M20 0q2 18 20 20-18 2-20 20Q18 22 0 20 18 18 20 0"/></symbol>
+ <symbol id="cpu" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2.5"/><rect x="8.8" y="8.8" width="6.4" height="6.4" rx="1"/><path d="M8 1v3m8-3v3M8 20v3m8-3v3M1 8h3m-3 8h3m16-8h3m-3 8h3"/></symbol>
+ <symbol id="ram" viewBox="0 0 24 24"><path d="M2 5h20v10H2zM4 15v4h6v-1h3v1h7v-4M6 9v2m4-2v2m4-2v2m4-2v2"/></symbol>
+ <symbol id="gpu" viewBox="0 0 24 24"><path d="M1 4h2v16M3 6h19v11H3m4 0v2.5h7V17M18 10h1m-1 3h1"/><circle cx="10" cy="11.5" r="3"/></symbol>
+ <symbol id="screen" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M12 17v4M8 21h8"/></symbol>
+ <symbol id="qa" viewBox="0 0 24 24"><path d="M3 6h3m5 0h10M3 12h10m5 0h3M3 18h4m5 0h9"/><circle cx="8" cy="6" r="2.3"/><circle cx="16" cy="12" r="2.3"/><circle cx="10" cy="18" r="2.3"/></symbol>
+ <symbol id="pixels" viewBox="0 0 24 24"><path d="M3 9V4h6m6 0h6v5M3 15v5h6m6 0h6v-5"/><rect x="8" y="9" width="8" height="6" rx="1"/></symbol>
+ <symbol id="disk" viewBox="0 0 24 24"><rect x="2" y="12" width="20" height="8" rx="2"/><path d="m2.2 13 3.2-8h13.2l3.2 8M6 16h.2m3.7 0h.2"/></symbol>
 </svg>
 <header class="top">
  <a class="brand" href="#inicio"><img src="imagens/Identidade/Sproutless.png" alt=""><span>SPROUT<span>LESS</span></span></a>
@@ -48,6 +57,7 @@
   <a href="#personagens">Personagens</a>
   <a href="#modos">Modos</a>
   <a href="#mapas">Mapas</a>
+  <a href="#requisitos">Requisitos</a>
  </nav>
  <div class="tools">
   <div class="language">
@@ -73,13 +83,13 @@
    <svg class="fleck f5"><use href="#shine"/></svg><svg class="fleck f6"><use href="#shine"/></svg>
    <svg class="fleck f7"><use href="#bolt"/></svg><svg class="fleck f8"><use href="#bolt"/></svg>
   </div>
-  <video id="opening" muted loop playsinline preload="none" aria-hidden="true">
+  <video id="opening" muted loop playsinline preload="none" width="1920" height="1080" aria-hidden="true">
    <source src="media/Sproutless.webm" type="video/webm" media="(max-width: 980px)">
    <source src="media/Sproutless.mp4" type="video/mp4">
    <source src="media/Sproutless.webm" type="video/webm">
   </video>
   <div class="headline">
-    <h1><img src="assets/sproutless-title.png" alt="Sproutless" width="1080" height="572"></h1>
+    <h1><img src="assets/sproutless-title.png" alt="Sproutless" width="1080" height="572" fetchpriority="high"></h1>
     <p>Um FPS de plantas e zumbis</p>
     <button class="paint" data-download><svg><use href="#download"/></svg>Baixar agora</button>
     <div class="platforms" role="group" aria-label="Sistemas e disponibilidade">
@@ -152,6 +162,42 @@
    <div id="places"></div>
   </div>
  </section>
+<section class="spec" id="requisitos" tabindex="-1" aria-labelledby="req-title">
+ <div class="inner split">
+  <div class="side">
+   <p class="label">Requisitos de sistema</p>
+   <h2 id="req-title">Roda no <span>seu PC?</span></h2>
+   <div class="art" aria-hidden="true">
+    <div class="cut"></div><div class="speed"></div><div class="boris"></div>
+    <svg class="a1"><use href="#shine"/></svg><svg class="a2"><use href="#shine"/></svg>
+    <svg class="a3" viewBox="0 0 64 58"><path d="M2 2 29 47 41 40Z M39 0 45 29 55 27Z M62 23 51 38 58 43Z" fill="currentColor"/></svg>
+   </div>
+  </div>
+  <div class="comparison">
+   <div class="switch" role="group" aria-label="Configuração">
+    <button aria-pressed="true" data-spec="low"><svg aria-hidden="true"><use href="#plant"/></svg>Mínimos</button>
+    <button aria-pressed="false" data-spec="high"><svg aria-hidden="true"><use href="#bolt"/></svg>Recomendados</button>
+   </div>
+   <table aria-label="Requisitos de sistema" data-active="low">
+    <thead><tr>
+     <th scope="col"><span class="sr">Componente</span></th>
+     <th scope="col"><span><svg aria-hidden="true"><use href="#plant"/></svg>Mínimos</span></th>
+     <th scope="col"><span><svg aria-hidden="true"><use href="#bolt"/></svg>Recomendados</span></th>
+    </tr></thead>
+    <tbody>
+     <tr><th scope="row"><span><svg aria-hidden="true"><use href="#screen"/></svg>Sistema</span></th><td>Windows ou Linux<small>64 bits</small></td><td>Windows ou Linux<small>64 bits</small></td></tr>
+     <tr><th scope="row"><span><svg aria-hidden="true"><use href="#cpu"/></svg>Processador</span></th><td>2 núcleos</td><td>4 núcleos ou mais</td></tr>
+     <tr><th scope="row"><span><svg aria-hidden="true"><use href="#ram"/></svg>Memória RAM</span></th><td>4 GB</td><td>8 GB</td></tr>
+     <tr><th scope="row"><span><svg aria-hidden="true"><use href="#gpu"/></svg>Placa de vídeo</span></th><td>Intel UHD 620<small>OpenGL 3.3+</small></td><td>AMD Radeon Vega 8<small>OpenGL 3.3+</small></td></tr>
+     <tr><th scope="row"><span><svg aria-hidden="true"><use href="#disk"/></svg>Armazenamento</span></th><td>1 GB livre</td><td>1 GB livre</td></tr>
+     <tr><th scope="row"><span><svg aria-hidden="true"><use href="#pixels"/></svg>Resolução de tela</span></th><td>1280 × 720</td><td>1920 × 1080</td></tr>
+     <tr><th scope="row"><span><svg aria-hidden="true"><use href="#qa"/></svg>Qualidade gráfica</span></th><td>Leve</td><td>Automática<small>Ajusta a resolução 3D</small></td></tr>
+    </tbody>
+   </table>
+   <p class="note">Processador, memória e placa de vídeo são estimativas.</p>
+  </div>
+ </div>
+</section>
 </main>
 <footer>
  <div class="inner">
@@ -170,6 +216,7 @@
    <h3>Downloads</h3>
    <a href="https://github.com/brunoliratm/SproutLess/releases/download/v1.5.8/Sproutless-1.5.8-Setup-x64.exe" download><svg><use href="#windows"/></svg>Windows <small>.exe</small></a>
    <button data-download="linux"><svg><use href="#linux"/></svg>Linux <svg><use href="#next"/></svg></button>
+   <a href="#requisitos">Requisitos de sistema</a>
    <a href="https://github.com/brunoliratm/SproutLess/releases" target="_blank" rel="noopener noreferrer">Todos os formatos <svg aria-hidden="true"><use href="#open"/></svg></a>
   </div>
   <div class="foot-links">
@@ -204,6 +251,7 @@
    </div></div>
   </div>
  </div>
+ <button class="requirements"><svg aria-hidden="true"><use href="#screen"/></svg>Ver requisitos de sistema<svg aria-hidden="true"><use href="#next"/></svg></button>
  <a class="try" href="jogar/"><svg><use href="#play"/></svg>Prévia limitada no navegador</a>
  <p class="limits">No computador · Solo · 12 personagens, 3 modos e 2 mapas</p>
 </dialog>
