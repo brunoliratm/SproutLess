@@ -2,6 +2,12 @@
   <a href="https://brunoliratm.github.io/SproutLess/"><img src="game/assets/sproutless-title.png" alt="Sproutless" width="380"></a>
 </p>
 
+<p align="center">
+  <a href="https://brunoliratm.github.io/SproutLess/"><strong>Official website</strong></a>
+  &nbsp;·&nbsp;
+  <a href="https://github.com/brunoliratm/SproutLess/releases"><strong>Downloads</strong></a>
+</p>
+
 **Sproutless** is a first-person hero shooter where plants and zombies battle across 12 maps. Pick one of 30 characters and play solo against bots or with a friend on your local network.
 
 ## Which side are you on?
