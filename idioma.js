@@ -48,6 +48,32 @@ const siteCopy = {
   'Todos os formatos': ['All formats', 'Todos los formatos'],
   'Projeto': ['Project', 'Proyecto'],
   'Créditos e licenças': ['Credits and licenses', 'Créditos y licencias'],
+  'Créditos e licenças · Sproutless': ['Credits and licenses · Sproutless', 'Créditos y licencias · Sproutless'],
+  'Voltar ao site': ['Back to site', 'Volver al sitio'],
+  'Créditos': ['Credits', 'Créditos'],
+  'e licenças': ['and licenses', 'y licencias'],
+  'Jogo e arte original': ['Original game and artwork', 'Juego y arte original'],
+  'Projeto Sproutless': ['Sproutless project', 'Proyecto Sproutless'],
+  'Conheça as fontes e bibliotecas usadas na prévia para navegador.': ['Explore the fonts and libraries behind the browser demo.', 'Conoce las fuentes y bibliotecas de la demo para navegador.'],
+  'Categorias': ['Categories', 'Categorías'],
+  'Fontes e texto': ['Fonts and text', 'Fuentes y texto'],
+  'Gráficos e matemática': ['Graphics and math', 'Gráficos y matemáticas'],
+  'Imagens e compressão': ['Images and compression', 'Imágenes y compresión'],
+  'Navegador e WebAssembly': ['Browser and WebAssembly', 'Navegador y WebAssembly'],
+  'Dados e JSON': ['Data and JSON', 'Datos y JSON'],
+  'Tarefas e memória': ['Tasks and memory', 'Tareas y memoria'],
+  'Ferramentas de Rust': ['Rust tools', 'Herramientas de Rust'],
+  'Outras bibliotecas': ['Other libraries', 'Otras bibliotecas'],
+  'Documentos originais': ['Original documents', 'Documentos originales'],
+  'Todos os avisos': ['All notices', 'Todos los avisos'],
+  'Biblioteca padrão do Rust': ['Rust standard library', 'Biblioteca estándar de Rust'],
+  'Buscar por nome ou licença': ['Search by name or license', 'Buscar por nombre o licencia'],
+  'Limpar busca': ['Clear search', 'Borrar búsqueda'],
+  'Resultados da busca': ['Search results', 'Resultados de búsqueda'],
+  'Nenhum resultado. Tente outro nome ou licença.': ['No results. Try another name or license.', 'Sin resultados. Prueba con otro nombre o licencia.'],
+  'Carregando licenças…': ['Loading licenses…', 'Cargando licencias…'],
+  'Não foi possível carregar as licenças. Consulte os documentos originais.': ['Could not load the licenses. See the original documents.', 'No se pudieron cargar las licencias. Consulta los documentos originales.'],
+  'Tentar novamente': ['Try again', 'Volver a intentar'],
   'Voltar ao início': ['Back to top', 'Volver al inicio'],
   'Fechar': ['Close', 'Cerrar'],
   'Versão completa · 1.5.8': ['Full game · 1.5.8', 'Versión completa · 1.5.8'],
@@ -79,7 +105,8 @@ const t = (() => {
   let choice = 'auto';
   let index;
   function translate(value) {
-    return (siteCopy[value] ?? gameCopy[value])?.[index] ?? value;
+    const game = typeof gameCopy === 'undefined' ? undefined : gameCopy[value];
+    return (siteCopy[value] ?? game)?.[index] ?? value;
   }
   function preferred() {
     const preferences = navigator.languages?.length ? navigator.languages : [navigator.language];
