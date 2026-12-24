@@ -5,9 +5,9 @@
   "type": "module",
   "description": "Recursos 3D, prévia e verificações do Sproutless.",
   "scripts": {
-    "build": "bash pc/tools/web.sh",
-    "test": "node --test --test-concurrency=1 pc/stage/faces.test.mjs",
-    "check": "node pc/tools/check-web.mjs"
+    "build": "bash game/tools/web.sh",
+    "test": "node --test --test-concurrency=1 game/stage/faces.test.mjs",
+    "check": "node game/tools/check-web.mjs"
   },
   "dependencies": {
     "@fontsource/lilita-one": "5.3.1",

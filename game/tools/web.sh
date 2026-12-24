@@ -10,7 +10,7 @@ if [[ ! -x "$bindgen" ]]; then bindgen=wasm-bindgen; fi
 CARGO_PROFILE_RELEASE_STRIP=false cargo build --offline --locked -j1 --release --target wasm32-unknown-unknown --bin broto-bravo
 stage="$CARGO_TARGET_DIR/wasm32-unknown-unknown/release"
 "$bindgen" "$stage/broto-bravo.wasm" --target no-modules --no-typescript --out-dir "$stage/web" --out-name game
-dest=${1:-../../Navegador}
+dest=${1:-../Navegador}
 python3 tools/licencas.py --web > "$stage/web/avisos.txt"
 node tools/empacotar-web.mjs "$stage/web" "$dest"
 install -m 0644 "$stage/web/avisos.txt" "$dest/dados/avisos.txt"

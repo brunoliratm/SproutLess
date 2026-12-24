@@ -10,9 +10,9 @@ import {createReadStream} from 'node:fs';
 import {createServer} from 'node:http';
 import {join,extname,resolve} from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
-import {browserSession, scratch} from '../../testes/chrome.mjs';
+import {browserSession, scratch} from '../../tests/chrome.mjs';
 
-const root = resolve(process.env.SPROUTLESS_WEB_DIR || fileURLToPath(new URL('../../../Navegador',import.meta.url)));
+const root = resolve(process.env.SPROUTLESS_WEB_DIR || fileURLToPath(new URL('../../Navegador',import.meta.url)));
 const index = pathToFileURL(join(root,'index.html'));
 const exit = process.argv.includes('--saida');
 const http = exit || process.argv.includes('--http');

@@ -9,7 +9,7 @@ import {build} from 'esbuild';
 const root = fileURLToPath(new URL('..',import.meta.url));
 if (!process.argv[2]) throw Error('Informe a pasta de saída do wasm-bindgen.');
 const wasm = resolve(process.argv[2]);
-const dest = resolve(process.argv[3] || process.env.SPROUTLESS_WEB_DIR || join(root,'../../Navegador'));
+const dest = resolve(process.argv[3] || process.env.SPROUTLESS_WEB_DIR || join(root,'../Navegador'));
 const out = join(dest,'dados');
 process.chdir(root);
 
@@ -80,7 +80,7 @@ const assets = [
 const interfaceFiles = {
     'titulo.png':'assets/sproutless-title.png',
     'icone.png':'assets/broto-bravo.png',
-    'vila.png':'../../Imagens/Mapas/Vistas/vila-rua.png',
+    'vila.png':'assets/vila-rua.png',
     'lilita-one.ttf':'assets/lilita-one.ttf',
     'nunito.ttf':'assets/nunito.ttf',
     'lilita-one-OFL.txt':'assets/lilita-one-OFL.txt',

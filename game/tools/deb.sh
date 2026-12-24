@@ -13,7 +13,7 @@ if [[ "$architecture" != amd64 ]]; then
     exit 1
 fi
 maintainer=${DEB_MAINTAINER:-'Sproutless <broto-bravo@localhost>'}
-destination=${1:-"$(realpath ../..)/PC"}
+destination=${1:-"$(realpath ..)/PC"}
 mkdir -p -- "$destination"
 destination=$(realpath "$destination")
 export RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=$HOME=/build"
@@ -32,8 +32,8 @@ install -m 0644 tools/broto-bravo.desktop "$stage/usr/share/applications/$packag
 install -m 0644 assets/broto-bravo.png "$stage/usr/share/icons/hicolor/256x256/apps/$package.png"
 python3 tools/licencas.py > "$doc/copyright"
 install -m 0644 "$(rustc --print sysroot)/share/doc/rust/COPYRIGHT-library.html" "$doc/rust-COPYRIGHT-library.html"
-if [[ -f ../../README.md ]]; then
-    install -m 0644 ../../README.md "$doc/README.md"
+if [[ -f ../README.md ]]; then
+    install -m 0644 ../README.md "$doc/README.md"
 fi
 
 # Optional link-time baseline on newer hosts. The target still loads its

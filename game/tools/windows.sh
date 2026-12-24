@@ -9,7 +9,7 @@ version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"
 [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
 sdl=$(realpath -e "${SDL2_MINGW:?Indique o diretório x86_64-w64-mingw32 de SDL2-devel para MinGW}")
 mingw_license=${MINGW_LICENSE:-/usr/share/doc/mingw-w64-common/copyright}
-dest=${1:-../../PC}
+dest=${1:-../PC}
 mkdir -p "$dest"
 dest=$(realpath "$dest")
 name="Sproutless-$version-Setup-x64.exe"

@@ -3,7 +3,7 @@
 set -euo pipefail
 umask 022
 cd "$(dirname "$0")/.."
-out=${1:-../../PC}
+out=${1:-../PC}
 out=$(realpath -e "$out")
 version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml","rb"))["package"]["version"])')
 deb="$out/sproutless_${version}_amd64.deb"

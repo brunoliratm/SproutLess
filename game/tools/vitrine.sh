@@ -12,7 +12,7 @@ stage="$CARGO_TARGET_DIR/wasm32-unknown-unknown/release"
     --no-typescript --out-dir "$stage/vitrine" --out-name vitrine
 # Match the preview's file:// packaging. Reuse identical models so the site
 # and demo share the browser cache, and load only the selected character.
-node --input-type=module - "$stage/vitrine" "${1:-../../Site/Proposta/Elenco}" <<'JS'
+node --input-type=module - "$stage/vitrine" "${1:-../Site/Proposta/Elenco}" <<'JS'
 import {existsSync, mkdirSync, readFileSync, writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 const [stage, out] = process.argv.slice(2);
@@ -25,7 +25,7 @@ for (const [team, items] of [['plant', plants], ['zombie', fighters]]) {
         const raw = readFileSync('cast/assets/'+file+'.bin.gz');
         const script = 'sproutData("'+raw.toString('base64')+'");\n';
         const demo = '../Navegador/dados/cast-'+file+'-bin-gz.js';
-        if (existsSync('../../Site/'+demo) && readFileSync('../../Site/'+demo, 'utf8') === script) {
+        if (existsSync('../Site/'+demo) && readFileSync('../Site/'+demo, 'utf8') === script) {
             paths[id] = demo;
         } else {
             paths[id] = 'Proposta/Elenco/'+file+'.js';

@@ -159,7 +159,9 @@ fn run() -> Result<(), String> {
         if option == "cenas" {
             gallery::action(&mut stage, &g).map_err(|e| e.to_string())?;
         } else if option == "galeria" {
-            gallery::maps(&mut stage, &g, "../../Imagens/Mapas/Vistas");
+            let dir = "../Imagens/Mapas/Vistas";
+            std::fs::create_dir_all(dir).map_err(|e| format!("Erro ao criar {dir}: {e}"))?;
+            gallery::maps(&mut stage, &g, dir);
         } else {
             gallery::cast(&mut stage);
         }
