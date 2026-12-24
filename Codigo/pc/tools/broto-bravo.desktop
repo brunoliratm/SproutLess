@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Sproutless
+GenericName=Jogo de ação em primeira pessoa
+Comment=Ação botânica em português, solo ou em rede local
+Exec=/usr/bin/sproutless
+StartupWMClass=broto-bravo
+Icon=broto-bravo
+Terminal=false
+Categories=Game;ActionGame;

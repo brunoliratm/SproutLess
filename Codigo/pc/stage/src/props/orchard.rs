@@ -1,0 +1,620 @@
+//! The physical botanical props for the five stateful Q abilities.
+use super::*;
+use broto_sim::{
+    orchard::{
+        Crown, EmberTrail, LavenderBud, MintLink, OnionGuard, WeakCloud, BLOOM_AT, BLOOM_RADIUS,
+        BUD_HEALTH, CLOUD_RADIUS, EMBER_BURN, EMBER_RADIUS, MINT_GARDEN_RADIUS,
+    },
+    space::visible_segment,
+};
+use std::f32::consts::PI;
+
+fn ease(x: f32) -> f32 {
+    let t = x.clamp(0., 1.);
+    t * t * (3. - 2. * t)
+}
+
+fn floor_offset(p: Vec3) -> f32 {
+    if p.y > 0.003 {
+        0.036
+    } else {
+        0.114
+    }
+}
+
+fn floor(g: &Game, p: Vec3) -> Option<Vec3> {
+    let q = p.with_y(g.world.support_below(p, 0.02, p.y + 0.003));
+    g.world.can_stand_height(q, 0.06, 0.08).then_some(q)
+}
+
+fn side_tint(friendly: bool) -> Vec3 {
+    color(if friendly { "#8be7b4" } else { "#e6a17d" })
+}
+
+impl DrawList {
+    fn orchard_lit(
+        &mut self,
+        mesh: usize,
+        pos: Vec3,
+        size: Vec3,
+        tint: Vec3,
+        rotation: Quat,
+        glow: f32,
+        alpha: f32,
+    ) {
+        let before = self.0.len();
+        self.add(mesh, pos, size, tint, rotation, alpha);
+        if self.0.len() != before {
+            self.0[before].emissive = tint * glow;
+        }
+    }
+
+    fn orchard_stem(&mut self, a: Vec3, b: Vec3, radius: f32, tint: Vec3, alpha: f32) {
+        let delta = b - a;
+        let length = delta.length();
+        if length <= 0.002 || radius <= 0.002 {
+            return;
+        }
+        self.orchard_lit(
+            TUBE,
+            (a + b) * 0.5,
+            v(radius, length + radius * 0.13, radius),
+            tint,
+            Quat::from_rotation_arc(Vec3::Y, delta / length),
+            0.035,
+            alpha,
+        );
+    }
+
+    // Small interrupted segments follow terrain and never extend through a
+    // wall. They describe gameplay footprints without a floating solid disc.
+    fn orchard_rim(
+        &mut self,
+        g: &Game,
+        center: Vec3,
+        radius: f32,
+        tint: Vec3,
+        alpha: f32,
+        reduced: bool,
+    ) {
+        if radius <= 0.05 || alpha <= 0.005 {
+            return;
+        }
+        let n = if reduced { 12 } else { 22 };
+        for k in 0..n {
+            let a = TAU * k as f32 / n as f32;
+            let Some(p) = floor(g, center + v(a.cos() * radius, 0., a.sin() * radius)) else {
+                continue;
+            };
+            if !visible_segment(
+                &g.world.obstacles,
+                center + Vec3::Y * 0.15,
+                p + Vec3::Y * 0.12,
+                0.02,
+            ) {
+                continue;
+            }
+            let turn = Quat::from_rotation_y(a);
+            self.add(
+                PLUS,
+                p + Vec3::Y * (floor_offset(p) + 0.006),
+                v(0.044, 0.015, radius * TAU / n as f32 * 0.38),
+                tint,
+                turn,
+                alpha,
+            );
+        }
+    }
+
+    fn mint_field(&mut self, g: &Game, m: &MintLink, reduced: bool) {
+        if m.target.is_some() {
+            if m.active {
+                self.mint_root(g, m.from, m.to, m.age, m.life, reduced);
+            }
+            return;
+        }
+        let visible = ease(m.age / 0.30) * ease(m.life / 0.36);
+        // A modest rooted garden remains visibly planted while Menta
+        // leaves the healing radius, rather than following her body.
+        let count = if reduced { 3 } else { 5 };
+        for j in 0..count {
+            let a = j as f32 * TAU / count as f32 + 0.35;
+            let radius = MINT_GARDEN_RADIUS * (0.75 + 0.15 * (a * 2.5).sin());
+            let foot = m.center + v(a.cos() * 0.28, 0., a.sin() * 0.28);
+            let end = m.center + v(a.cos() * radius, 0., a.sin() * radius);
+            self.mint_root(g, foot, end, m.age, m.life, reduced || !m.active);
+        }
+        self.orchard_rim(
+            g,
+            m.center,
+            MINT_GARDEN_RADIUS,
+            side_tint(m.friendly),
+            visible * 0.64,
+            reduced,
+        );
+    }
+
+    fn ember_field(&mut self, g: &Game, trail: &EmberTrail, reduced: bool) {
+        let tail = ease(trail.life / 0.33);
+        for (j, seed) in trail.seeds.iter().enumerate() {
+            let growth = ease((trail.age - seed.laid) / 0.12) * tail;
+            if growth <= 0.005 {
+                continue;
+            }
+            let elapsed = seed.ignite.map(|at| trail.age - at);
+            if elapsed.is_some_and(|age| age > EMBER_BURN + 0.40) {
+                continue;
+            }
+            let foot = seed.pos + Vec3::Y * floor_offset(seed.pos);
+            let warning = elapsed.map_or(0., |age| ease((age + 0.18) / 0.18));
+            let flame =
+                elapsed.map_or(0., |age| ease(age / 0.11) * ease((EMBER_BURN - age) / 0.27));
+            let char = elapsed.map_or(0., |age| ease((age - EMBER_BURN + 0.2) / 0.30));
+            let rot = Quat::from_rotation_y(j as f32 * 2.399);
+            let tone = color("#c49a49")
+                .lerp(color("#ffb042"), warning)
+                .lerp(color("#5d3b2a"), char);
+            self.orchard_lit(
+                BALL,
+                foot + Vec3::Y * 0.028,
+                v(0.090, 0.051, 0.137) * growth,
+                tone,
+                rot,
+                0.06 + warning * 0.45,
+                1.,
+            );
+            if !reduced {
+                self.orchard_lit(
+                    BALL,
+                    foot + Vec3::Y * 0.072,
+                    v(0.017, 0.010, 0.090) * growth,
+                    color("#663e2f"),
+                    rot,
+                    0.035,
+                    1.,
+                );
+            }
+            if flame <= 0.01 {
+                continue;
+            }
+            let patch = EMBER_RADIUS * 0.70;
+            if g.world.can_stand_height(seed.pos, patch, 0.06) {
+                self.fade(
+                    DISC,
+                    foot + Vec3::Y * 0.008,
+                    v(patch, 1., patch * 0.92),
+                    side_tint(trail.friendly).lerp(color("#9d6438"), 0.70),
+                    flame * 0.15,
+                );
+            }
+            // Short tongues stay attached to the ignited seed and illuminate
+            // adjacent patches along the chain. No fire above jumping height.
+            for k in 0..if reduced { 1 } else { 3 } {
+                let a = j as f32 * 2.399 + k as f32 * 2.10;
+                let sw = if reduced {
+                    0.
+                } else {
+                    0.05 * (trail.age * 12. + a).sin()
+                };
+                let offset = v(a.cos() * k as f32 * 0.13, 0., a.sin() * k as f32 * 0.13);
+                let p = foot + offset;
+                if !g.world.can_stand_height(p, 0.12, 0.8)
+                    || !visible_segment(&g.world.obstacles, foot, p, 0.08)
+                {
+                    continue;
+                }
+                let height = (0.64 - 0.14 * k as f32 + sw) * flame;
+                let q = Quat::from_rotation_y(a) * Quat::from_rotation_z(sw * 2.6);
+                self.add(
+                    FLAME,
+                    p + Vec3::Y * height * 0.5,
+                    v(0.20, height, 0.20) * v(flame, 1., flame),
+                    Vec3::ONE,
+                    q,
+                    flame * 0.94,
+                );
+            }
+            if !reduced {
+                let lift = (trail.age * 2.30 + j as f32 * 0.17).fract();
+                self.fade(
+                    LIGHT,
+                    foot + v(
+                        0.03 * (j as f32).sin(),
+                        0.35 + 0.42 * lift,
+                        0.04 * (j as f32).cos(),
+                    ),
+                    Vec3::splat(0.045 * (1. - lift * 0.5)),
+                    color("#ffce6a"),
+                    flame * (1. - lift) * 0.65,
+                );
+            }
+        }
+    }
+
+    fn pineapple_crown(&mut self, c: &Crown, reduced: bool) {
+        let fade = ease(c.life / 0.25);
+        for (i, s) in c.pins.iter().enumerate() {
+            if s.gone || c.age < s.begin {
+                continue;
+            }
+            let delta = s.pos - s.previous;
+            let axis = delta.normalize_or((s.goal - s.from).normalize_or(Vec3::Y));
+            let turn = Quat::from_rotation_arc(Vec3::Y, axis);
+            let base = s.pos - axis * 0.30;
+            // Pointed golden scales share a tapered, green collar.
+            self.orchard_lit(
+                CONE,
+                s.pos - axis * 0.15,
+                v(0.12, 0.30, 0.12) * fade,
+                color("#e6b049"),
+                turn,
+                0.10,
+                fade,
+            );
+            self.orchard_lit(
+                TUBE,
+                base + axis * 0.048,
+                v(0.059, 0.115, 0.059) * fade,
+                color("#769d41"),
+                turn,
+                0.04,
+                fade,
+            );
+            if !reduced {
+                for side in [-1., 1.] {
+                    let wing = turn * v(side * 0.058, -0.017, 0.);
+                    self.orchard_lit(
+                        CHIP,
+                        base + axis * 0.092 + wing,
+                        v(0.056, 0.093, 0.029) * fade,
+                        color("#f2ce71"),
+                        turn,
+                        0.06,
+                        fade,
+                    );
+                }
+            }
+            if s.settled {
+                let marker = s.pos + Vec3::Y * 0.022;
+                self.fade(
+                    RING,
+                    marker,
+                    v(0.16, 1., 0.16),
+                    color("#d8c45c"),
+                    fade * 0.58,
+                );
+            } else if !reduced && delta.length_squared() > 0.002 {
+                self.line(
+                    s.pos - axis * 0.32,
+                    s.pos - axis * 0.50,
+                    0.025,
+                    color("#e5d478"),
+                    fade * (if c.returning { 0.58 } else { 0.35 }),
+                );
+                self.fade(
+                    LIGHT,
+                    s.pos - axis * 0.38,
+                    Vec3::splat(0.032),
+                    color("#dec278"),
+                    fade * (0.64 + 0.09 * (i as f32).sin()),
+                );
+            }
+        }
+    }
+
+    fn onion_shell(&mut self, g: &Game, shell: &OnionGuard, t: f32, reduced: bool) {
+        let visible = ease(shell.age / 0.23) * ease(shell.life / 0.25);
+        let count = if reduced { 6 } else { 10 };
+        for layer in 0..shell.layers {
+            let radius = shell.radius + 0.26 + layer as f32 * 0.19;
+            let tint = color(if layer == 0 { "#a8cc8a" } else { "#dcb6eb" });
+            for i in 0..count {
+                let a = i as f32 * TAU / count as f32
+                    + layer as f32 * 0.25
+                    + if reduced { 0. } else { t * 0.23 };
+                let q = Quat::from_rotation_y(a);
+                let p = shell.pos + q * v(0., shell.height * 0.47, radius);
+                if !visible_segment(
+                    &g.world.obstacles,
+                    shell.pos + Vec3::Y * (shell.height * 0.45),
+                    p,
+                    0.03,
+                ) || !g.world.can_stand_height(
+                    p - Vec3::Y * (shell.height * 0.38),
+                    0.05,
+                    shell.height * 0.76,
+                ) {
+                    continue;
+                }
+                let height = shell.height * if layer == 0 { 0.37 } else { 0.42 };
+                let width = radius * (if reduced { 0.30 } else { 0.21 });
+                self.orchard_lit(
+                    BALL,
+                    p,
+                    v(width, height, 0.050),
+                    tint,
+                    q,
+                    0.09,
+                    visible * if layer == 0 { 0.24 } else { 0.20 },
+                );
+                if !reduced {
+                    // Each raised, curved vein is part of the onion skin.
+                    self.orchard_lit(
+                        BALL,
+                        p + q * v(0., 0., 0.048),
+                        v(0.012, height * 0.78, 0.006),
+                        tint.lerp(Vec3::ONE, 0.14),
+                        q,
+                        0.16,
+                        visible * 0.48,
+                    );
+                }
+            }
+            self.orchard_rim(g, shell.pos, radius, tint, visible * 0.76, reduced);
+        }
+        if shell.flash > 0. && !reduced {
+            let u = 1. - shell.flash / 0.27;
+            for i in 0..7 {
+                let a = i as f32 * TAU / 7.;
+                let radius = shell.radius + 0.37 + 0.33 * u;
+                let p = shell.pos
+                    + v(
+                        a.cos() * radius,
+                        0.72 + 0.2 * (u * PI).sin(),
+                        a.sin() * radius,
+                    );
+                if visible_segment(&g.world.obstacles, shell.pos + Vec3::Y * 0.70, p, 0.03) {
+                    self.add(
+                        CHIP,
+                        p,
+                        v(0.07, 0.12, 0.035),
+                        color("#dfc2ef"),
+                        rot(a, a, u * 3.1),
+                        (1. - u).clamp(0., 1.) * 0.76,
+                    );
+                }
+            }
+        }
+    }
+
+    fn onion_cloud(&mut self, g: &Game, cloud: &WeakCloud, reduced: bool) {
+        let fade = ease(cloud.age / 0.16) * ease(cloud.life / 0.42);
+        let radius = CLOUD_RADIUS * ease(cloud.age / 0.30);
+        self.orchard_rim(
+            g,
+            cloud.pos,
+            radius,
+            side_tint(cloud.friendly),
+            fade * 0.68,
+            reduced,
+        );
+        for i in 0..if reduced { 8 } else { 18 } {
+            let age = cloud.age * if reduced { 0. } else { 0.35 };
+            let a = i as f32 * 2.399 + age;
+            let r = radius * (0.23 + (i as f32 * 1.63).sin().abs() * 0.68);
+            let Some(p) = floor(g, cloud.pos + v(a.cos() * r, 0., a.sin() * r)) else {
+                continue;
+            };
+            if !visible_segment(
+                &g.world.obstacles,
+                cloud.pos + Vec3::Y * 0.30,
+                p + Vec3::Y * 0.30,
+                0.08,
+            ) {
+                continue;
+            }
+            let q = p + Vec3::Y * (0.25 + 0.20 * (a * 1.08).sin().abs());
+            self.fade(
+                CLOUD,
+                q,
+                v(0.43, 0.31, 0.42) * (radius / CLOUD_RADIUS).max(0.24),
+                color(if i % 3 == 0 { "#9ec18b" } else { "#bc90c8" }),
+                fade * 0.22,
+            );
+        }
+    }
+
+    fn lavender_flower(&mut self, g: &Game, bud: &LavenderBud, t: f32, reduced: bool) {
+        if let Some(pos) = bud.flight_position() {
+            let p = pos;
+            let turn = Quat::from_rotation_x(if reduced { 0. } else { bud.age * 5.0 });
+            self.orchard_lit(
+                BALL,
+                p,
+                v(0.105, 0.15, 0.105),
+                color("#b989d8"),
+                turn,
+                0.09,
+                1.,
+            );
+            self.orchard_lit(
+                CONE,
+                p + turn * Vec3::Y * -0.11,
+                v(0.095, 0.11, 0.095),
+                color("#77a452"),
+                turn * Quat::from_rotation_z(PI),
+                0.04,
+                1.,
+            );
+            let support = g.world.support_below(p, 0.02, p.y);
+            self.shadow_on(p, 0.18, support);
+            return;
+        }
+        if bud.flying() {
+            return;
+        }
+        let growth = ease((bud.age - bud.delay - bud.flight) / 0.21) * ease(bud.life / 0.33);
+        if growth <= 0.005 {
+            return;
+        }
+        let bloom = if bud.bloomed {
+            ease((bud.age - BLOOM_AT) / 0.32)
+        } else {
+            0.
+        };
+        let health = bud.hp / BUD_HEALTH;
+        let base = bud.pos + Vec3::Y * floor_offset(bud.pos);
+        let tip = base + Vec3::Y * (0.34 * growth);
+        let green = color("#6e9c52");
+        self.orchard_stem(base, tip, 0.026 * growth, green, 1.);
+        for side in [-1., 1.] {
+            let heading = v(side, 0.42, 0.18).normalize();
+            let q = Quat::from_rotation_arc(Vec3::Z, heading);
+            self.orchard_lit(
+                BALL,
+                base + Vec3::Y * (0.10 * growth) + heading * (0.09 * growth),
+                v(0.048, 0.018, 0.12) * growth,
+                color("#8db55d"),
+                q,
+                0.035,
+                1.,
+            );
+        }
+        for i in 0..if reduced { 5 } else { 7 } {
+            let n = if reduced { 5. } else { 7. };
+            let a = TAU * i as f32 / n + bud.id as f32 * 0.002;
+            let out = v(a.cos(), 0., a.sin());
+            let lift = if reduced {
+                0.
+            } else {
+                (t * 3.0 + a).sin() * 0.018 * bloom
+            };
+            let direction =
+                (out * (0.15 + 0.85 * bloom) + Vec3::Y * (0.96 - 0.63 * bloom + lift)).normalize();
+            let p =
+                tip + (out * (0.058 + bloom * 0.12) + Vec3::Y * (0.11 - bloom * 0.065)) * growth;
+            let q = Quat::from_rotation_arc(Vec3::Y, direction);
+            let tint = color("#956ab2")
+                .lerp(color("#dec0f6"), health.clamp(0., 1.) * 0.85)
+                .lerp(color("#eee0fd"), bloom * 0.28);
+            self.orchard_lit(
+                BALL,
+                p,
+                v(0.064 + 0.025 * bloom, 0.143 + 0.045 * bloom, 0.047) * growth,
+                tint,
+                q,
+                0.05 + bloom * 0.18,
+                1.,
+            );
+        }
+        if bloom > 0.01 {
+            self.orchard_lit(
+                BALL,
+                tip + Vec3::Y * 0.035,
+                v(0.08, 0.055, 0.08) * growth,
+                color("#e1df99"),
+                Quat::IDENTITY,
+                0.29,
+                1.,
+            );
+            self.orchard_rim(
+                g,
+                bud.pos,
+                BLOOM_RADIUS * (0.3 + 0.7 * bloom),
+                side_tint(bud.friendly),
+                growth * (1. - bloom * 0.4),
+                reduced,
+            );
+        } else {
+            self.orchard_rim(
+                g,
+                bud.pos,
+                0.43,
+                side_tint(bud.friendly),
+                growth * 0.68,
+                true,
+            );
+        }
+        // Missing segments show the remaining bud health around its base.
+        for j in 0..6 {
+            if (j as f32 + 0.5) / 6. > health {
+                continue;
+            }
+            let a = j as f32 * TAU / 6.;
+            let p = base + v(a.cos() * 0.21, 0.009, a.sin() * 0.21);
+            self.fade(
+                LIGHT,
+                p,
+                v(0.025, 0.022, 0.025) * growth,
+                color("#e3d4f5"),
+                0.72 * growth,
+            );
+        }
+    }
+
+    pub(super) fn orchard(&mut self, g: &Game, t: f32, reduced: bool) {
+        for link in &g.orchard.mint {
+            self.mint_field(g, link, reduced);
+        }
+        for trail in &g.orchard.embers {
+            self.ember_field(g, trail, reduced);
+        }
+        for crown in &g.orchard.crowns {
+            self.pineapple_crown(crown, reduced);
+        }
+        for guard in &g.orchard.guards {
+            self.onion_shell(g, guard, t, reduced);
+        }
+        for cloud in &g.orchard.clouds {
+            self.onion_cloud(g, cloud, reduced);
+        }
+        for bud in &g.orchard.buds {
+            self.lavender_flower(g, bud, t, reduced);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use broto_sim::{Config, Input};
+
+    #[test]
+    fn orchard_props_are_finite_and_reduced_mode_bounds_instance_count() {
+        for id in ["hortela", "pimenta", "abacaxi", "cebola", "lavanda"] {
+            let mut g = Game::new(
+                Config {
+                    plant: id.into(),
+                    mode: "treino".into(),
+                    ..Default::default()
+                },
+                19,
+            );
+            g.world.obstacles.clear();
+            g.world.walkable.clear();
+            g.world.bases = None;
+            g.player.pos = Vec3::ZERO;
+            g.player.yaw = 0.;
+            g.player.grounded = true;
+            g.step(
+                1. / 60.,
+                &Input {
+                    power: true,
+                    ..Default::default()
+                },
+            );
+            for _ in 0..45 {
+                g.step(
+                    1. / 60.,
+                    &Input {
+                        forward: if id == "pimenta" { 0.8 } else { 0. },
+                        ..Default::default()
+                    },
+                );
+            }
+            let mut draw = DrawList(Vec::new());
+            let mut still = DrawList(Vec::new());
+            draw.orchard(&g, g.time, false);
+            still.orchard(&g, g.time, true);
+            assert!(!draw.0.is_empty(), "{id}");
+            assert!(still.0.len() <= draw.0.len() && draw.0.len() < 600, "{id}");
+            assert!(
+                draw.0.iter().all(|i| i.transform.is_finite()
+                    && i.color.is_finite()
+                    && i.emissive.is_finite()
+                    && (0. ..=1.).contains(&i.opacity)),
+                "{id}"
+            );
+        }
+    }
+}

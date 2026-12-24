@@ -1,0 +1,51 @@
+[package]
+name = "broto-bravo"
+version = "1.5.8"
+edition = "2021"
+publish = false
+description = "Ação botânica em primeira pessoa, solo e em rede local"
+
+[dependencies]
+broto_sim = { path = "sim" }
+broto_stage = { path = "stage" }
+broto_cast = { path = "cast" }
+fontdue = { version = "0.9", default-features = false, features = ["std"] }
+glam = { version = "0.30", features = ["serde"] }
+glow = "0.16"
+png = "0.17"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+sdl2 = { version = "0.38", default-features = false }
+
+[target.'cfg(all(unix, not(target_arch = "wasm32")))'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = [
+    "Win32_Foundation",
+    "Win32_Networking_WinSock",
+    "Win32_NetworkManagement_IpHelper",
+    "Win32_NetworkManagement_Ndis",
+    "Win32_Security_Cryptography",
+] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = "0.2"
+web-sys = { version = "0.3", features = ["Window", "Storage", "WebGl2RenderingContext", "console"] }
+
+[profile.dev]
+opt-level = 1
+debug = 1
+
+[profile.dev.package."*"]
+opt-level = 2
+
+[profile.release]
+strip = true
+codegen-units = 2
+
+[workspace]
+members = ["sim", "stage", "cast"]
+resolver = "2"

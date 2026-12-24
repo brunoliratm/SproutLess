@@ -1,0 +1,223 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#081f20">
+  <title>Sproutless — Prévia para navegador</title>
+  <meta name="description" content="Prévia de Sproutless para navegador de computador.">
+  <link rel="icon" href="dados/icone.png">
+  <style>
+    @font-face{font-family:Lilita;src:url(dados/lilita-one.ttf)}
+    @font-face{font-family:Nunito;src:url(dados/nunito.ttf);font-weight:700}
+    *{box-sizing:border-box}
+    [hidden]{display:none!important}
+    html,body,main{height:100%;width:100%;margin:0;overflow:hidden}
+    body{background:#061619;color:#fff8db;font:700 17px Nunito,system-ui,sans-serif;user-select:none}
+    main{position:relative;display:grid;place-items:center}
+    canvas{display:block;width:100%;height:100%;max-width:260vh;max-height:85vw;outline:0;touch-action:none}
+    .layer{position:absolute;inset:0;display:grid;justify-items:center;align-content:center;text-align:center;padding:1rem}
+    #splash{isolation:isolate;background:#123d32 url(dados/vila.png) center/cover}
+    #splash:before{content:'';position:absolute;inset:0;z-index:-1;background:linear-gradient(165deg,#13332f69,#081e23c4 76%),radial-gradient(ellipse at center,transparent,#03171c8c);backdrop-filter:blur(3px)}
+    #splash.game{background:#0219188a}
+    #splash.game:before{background:linear-gradient(#02191820,#02191880);backdrop-filter:blur(5px)}
+    #title{width:min(510px,58vw,75vh);display:block;filter:drop-shadow(0 10px 22px #0d242363);margin-bottom:clamp(10px,2.7vh,30px)}
+    #splash.game #title{width:min(290px,44vw,48vh);margin-bottom:12px}
+    #edition{margin:0 0 8px;padding:6px 14px 7px;border:1px solid #b0e67f;border-radius:3px;background:#0b3029;color:#d4faa9;font-size:clamp(13px,2.5vh,16px);line-height:1.2;letter-spacing:.02em;text-shadow:none}
+    #catalogue{margin:0;color:#fff8db;font-size:clamp(14px,2.7vh,20px);line-height:1.35}
+    #full{font-size:clamp(13px,2.35vh,17px);max-width:min(95%,34em);margin:7px 0 clamp(12px,3vh,26px);color:#e2f2e9;line-height:1.35;text-wrap:balance}
+    #splash.game #catalogue,#splash.game #full{display:none}
+    h1{font:400 clamp(21px,3.4vh,33px) Lilita,system-ui;color:#fffbe8;text-shadow:0 2px 2px #061619;margin:0}
+    #meter{margin-top:14px;width:min(390px,68vw);height:14px;padding:3px;background:#061e1c;transform:skew(-10deg);box-shadow:0 1px #bad89d4d}
+    #bar{background:linear-gradient(90deg,#78ce3e,#ccf873);width:100%;height:100%;transform-origin:left;transform:scaleX(0);transition:transform .18s ease-out}
+    p{max-width:39em;text-shadow:0 1px 4px #031d19;line-height:1.45;margin:.65rem 0 0}
+    #detail{font-size:.92rem;color:#eaf6dd;font-variant-numeric:tabular-nums}
+    canvas[data-aim="drag"]{cursor:grab}
+    canvas[data-aim="drag"]:active{cursor:none}
+    #aim-help{position:absolute;bottom:21%;display:flex;align-items:center;max-width:95%;padding:.5em .9em;gap:.55em;pointer-events:none;background:#081f20e8;border-left:3px solid #bdf560;color:#fffbe8;font-size:clamp(12px,2.1vh,18px);line-height:1.25}
+    #aim-help svg{width:1.12em;height:1.45em;flex:none;fill:#bdf560}
+    #aim-help svg+span+svg{margin-left:.6em;fill:#ffd64b}
+    button{appearance:none;border:0;background:#ffd64b;color:#112b26;font:400 clamp(22px,3vh,30px) Lilita,system-ui;padding:12px 36px 14px;cursor:pointer;margin-top:16px;box-shadow:0 5px #a96125;transform:skew(-5deg)}
+    button:hover,button:focus-visible{background:#bdf560;outline:3px solid #0c2722;outline-offset:3px}
+    @media(max-height:520px){#title{width:min(340px,50vw,48vh);margin-bottom:8px}#full{margin:5px 0 8px}#meter{margin-top:8px}#splash{padding:8px;overflow:auto;align-content:safe center}}
+    @media(max-height:355px){#title{width:min(200px,38vw,31vh)}#edition{padding:3px 9px;margin-bottom:4px}}
+    @media(prefers-reduced-motion:reduce){#bar{transition:none}}
+  </style>
+</head>
+<body>
+  <main>
+    <canvas id="game" aria-label="Sproutless, prévia para navegador. Use o mouse e o teclado para jogar." tabindex="0"></canvas>
+    <div id="aim-help" role="status" hidden>
+      <svg aria-hidden="true" viewBox="0 0 20 26"><rect x="1.5" y="1.5" width="17" height="23" rx="8" stroke="currentColor" fill="none" stroke-width="2"/><path d="M11 3a6 6 0 0 1 6 6v2h-6z"/></svg>
+      <span id="drag-aim">Arraste com o direito para mirar</span>
+      <svg aria-hidden="true" viewBox="0 0 20 26"><rect x="1.5" y="1.5" width="17" height="23" rx="8" stroke="currentColor" fill="none" stroke-width="2"/><path d="M9 3a6 6 0 0 0-6 6v2h6z"/></svg>
+      <span id="fire">Esquerdo para atirar</span>
+    </div>
+    <div class="layer" id="splash" role="region" aria-label="Carregamento da prévia" aria-describedby="catalogue full">
+      <img id="title" src="dados/titulo.png" alt="Sproutless">
+      <p id="edition">Prévia limitada</p>
+      <p id="catalogue">12 personagens · 3 modos · 2 mapas</p>
+      <p id="full" data-full="30,7,12">Para a melhor experiência, jogue a versão completa no PC. São 30 personagens, 7 modos e 12 mapas, com partidas em rede local.</p>
+      <h1 id="status" role="status">Abrindo a prévia</h1>
+      <div id="meter" role="progressbar" aria-label="Carregamento" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div id="bar"></div></div>
+      <p id="detail"></p>
+      <button type="button" id="retry" hidden>Tentar novamente</button>
+      <noscript>Ative o JavaScript para jogar.</noscript>
+    </div>
+  </main>
+  <script>
+    // This script precedes both engine files so the opening screen and even
+    // a missing-file error use the saved language. It never modifies a profile.
+    (() => {
+      const tags = ['pt-BR','en','es'];
+      const $ = id => document.getElementById(id);
+      const found = $('catalogue').textContent.match(/\d+/g);
+      const counts = found?.length===3 ? found : ['12','3','2'];
+      const [cast,modes,maps] = $('full').dataset.full.split(',');
+      const text = {
+        'pt-BR': {
+          title:'Sproutless — Prévia para navegador',
+          description:'Prévia de Sproutless para navegador de computador.',
+          canvas:'Sproutless, prévia para navegador. Use o mouse e o teclado para jogar.',
+          splash:'Carregamento da prévia', edition:'Prévia limitada',
+          full:`Para a melhor experiência, jogue a versão completa no PC. São ${cast} personagens, ${modes} modos e ${maps} mapas, com partidas em rede local.`,
+          catalogue:`${counts[0]} personagens · ${counts[1]} modos · ${counts[2]} mapas`,
+          meter:'Carregamento', dragAim:'Arraste com o direito para mirar', fire:'Esquerdo para atirar',
+          play:'Jogar prévia', retry:'Tentar novamente', opening:'Abrindo a prévia', loading:'Carregando a partida',
+          download:'Carregando a prévia', start:'Iniciando', graphics:'Preparando os gráficos',
+          terrain:'Preparando o terreno', scenery:'Montando o cenário',
+          character:'Preparando o personagem', team:'Preparando a equipe',
+          failed:'Não foi possível abrir a prévia',
+          files:'Mantenha a pasta dados junto do jogo e tente novamente.',
+          webgl:'Confira se o navegador permite WebGL 2 e recarregue a página.',
+          wasm:'Seu navegador precisa de suporte a WebAssembly.',
+          contextLost:'O navegador interrompeu os gráficos. Recarregue para continuar.',
+          acceleration:'Ative a aceleração gráfica ou use um navegador com suporte a WebGL 2.',
+          missingResource:'Recurso ausente', openFile:'Não foi possível abrir', incompleteFile:'Arquivo incompleto'
+        },
+        en: {
+          title:'Sproutless — Browser preview',
+          description:'Sproutless preview for desktop browsers.',
+          canvas:'Sproutless, browser preview. Use the mouse and keyboard to play.',
+          splash:'Loading the preview', edition:'Limited preview',
+          full:`For the best experience, play the full game on PC with ${cast} characters, ${modes} modes, ${maps} maps and local multiplayer.`,
+          catalogue:`${counts[0]} characters · ${counts[1]} modes · ${counts[2]} maps`,
+          meter:'Loading', dragAim:'Right-drag to aim', fire:'Left-click to fire',
+          play:'Play preview', retry:'Try again', opening:'Opening the preview', loading:'Loading the match',
+          download:'Loading the preview', start:'Starting', graphics:'Preparing graphics',
+          terrain:'Preparing terrain', scenery:'Loading scenery',
+          character:'Preparing the character', team:'Preparing the team',
+          failed:'Could not open the preview',
+          files:'Keep the dados folder next to the game and try again.',
+          webgl:'Check that your browser supports WebGL 2 and reload the page.',
+          wasm:'Your browser needs to support WebAssembly.',
+          contextLost:'The browser interrupted the graphics. Reload to continue.',
+          acceleration:'Enable graphics acceleration or use a browser that supports WebGL 2.',
+          missingResource:'Missing resource', openFile:'Could not open', incompleteFile:'Incomplete file'
+        },
+        es: {
+          title:'Sproutless — Vista previa para navegador',
+          description:'Vista previa de Sproutless para navegadores de escritorio.',
+          canvas:'Sproutless, vista previa para navegador. Usa el ratón y el teclado para jugar.',
+          splash:'Cargando la vista previa', edition:'Vista previa limitada',
+          full:`Para disfrutar de la mejor experiencia, juega a la versión completa para PC con ${cast} personajes, ${modes} modos, ${maps} mapas y multijugador en red local.`,
+          catalogue:`${counts[0]} personajes · ${counts[1]} modos · ${counts[2]} mapas`,
+          meter:'Cargando', dragAim:'Arrastra con el botón derecho para apuntar', fire:'Izquierdo para disparar',
+          play:'Jugar vista previa', retry:'Intentar de nuevo', opening:'Abriendo la vista previa', loading:'Cargando la partida',
+          download:'Cargando la vista previa', start:'Iniciando', graphics:'Preparando los gráficos',
+          terrain:'Preparando el terreno', scenery:'Montando el escenario',
+          character:'Preparando el personaje', team:'Preparando el equipo',
+          failed:'No se pudo abrir la vista previa',
+          files:'Mantén la carpeta dados junto al juego e inténtalo de nuevo.',
+          webgl:'Comprueba que tu navegador permite WebGL 2 y recarga la página.',
+          wasm:'Tu navegador debe ser compatible con WebAssembly.',
+          contextLost:'El navegador interrumpió los gráficos. Recarga para continuar.',
+          acceleration:'Activa la aceleración gráfica o usa un navegador compatible con WebGL 2.',
+          missingResource:'Recurso no disponible', openFile:'No se pudo abrir', incompleteFile:'Archivo incompleto'
+        }
+      };
+      let language, statusKey='opening', detailKey=null, percent=null;
+      const tr = key => text[language][key];
+      function put(el,value) {
+        if(el.textContent!==value)el.textContent=value;
+      }
+      function attr(el,name,value) {
+        value=String(value);
+        if(el.getAttribute(name)!==value)el.setAttribute(name,value);
+      }
+      function renderStatus() {
+        put($('status'),tr(statusKey));
+        if(detailKey===null)return;
+        const detail=tr(detailKey);
+        if(percent===null) {
+          put($('detail'),detail);
+        } else {
+          const value=Math.round(percent)+'%';
+          put($('detail'),detail+'  ·  '+value);
+          attr($('meter'),'aria-valuenow',Math.round(percent));
+          attr($('meter'),'aria-valuetext',detail+', '+value);
+        }
+      }
+      function setLanguage(tag) {
+        tag=tags.includes(tag)?tag:tags[0];
+        if(language===tag)return;
+        language=tag;
+        attr(document.documentElement,'lang',tag);
+        if(document.title!==tr('title'))document.title=tr('title');
+        attr(document.querySelector('meta[name="description"]'),'content',tr('description'));
+        attr($('game'),'aria-label',tr('canvas'));
+        attr($('splash'),'aria-label',tr('splash'));
+        attr($('meter'),'aria-label',tr('meter'));
+        for(const [id,key] of [['edition','edition'],['catalogue','catalogue'],['full','full'],['drag-aim','dragAim'],['fire','fire'],['retry','retry']]) {
+          put($(id),tr(key));
+        }
+        renderStatus();
+      }
+      // Access and parse failures are normal on some offline file:// pages.
+      let saved;
+      try { saved=JSON.parse(localStorage.getItem('sproutless-previa-v1'))?.settings?.language; } catch {}
+      setLanguage(saved);
+      globalThis.sproutUI=Object.freeze({
+        tr,
+        sync(index) {
+          if(Number.isInteger(index)&&index>=0&&index<tags.length)setLanguage(tags[index]);
+        },
+        status(key) {
+          statusKey=key;
+          renderStatus();
+        },
+        progress(value,key) {
+          percent=Math.min(100,Math.max(0,value));
+          detailKey=key;
+          const transform='scaleX('+percent/100+')';
+          if($('bar').style.transform!==transform)$('bar').style.transform=transform;
+          renderStatus();
+        },
+        finish() {
+          const splash=$('splash'), button=$('retry');
+          splash.classList.remove('game');
+          attr(splash,'aria-label',tr('edition'));
+          for(const id of ['status','meter','detail'])$(id).hidden=true;
+          put(button,tr('play'));
+          button.hidden=false;
+          button.focus();
+        },
+        error(key) {
+          statusKey='failed';
+          detailKey=key;
+          percent=null;
+          $('meter').hidden=true;
+          $('retry').hidden=false;
+          renderStatus();
+        }
+      });
+      $('retry').onclick=()=>location.reload();
+    })();
+    function missingFiles() {
+      globalThis.sproutUI.error('files');
+    }
+  </script>
+  <script src="dados/motor.js" onerror="missingFiles()"></script>
+  <script src="dados/jogo.js" onerror="missingFiles()"></script>
+</body>
+</html>
