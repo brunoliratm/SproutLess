@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#081f20">
+<title>Sproutless — Plantas ou zumbis?</title>
+<link rel="icon" href="imagens/Identidade/Sproutless.png">
+<link rel="stylesheet" href="site.css">
+<script defer src="elenco.js"></script>
+<script defer src="textos-jogo.js"></script>
+<script defer src="idioma.js"></script>
+<script defer src="media/Elenco/modelos.js"></script>
+<script defer src="vitrine.js"></script>
+<script defer src="site.js"></script>
+</head>
+<body>
+<svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+ <symbol id="download" viewBox="0 0 24 24"><path d="M12 2v13m-6-6 6 6 6-6M3 15v5q0 1 1 1h16q1 0 1-1v-5"/></symbol>
+ <symbol id="next" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></symbol>
+ <symbol id="open" viewBox="0 0 24 24"><path d="m5 19 14-14M6 5h13v13"/></symbol>
+ <symbol id="x" viewBox="0 0 24 24"><path d="m5 5 14 14M5 19 19 5"/></symbol>
+ <symbol id="plant" viewBox="0 0 24 24"><path d="M12 21v-6C4 16 2 11 2 6c7 0 10 4 10 9 0-9 4-12 10-12 0 6-3 10-10 10M6 21h12"/></symbol>
+ <symbol id="skull" viewBox="0 0 24 24"><path d="M6 16c-6-1-5-14 6-14s12 13 6 14v5H6zm4 2v3m4-3v3"/><circle cx="8" cy="11" r="1.3"/><circle cx="16" cy="11" r="1.3"/></symbol>
+ <symbol id="play" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M5 4q0-3 3-2l13 8q3 2 0 4L8 22q-3 1-3-2Z"/></symbol>
+ <symbol id="pause" viewBox="0 0 24 24"><path stroke-width="5" stroke-linecap="butt" d="M7 3v18M17 3v18"/></symbol>
+ <symbol id="expand" viewBox="0 0 24 24"><path d="M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6"/></symbol>
+ <symbol id="globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><ellipse cx="12" cy="12" rx="4.6" ry="10"/><path d="M2 12h20"/></symbol>
+ <symbol id="windows" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M1 1h10.2v10.2H1zm11.8 0H23v10.2H12.8zM1 12.8h10.2V23H1zm11.8 0H23V23H12.8z"/></symbol>
+ <symbol id="linux" viewBox="0 0 24 24">
+  <path fill="currentColor" stroke="none" fill-rule="evenodd" d="M6.3 7.7C6.1 4.1 6.9.4 11.9.4c4.8 0 5.6 3.4 5.8 7 .4 3.6 5.5 7 4.1 10.6l1.6 2.4c.5 1.1-.2 1.5-1.3 1.8l-3.2 1.1c-1.6.5-2.6.3-3.2-.9a13.5 13.5 0 0 1-7.3.1c-.9 1.1-1.6 1.3-3.3.7L1.5 22C.1 21.6.1 20.9.8 19.8L2 17.9c-1.3-3.8 4-7.5 4.3-10.2ZM8 6.5c0 2.6 2.9 2.6 2.9 0S8 4 8 6.5Zm4.5 0c0 2.7 3.5 2.7 3.5 0s-3.5-2.7-3.5 0ZM8.1 9l3 1.4c.4.2.8.2 1.3 0L15.5 9c-2.2-2-5.3-2-7.4 0ZM8 11c-.2 2.2-3.4 4.4-2.5 6.8.7.2 2.2 1.5 2.7 2.5 2.6 1.2 5.1 1.1 7.9 0 .6-1 1.7-2.4 2.5-2.7.5-2.6-2.6-5.1-2.9-6.7-2.8 2.2-5 2-7.7.1Z"/>
+  <path stroke-width="1.2" d="M9.7 6.7v.1m4-.1v.1"/>
+ </symbol>
+ <symbol id="github" viewBox="0 0 24 24"><path stroke="none" fill="currentColor" d="M12 .5a11.8 11.8 0 0 0-3.7 23c.6.1.8-.3.8-.6v-2.3c-3.2.7-3.9-1.3-3.9-1.3-.5-1.4-1.3-1.7-1.3-1.7-1.1-.7.1-.7.1-.7 1.2.1 1.9 1.2 1.9 1.2 1 1.9 2.7 1.4 3.3 1.1.1-.7.4-1.2.8-1.5-2.7-.3-5.5-1.3-5.5-5.9 0-1.3.5-2.4 1.2-3.2-.1-.3-.5-1.5.2-3.2 0 0 1-.3 3.3 1.3a12 12 0 0 1 6 0c2.3-1.6 3.2-1.3 3.2-1.3.7 1.7.3 2.9.2 3.2.8.8 1.3 1.9 1.3 3.2 0 4.6-2.9 5.6-5.5 5.9.4.4.8 1.1.8 2.2v3c0 .4.2.7.8.6A11.8 11.8 0 0 0 12 .5Z"/></symbol>
+ <symbol id="bolt" viewBox="0 0 24 24"><path d="M14 1 3 14h8l-1 9L21 9h-8Z"/></symbol>
+ <symbol id="crosshair" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 1v5m0 12v5M1 12h5m12 0h5"/></symbol>
+ <symbol id="shield" viewBox="0 0 24 24"><path d="m12 2 9 4c0 8-1 11-9 16C4 17 3 14 3 6Z"/></symbol>
+ <symbol id="heart" viewBox="0 0 24 24"><path d="M12 21C9 18 2 13 2 8a5.5 5.5 0 0 1 10-3 5.5 5.5 0 0 1 10 3c0 5-7 10-10 13Z"/></symbol>
+ <symbol id="map" viewBox="0 0 24 24"><path d="m2 5 7-3 6 3 7-3v17l-7 3-6-3-7 3ZM9 2v17m6-14v17"/></symbol>
+ <symbol id="leaf" viewBox="0 0 80 52"><path fill="#baf35b" d="M2 50Q8 8 79 2 55 54 2 50"/><path fill="#4cb838" d="M2 50Q29 25 62 14L45 25 79 2Q55 54 2 50"/></symbol>
+ <symbol id="shine" viewBox="0 0 40 40"><path fill="currentColor" d="M20 0q2 18 20 20-18 2-20 20Q18 22 0 20 18 18 20 0"/></symbol>
+</svg>
+<header class="top">
+ <a class="brand" href="#inicio"><img src="imagens/Identidade/Sproutless.png" alt=""><span>SPROUT<span>LESS</span></span></a>
+ <button id="menu" aria-label="Menu" aria-controls="nav" aria-expanded="false"><svg viewBox="0 0 24 24"><path d="M2 5h20M2 12h20M2 19h20"/></svg></button>
+ <nav id="nav" aria-label="Navegação principal">
+  <a href="#inicio" aria-current="location">Início</a>
+  <a href="#personagens">Personagens</a>
+  <a href="#modos">Modos</a>
+  <a href="#mapas">Mapas</a>
+ </nav>
+ <div class="tools">
+  <div class="language">
+   <button id="language" aria-label="Idioma" aria-haspopup="menu" aria-controls="languages" aria-expanded="false"><svg aria-hidden="true"><use href="#globe"/></svg></button>
+   <div id="languages" role="menu" aria-label="Idioma" hidden>
+    <button role="menuitemradio" tabindex="-1" data-lang="auto" aria-checked="true">Automático</button>
+    <button role="menuitemradio" tabindex="-1" data-lang="pt" lang="pt-BR" aria-checked="false">Português</button>
+    <button role="menuitemradio" tabindex="-1" data-lang="en" lang="en" aria-checked="false">English</button>
+    <button role="menuitemradio" tabindex="-1" data-lang="es" lang="es" aria-checked="false">Español</button>
+   </div>
+  </div>
+  <button class="small-dl" data-download><svg><use href="#download"/></svg>Downloads</button>
+ </div>
+</header>
+<main>
+ <section id="inicio" class="hero" aria-label="Sproutless">
+  <div class="scenery" aria-hidden="true"></div>
+  <div class="scene" aria-hidden="true">
+   <div class="splash left"></div><div class="splash right"></div>
+   <div class="fighter plant"></div><div class="fighter zombie"></div>
+   <svg class="fleck f1"><use href="#leaf"/></svg><svg class="fleck f2"><use href="#leaf"/></svg>
+   <svg class="fleck f3"><use href="#leaf"/></svg><svg class="fleck f4"><use href="#shine"/></svg>
+   <svg class="fleck f5"><use href="#shine"/></svg><svg class="fleck f6"><use href="#shine"/></svg>
+   <svg class="fleck f7"><use href="#bolt"/></svg><svg class="fleck f8"><use href="#bolt"/></svg>
+  </div>
+  <video id="opening" muted loop playsinline preload="none" aria-hidden="true">
+   <source src="media/Sproutless.webm" type="video/webm" media="(max-width: 980px)">
+   <source src="media/Sproutless.mp4" type="video/mp4">
+   <source src="media/Sproutless.webm" type="video/webm">
+  </video>
+  <div class="headline">
+    <h1><img src="assets/sproutless-title.png" alt="Sproutless" width="1080" height="572"></h1>
+    <p>Um FPS de plantas e zumbis</p>
+    <button class="paint" data-download><svg><use href="#download"/></svg>Baixar agora</button>
+    <div class="platforms" role="group" aria-label="Sistemas e disponibilidade">
+     <button data-download="windows" aria-label="Windows"><svg aria-hidden="true"><use href="#windows"/></svg></button>
+     <button data-download="linux" aria-label="Linux"><svg aria-hidden="true"><use href="#linux"/></svg></button>
+    </div>
+    <a class="try" href="jogar/"><svg><use href="#play"/></svg>Prévia limitada no navegador</a>
+  </div>
+  <div class="playback">
+   <button id="toggle-film" aria-label="Ver vídeo de abertura"><svg><use href="#play"/></svg></button>
+   <button id="expand-film" aria-label="Ampliar vídeo"><svg><use href="#expand"/></svg></button>
+  </div>
+  <div class="scenes" role="group" aria-label="Cenas da abertura">
+    <button aria-label="Naná e Riff na Vila dos Ventos" aria-pressed="true"></button>
+    <button aria-label="Dina e Bóris na Estação da Aurora" aria-pressed="false"></button>
+    <button aria-label="Taya e Kuro no Bosque Bioluminescente" aria-pressed="false"></button>
+  </div>
+ </section>
+ <section class="cast paper" id="personagens" data-team="plants">
+  <div class="inner">
+   <div class="select">
+    <p class="label">30 personagens</p>
+    <h2>Escolha seu lado</h2>
+    <div class="teams" role="group" aria-label="Equipe">
+     <button data-side="plants" aria-pressed="true"><svg><use href="#plant"/></svg>Plantas</button>
+     <button data-side="zombies" aria-pressed="false"><svg><use href="#skull"/></svg>Zumbis</button>
+    </div>
+    <div class="portraits" role="group" aria-label="Personagens"></div>
+   </div>
+   <div class="stage">
+    <div class="ink"></div>
+    <div class="illustration" aria-hidden="true"><canvas width="768" height="768"></canvas></div>
+    <svg class="flash"><use href="#shine"/></svg>
+    <button class="prev round" aria-label="Personagem anterior"><svg><use href="#next"/></svg></button>
+    <button class="next round" aria-label="Próximo personagem"><svg><use href="#next"/></svg></button>
+    <div class="caption" aria-live="polite">
+     <h3 id="name"></h3>
+     <span id="role"></span>
+    </div>
+   </div>
+  </div>
+ </section>
+ <section id="modos" class="modes">
+  <div class="inner">
+   <div class="section-title"><div><p class="label">7 modos de jogo</p><h2>Entre na disputa</h2></div></div>
+   <div class="match">
+    <div class="pick" role="group" aria-label="Modos de jogo"></div>
+    <div class="mode-shot">
+     <div class="monitor">
+      <video id="gameplay" muted playsinline preload="none" width="1280" height="720"></video>
+      <img alt="" id="mode-fallback" hidden width="1280" height="720">
+      <span class="elapsed" aria-hidden="true"></span>
+      <button id="toggle-modes" aria-label="Pausar modos"><svg><use href="#pause"/></svg></button>
+     </div>
+     <div class="details"><h3 id="mode"></h3><p id="rule"></p></div>
+    </div>
+   </div>
+  </div>
+ </section>
+ <section id="mapas" class="world paper">
+  <div class="inner">
+   <div class="section-title">
+    <div><p class="label">12 mapas</p><h2>Explore as arenas</h2></div>
+    <div class="paging">
+     <button aria-label="Mapas anteriores" class="prev round"><svg><use href="#next"/></svg></button>
+     <span id="page" aria-live="polite"></span>
+     <button aria-label="Próximos mapas" class="next round"><svg><use href="#next"/></svg></button>
+    </div>
+   </div>
+   <div id="places"></div>
+  </div>
+ </section>
+</main>
+<footer>
+ <div class="inner">
+  <div class="about">
+   <a href="#inicio"><img class="mark" src="assets/sproutless-title.png" alt="Sproutless" width="1080" height="572" loading="lazy"></a>
+   <p>Defenda o broto, escolte a carga ou dispute a arena. Jogue solo ou com um amigo na rede local.</p>
+  </div>
+  <div class="foot-links">
+   <h3>O jogo</h3>
+   <a href="#personagens">Personagens</a>
+   <a href="#modos">Modos de jogo</a>
+   <a href="#mapas">Mapas</a>
+   <a href="jogar/">Prévia limitada <svg><use href="#play"/></svg></a>
+  </div>
+  <div class="foot-links">
+   <h3>Downloads</h3>
+   <a href="https://github.com/brunoliratm/SproutLess/releases/download/v1.5.8/Sproutless-1.5.8-Setup-x64.exe" download><svg><use href="#windows"/></svg>Windows <small>.exe</small></a>
+   <button data-download="linux"><svg><use href="#linux"/></svg>Linux <svg><use href="#next"/></svg></button>
+   <button data-download>Todos os formatos <svg><use href="#next"/></svg></button>
+  </div>
+  <div class="foot-links">
+   <h3>Projeto</h3>
+   <a href="https://github.com/brunoliratm/SproutLess" rel="noopener noreferrer" target="_blank"><svg><use href="#github"/></svg>GitHub<svg><use href="#open"/></svg></a>
+   <a href="jogar/dados/avisos.txt" target="_blank" rel="noopener">Créditos e licenças <svg><use href="#open"/></svg></a>
+  </div>
+  <div class="foot-base">
+   <span><img src="imagens/Identidade/Sproutless.png" alt="" width="28" height="28">Sproutless · 1.5.8</span>
+   <a href="#inicio">Voltar ao início <svg><use href="#next"/></svg></a>
+  </div>
+ </div>
+</footer>
+<dialog id="downloads" aria-labelledby="dl-title">
+ <button class="close round" aria-label="Fechar"><svg><use href="#x"/></svg></button>
+ <p class="label">Versão completa · 1.5.8</p>
+ <h2 id="dl-title">Baixar Sproutless</h2>
+ <p>30 personagens, 7 modos e 12 mapas. Jogue offline ou com um amigo na mesma rede.</p>
+ <div class="systems">
+  <div class="system" data-system="linux">
+   <button aria-expanded="true" aria-controls="linux-build"><svg><use href="#linux"/></svg>Linux <small>x86-64</small></button>
+   <div id="linux-build" class="build"><div>
+     <a href="https://github.com/brunoliratm/SproutLess/releases/download/v1.5.8/sproutless_1.5.8_amd64.deb" download><svg><use href="#download"/></svg>Baixar .deb <small>Ubuntu e Debian</small></a>
+     <a href="https://github.com/brunoliratm/SproutLess/releases/download/v1.5.8/sproutless-1.5.8-1.x86_64.rpm" download><svg><use href="#download"/></svg>Baixar .rpm <small>Fedora</small></a>
+     <a href="https://github.com/brunoliratm/SproutLess/releases/download/v1.5.8/Sproutless-1.5.8-x86_64.AppImage" download><svg><use href="#download"/></svg>Baixar AppImage <small>Portátil</small></a>
+   </div></div>
+  </div>
+  <div class="system" data-system="windows">
+   <button aria-expanded="false" aria-controls="windows-build"><svg><use href="#windows"/></svg>Windows <small>x64</small></button>
+   <div id="windows-build" class="build" inert><div>
+     <a href="https://github.com/brunoliratm/SproutLess/releases/download/v1.5.8/Sproutless-1.5.8-Setup-x64.exe" download><svg><use href="#download"/></svg>Baixar .exe <small>Instalador</small></a>
+   </div></div>
+  </div>
+ </div>
+ <a class="try" href="jogar/"><svg><use href="#play"/></svg>Prévia limitada no navegador</a>
+ <p class="limits">No computador · Solo · 12 personagens, 3 modos e 2 mapas</p>
+</dialog>
+<dialog id="cinema" aria-label="Vídeo de apresentação">
+ <button class="close round" aria-label="Fechar"><svg><use href="#x"/></svg></button>
+</dialog>
+<dialog id="landscape" aria-labelledby="place-title">
+ <button class="close round" aria-label="Fechar"><svg><use href="#x"/></svg></button>
+ <img id="large-map" alt="" width="1280" height="720">
+ <div><h3 id="place-title"></h3><p id="place-description"></p><button id="view"><svg><use href="#map"/></svg>Vista aérea</button></div>
+</dialog>
+</body>
+</html>

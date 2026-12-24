@@ -1,0 +1,403 @@
+// Recorte local do almanaque e das regras da versão 1.5.8.
+const details = {
+  abacaxi: {"category":"Ataque","frame":[5,6,128,128]},
+  pimenta: {"category":"Ataque","frame":[141,6,128,128]},
+  bambu: {"category":"Ataque","frame":[277,6,128,128]},
+  melancia: {"category":"Ataque","frame":[413,6,128,128]},
+  lirio: {"category":"Defesa","frame":[549,6,128,128]},
+  orquidea: {"category":"Ataque","frame":[685,6,128,128]},
+  cacau: {"category":"Defesa","frame":[821,6,128,128]},
+  hortela: {"category":"Suporte","frame":[957,6,128,128]},
+  pitaya: {"category":"Ataque","frame":[1093,6,128,128]},
+  cebola: {"category":"Suporte","frame":[1229,6,128,128]},
+  milho: {"category":"Ataque","frame":[1365,6,128,128]},
+  maracuja: {"category":"Suporte","frame":[1501,6,128,128]},
+  coco: {"category":"Defesa","frame":[1637,6,128,128]},
+  lavanda: {"category":"Suporte","frame":[1773,6,128,128]},
+  vitoria: {"category":"Defesa","frame":[1909,6,128,128]},
+  bananeira: {"category":"Suporte","frame":[5,142,128,128]},
+  dioneia: {"category":"Ataque","frame":[1942,1480,100,100]},
+  marujo: {"category":"Defesa","frame":[141,142,128,128]},
+  cuspidor: {"category":"Defesa","frame":[413,142,128,128]},
+  mergulhador: {"category":"Ataque","frame":[1229,142,128,128]},
+  geada: {"category":"Defesa","frame":[1637,142,128,128]},
+  roqueiro: {"category":"Suporte","frame":[1365,142,128,128]},
+  bomba: {"category":"Ataque","frame":[821,142,128,128]},
+  apicultor: {"category":"Suporte","frame":[413,278,128,128]},
+  maquinista: {"category":"Ataque","frame":[549,278,128,128]},
+  ferreiro: {"category":"Ataque","frame":[685,278,128,128]},
+  arqueiro: {"category":"Ataque","frame":[821,278,128,128]},
+  medico: {"category":"Suporte","frame":[957,142,128,128]},
+  cartografo: {"category":"Suporte","frame":[957,278,128,128]},
+  ninja: {"category":"Ataque","frame":[1501,142,128,128]}
+};
+const rules = {
+  defesa: "Plante reforços nos vasos e aguente 20 ondas. A cada cinco, um chefe vem atrás do broto.",
+  infinito: "Uma vida e nenhum limite de ondas. A cada três, um chefe entra na arena.",
+  colheita: "Derrube zumbis, recolha as sementes e defenda cada cesto cheio. Você tem três minutos para completar os três.",
+  escolta: "Uma rodada para atacar, outra para defender. Leve a carga mais longe que os rivais ou faça a entrega em menos tempo.",
+  treino: "Acerte alvos parados ou em movimento. Teste as habilidades e o Surto com vida e munição infinitas.",
+  equipes: "Quatro contra quatro. A primeira equipe a chegar à meta vence. Se os quatro minutos acabarem, ganha quem estiver na frente.",
+  dominio: "Cada bandeira da sua equipe vale um ponto por segundo. Divida o time entre os três pontos e chegue a 150 primeiro."
+};
+
+const get = selector => document.querySelector(selector);
+const all = selector => [...document.querySelectorAll(selector)];
+const picture = (id, suffix = '') => 'imagens/Personagens/Modelos/' + id + suffix + '.webp';
+const mapPath = (id, type='rua') => 'imagens/Mapas/Vistas/' + id + '-' + type + '.webp';
+const symbol = id => '<svg aria-hidden="true"><use href="#' + id + '"/></svg>';
+function select(buttons, selected) {
+  for (const b of buttons) b.setAttribute('aria-pressed', b === selected);
+}
+function animate(node, name='reveal') {
+  node.classList.remove(name);
+  void node.offsetWidth;
+  node.classList.add(name);
+}
+
+const menu = get('#menu');
+function toggleMenu(open) {
+  menu.setAttribute('aria-expanded', open);
+  get('nav').classList.toggle('visible',open);
+}
+menu.onclick = () => toggleMenu(menu.getAttribute('aria-expanded') === 'false');
+document.addEventListener('click',e=>{ if(!menu.contains(e.target)) toggleMenu(false) });
+document.addEventListener('keydown',e=>{
+  if(e.key==='Escape' && menu.getAttribute('aria-expanded')==='true'){
+    toggleMenu(false);
+    menu.focus();
+  }
+});
+const sections = all('main > section');
+const links = all('#nav a');
+function markSection(){
+  const active = sections.filter(s=>s.getBoundingClientRect().top <= innerHeight * .4).at(-1) || sections[0];
+  for(const link of links){
+    if(link.hash === '#' + active.id) link.setAttribute('aria-current','location');
+    else link.removeAttribute('aria-current');
+  }
+}
+window.addEventListener('scroll',markSection,{passive:true});
+markSection();
+const downloads=get('#downloads');
+const systems=all('[data-system]');
+const preferredSystem=/^win/i.test(navigator.userAgentData?.platform || navigator.platform) ? 'windows' : 'linux';
+function selectSystem(id){
+  for(const row of systems){
+    const match=row.dataset.system===id;
+    const heading=row.querySelector('button');
+    heading.setAttribute('aria-expanded',match);
+    get('#'+heading.getAttribute('aria-controls')).inert=!match;
+  }
+}
+for(const row of systems) row.querySelector('button').onclick=()=>selectSystem(row.dataset.system);
+for(const button of all('[data-download]')) button.onclick = () => {
+  selectSystem(button.dataset.download || preferredSystem);
+  downloads.showModal();
+  downloads.scrollTop=0;
+  if(button.dataset.download){
+    const active=downloads.querySelector('[aria-expanded=true]');
+    active.focus({preventScroll:true});
+    active.parentElement.scrollIntoView({block:'nearest',behavior:'instant'});
+  }
+};
+for(const dialog of all('dialog')){
+  dialog.querySelector('.close').onclick = () => dialog.close();
+  dialog.addEventListener('click',e=>{
+    const r = dialog.getBoundingClientRect();
+    if(e.target===dialog && (e.clientX<r.left || e.clientX>r.right || e.clientY<r.top || e.clientY>r.bottom)) dialog.close();
+  });
+}
+
+const scenes = [
+  ['vila','abacaxi','roqueiro'],
+  ['neve','dioneia','ferreiro'],
+  ['fungos','pitaya','ninja']
+];
+const hero = get('.hero');
+const reduced=matchMedia('(prefers-reduced-motion: reduce)');
+// Stop decoding outside the visible section, in background tabs and under dialogs.
+function watchSection(section,update){
+  let visible=false;
+  const sync=()=>update(visible && !document.hidden && !get('dialog[open]'));
+  new IntersectionObserver(([entry])=>{
+    visible=entry.isIntersecting;
+    sync();
+  }).observe(section);
+  const observer=new MutationObserver(sync);
+  for(const dialog of all('dialog'))observer.observe(dialog,{attributes:true,attributeFilter:['open']});
+  document.addEventListener('visibilitychange',sync);
+  return sync;
+}
+const film=get('#opening');
+const toggleFilm=get('#toggle-film');
+const cinema=get('#cinema');
+let playIntro=!reduced.matches;
+function filmControl(){
+  const playing=!film.paused;
+  toggleFilm.setAttribute('aria-label',t(playing?'Pausar vídeo':film.currentTime?'Continuar vídeo':'Ver vídeo de abertura'));
+  toggleFilm.innerHTML=symbol(playing?'pause':'play');
+}
+const syncIntro=watchSection(hero,visible=>{
+  if(visible && playIntro){
+    film.play().catch(error=>{
+      if(error.name==='AbortError')return;
+      playIntro=false;
+      filmControl();
+    });
+  }else film.pause();
+});
+film.onplaying=()=>{
+  hero.classList.add('filming');
+  filmControl();
+};
+film.onpause=filmControl;
+film.addEventListener('error',()=>{
+  if(film.networkState===film.NETWORK_NO_SOURCE || film.error){
+    hero.classList.remove('filming');
+    get('.playback').hidden=true;
+  }
+},true);
+toggleFilm.onclick=()=>{
+  playIntro=film.paused;
+  syncIntro();
+};
+reduced.addEventListener('change',()=>{
+  playIntro=!reduced.matches;
+  if(!playIntro)hero.classList.remove('filming');
+  syncIntro();
+});
+document.addEventListener('site-language',filmControl);
+get('#expand-film').onclick=()=>{
+  let trailer=cinema.querySelector('video');
+  if(!trailer){
+    trailer=film.cloneNode(true);
+    trailer.removeAttribute('id');
+    trailer.removeAttribute('aria-hidden');
+    trailer.controls=true;
+    trailer.loop=false;
+    cinema.append(trailer);
+  }
+  cinema.showModal();
+  trailer.currentTime=0;
+  trailer.play().catch(()=>{}); // Native playback controls stay available.
+};
+cinema.onclose=()=>cinema.querySelector('video').pause();
+const sceneKeys = all('.scenes button');
+sceneKeys.forEach((button,index)=>{
+  button.onclick=()=>{
+    const [map,plant,zombie]=scenes[index];
+    select(sceneKeys,button);
+    hero.dataset.slide=index;
+    get('.scenery').style.backgroundImage='url('+mapPath(map)+')';
+    get('.plant').style.setProperty('--sprite','url('+picture(plant)+')');
+    get('.zombie').style.setProperty('--sprite','url('+picture(zombie)+')');
+    animate(get('.scene'));
+  };
+});
+const motion = matchMedia('(hover:hover) and (prefers-reduced-motion:no-preference)');
+hero.onpointermove = e=>{
+  if(!motion.matches || hero.classList.contains('filming'))return;
+  const r=hero.getBoundingClientRect();
+  hero.style.setProperty('--pan', (e.clientX/r.width-.5)*10+'px');
+  hero.style.setProperty('--tilt', ((e.clientY-r.top)/r.height-.5)*8+'px');
+};
+hero.onpointerleave=()=>{
+  hero.style.removeProperty('--pan');
+  hero.style.removeProperty('--tilt');
+};
+
+const teamButtons=all('.teams button');
+const group=get('.portraits');
+const model=get('.illustration');
+const roles={Ataque:'crosshair',Defesa:'shield',Suporte:'heart'};
+const displayActor=characterStage(model);
+let roster, current;
+function caption(){
+  const item=roster[current];
+  const {category}=details[item.id];
+  get('#name').textContent=t(item.name);
+  get('#role').innerHTML=symbol(roles[category])+t(category)+' · '+t(item.weapon);
+}
+function showHero(i,transform=true){
+  current=(i+roster.length)%roster.length;
+  select(group.children,group.children[current]);
+  caption();
+  animate(get('.caption'));
+  displayActor(roster[current].id,transform);
+}
+function team(button,transform=true){
+  const side=button.dataset.side;
+  get('#personagens').dataset.team=side;
+  select(teamButtons,button);
+  roster=data[side];
+  group.replaceChildren(...roster.map((item,index)=>{
+    const option=document.createElement('button');
+    option.setAttribute('aria-label',t(item.name));
+    option.title=t(item.name);
+    const [x,y,w,h]=details[item.id].frame;
+    option.style.setProperty('--cx',100*x/(2048-w)+'%');
+    option.style.setProperty('--cy',100*y/(2464-h)+'%');
+    option.style.setProperty('--w',2048/w*100+'%');
+    option.style.setProperty('--h',2464/h*100+'%');
+    option.onclick=()=>showHero(index);
+    return option;
+  }));
+  showHero(side==='plants'?roster.findIndex(p=>p.id==='pitaya'):0,transform);
+}
+teamButtons.forEach(b=>b.onclick=()=>team(b));
+team(teamButtons[0],false);
+get('.stage .prev').onclick=()=>showHero(current-1);
+get('.stage .next').onclick=()=>showHero(current+1);
+
+
+const shots={
+  defesa:'Guardioes/Onda-3',escolta:'Escolta/Escolta-disputa',equipes:'Combate/Boris-Investida',
+  dominio:'Mapas/Vistas/ruinas-equipes',infinito:'Mapas/Vistas/fungos-rua',
+  colheita:'Mapas/Vistas/fazenda-rua',treino:'Habilidades/Dr-Ponto'
+};
+const modes=Object.keys(shots).map(id=>data.modes.find(m=>m.id===id));
+const clip=get('#gameplay'), still=get('#mode-fallback'), pauseModes=get('#toggle-modes');
+const progress=get('.elapsed');
+let modeIndex=0, rotating=!reduced.matches, inView=false, fallbackTimer;
+const modeKeys=modes.map((m,index)=>{
+  const button=document.createElement('button');
+  button.onclick=()=>showMode(index);
+  get('.pick').append(button);
+  return button;
+});
+function modeCaption(){
+  const m=modes[modeIndex];
+  get('#mode').textContent=t(m.goal);
+  get('#rule').textContent=t(rules[m.id]);
+  clip.setAttribute('aria-label',t(m.name));
+  still.alt=t(m.name);
+}
+function modeControl(){
+  pauseModes.innerHTML=symbol(rotating?'pause':'play');
+  pauseModes.setAttribute('aria-label',t(rotating?'Pausar modos':'Reproduzir modos'));
+}
+function translateModes(){
+  modeKeys.forEach((button,i)=>button.innerHTML=t(modes[i].name)+symbol('next'));
+  modeCaption();
+  modeControl();
+}
+function nextMode(){
+  if (rotating && inView) showMode((modeIndex+1)%modes.length);
+}
+function playMode(){
+  clearTimeout(fallbackTimer);
+  if(!inView){clip.pause();return}
+  if(!still.hidden){
+    if(rotating) fallbackTimer=setTimeout(nextMode,6000);
+    return;
+  }
+  if(!clip.hasAttribute('src')){
+    clip.preload='auto';
+    const format=clip.canPlayType('video/mp4; codecs="avc1.64001f"')?'mp4':'webm';
+    clip.src='media/Modos/'+modes[modeIndex].id+'.'+format;
+  }
+  if(!rotating){clip.pause();return}
+  if(clip.ended){nextMode();return}
+  clip.play().catch(error=>{
+    if(error.name==='NotAllowedError'){
+      rotating=false;
+      modeControl();
+    }
+  });
+}
+function showMode(index){
+  modeIndex=index;
+  select(modeKeys,modeKeys[index]);
+  modeCaption();
+  clip.pause();
+  clip.removeAttribute('src');
+  clip.hidden=false;
+  still.hidden=true;
+  progress.style.transition='none';
+  progress.style.transform='scaleX(0)';
+  playMode();
+}
+clip.onerror=()=>{
+  // Never request a photo for a working clip, even while buffering.
+  if(!clip.error || !clip.hasAttribute('src'))return;
+  if(clip.src.endsWith('.mp4') && clip.canPlayType('video/webm')){
+    clip.src=clip.src.replace(/\.mp4$/,'.webm');
+  }else{
+    clip.hidden=true;
+    still.src='imagens/'+shots[modes[modeIndex].id]+'.webp';
+    still.hidden=false;
+  }
+  playMode();
+};
+clip.onended=nextMode;
+clip.ontimeupdate=()=>{
+  if(!(clip.duration>0)) return;
+  progress.style.removeProperty('transition');
+  progress.style.transform='scaleX('+clip.currentTime/clip.duration+')';
+};
+pauseModes.onclick=()=>{
+  rotating=!rotating;
+  modeControl();
+  playMode();
+};
+reduced.addEventListener('change',()=>{
+  rotating=!reduced.matches;
+  modeControl();
+  playMode();
+});
+translateModes();
+showMode(0);
+watchSection(get('.monitor'),visible=>{
+  inView=visible;
+  playMode();
+});
+
+const maps=['vila','fungos','outono','neon','neve','farol','deserto','ruinas','vulcao','canais','fazenda','porto']
+  .map(id=>data.maps.find(m=>m.id===id));
+const total=maps.length/3;
+let page=0;
+function showMap(map,aerial=false){
+  get('#place-title').textContent=t(map.name);
+  get('#place-description').textContent=t(map.description);
+  get('#large-map').src=mapPath(map.id,aerial?'vista':'rua');
+  get('#large-map').alt=t(map.name)+' · '+t(aerial?'Vista aérea':'Ao nível dos olhos');
+  get('#view').innerHTML=symbol('map')+t(aerial?'Ao nível dos olhos':'Vista aérea');
+  get('#view').onclick=()=>showMap(map,!aerial);
+  const dialog=get('#landscape');
+  dialog.dataset.map=map.id;
+  dialog.dataset.aerial=String(aerial);
+  if(!dialog.open) dialog.showModal();
+}
+const guides = ['abacaxi','ninja','arqueiro','roqueiro','geada','marujo','pimenta','dioneia','ferreiro','orquidea','mergulhador','milho'];
+function showPage(i){
+  page=(i+total)%total;
+  get('#page').textContent=(page+1)+' / '+total;
+  get('#places').replaceChildren(...maps.slice(page*3,page*3+3).map((map,index)=>{
+    const card=document.createElement('button');
+    card.className='place';
+    card.innerHTML='<img loading="lazy" src="'+mapPath(map.id)+'" alt="">'+t(map.name)+symbol('open');
+    const visitor = document.createElement('span');
+    visitor.className='visitor';
+    visitor.style.setProperty('--guest','url('+picture(guides[page*3+index])+')');
+    card.append(visitor);
+    card.onclick=()=>showMap(map);
+    return card;
+  }));
+  animate(get('#places'));
+}
+showPage(0);
+get('.paging .prev').onclick=()=>showPage(page-1);
+get('.paging .next').onclick=()=>showPage(page+1);
+
+document.addEventListener('site-language',()=>{
+  caption();
+  Array.from(group.children).forEach((button,i)=>{
+    button.title=t(roster[i].name);
+    button.setAttribute('aria-label',button.title);
+  });
+  translateModes();
+  const dialog=get('#landscape');
+  if(dialog.open) showMap(maps.find(m=>m.id===dialog.dataset.map),dialog.dataset.aerial==='true');
+  showPage(page);
+});

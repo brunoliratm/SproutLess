@@ -1,0 +1,163 @@
+// The page and the game use the same Portuguese keys. Only the presentation
+// stores this preference. It never writes to a browser or desktop game profile.
+const siteCopy = {
+  'Sproutless — Plantas ou zumbis?': ['Sproutless — Plants or zombies?', 'Sproutless — ¿Plantas o zombis?'],
+  'Menu': ['Menu', 'Menú'],
+  'Navegação principal': ['Main navigation', 'Navegación principal'],
+  'Início': ['Home', 'Inicio'],
+  'Personagens': ['Characters', 'Personajes'],
+  'Modos': ['Modes', 'Modos'],
+  'Mapas': ['Maps', 'Mapas'],
+  'Downloads': ['Downloads', 'Descargas'],
+  'Idioma': ['Language', 'Idioma'],
+  'Automático': ['Automatic', 'Automático'],
+  'Um FPS de plantas e zumbis': ['A plants vs. zombies FPS', 'Un FPS de plantas y zombis'],
+  'Baixar agora': ['Download now', 'Descargar ahora'],
+  'Sistemas e disponibilidade': ['Platforms and availability', 'Sistemas y disponibilidad'],
+  'Prévia limitada no navegador': ['Limited browser demo', 'Demo limitada en el navegador'],
+  'Ver vídeo de abertura': ['Play intro video', 'Reproducir video de inicio'],
+  'Pausar vídeo': ['Pause video', 'Pausar video'],
+  'Continuar vídeo': ['Resume video', 'Continuar video'],
+  'Pausar modos': ['Pause game modes', 'Pausar modos'],
+  'Reproduzir modos': ['Play game modes', 'Reproducir modos'],
+  'Ampliar vídeo': ['Expand video', 'Ampliar video'],
+  'Vídeo de apresentação': ['Game trailer', 'Video de presentación'],
+  'Cenas da abertura': ['Opening scenes', 'Escenas de inicio'],
+  'Naná e Riff na Vila dos Ventos': ['Naná and Riff in Wind Village', 'Naná y Riff en Villa de los Vientos'],
+  'Dina e Bóris na Estação da Aurora': ['Dina and Bóris at Aurora Station', 'Dina y Bóris en Estación de la Aurora'],
+  'Taya e Kuro no Bosque Bioluminescente': ['Taya and Kuro in Bioluminescent Grove', 'Taya y Kuro en el Bosque Bioluminiscente'],
+  '30 personagens': ['30 characters', '30 personajes'],
+  'Escolha seu lado': ['Pick your side', 'Elige tu bando'],
+  'Equipe': ['Team', 'Equipo'],
+  'Plantas': ['Plants', 'Plantas'],
+  'Zumbis': ['Zombies', 'Zombis'],
+  'Personagem anterior': ['Previous character', 'Personaje anterior'],
+  'Próximo personagem': ['Next character', 'Siguiente personaje'],
+  '7 modos de jogo': ['7 game modes', '7 modos de juego'],
+  'Entre na disputa': ['Jump into battle', 'Entra en combate'],
+  'Modos de jogo': ['Game modes', 'Modos de juego'],
+  '12 mapas': ['12 maps', '12 mapas'],
+  'Explore as arenas': ['Explore the arenas', 'Explora las arenas'],
+  'Mapas anteriores': ['Previous maps', 'Mapas anteriores'],
+  'Próximos mapas': ['Next maps', 'Siguientes mapas'],
+  'Vista aérea': ['Aerial view', 'Vista aérea'],
+  'Ao nível dos olhos': ['Ground view', 'Vista a ras del suelo'],
+  'Defenda o broto, escolte a carga ou dispute a arena. Jogue solo ou com um amigo na rede local.': ['Defend the sprout, escort the payload or fight for the arena. Play solo or with a friend on your local network.', 'Defiende el brote, escolta la carga o lucha por la arena. Juega en solitario o con un amigo en la red local.'],
+  'O jogo': ['The game', 'El juego'],
+  'Prévia limitada': ['Limited demo', 'Demo limitada'],
+  'Todos os formatos': ['All formats', 'Todos los formatos'],
+  'Projeto': ['Project', 'Proyecto'],
+  'Créditos e licenças': ['Credits and licenses', 'Créditos y licencias'],
+  'Voltar ao início': ['Back to top', 'Volver al inicio'],
+  'Fechar': ['Close', 'Cerrar'],
+  'Versão completa · 1.5.8': ['Full game · 1.5.8', 'Versión completa · 1.5.8'],
+  'Baixar Sproutless': ['Download Sproutless', 'Descargar Sproutless'],
+  '30 personagens, 7 modos e 12 mapas. Jogue offline ou com um amigo na mesma rede.': ['30 characters, 7 modes and 12 maps. Play offline or with a friend on the same network.', '30 personajes, 7 modos y 12 mapas. Juega sin conexión o con un amigo en la misma red.'],
+  'Baixar .deb': ['Download .deb', 'Descargar .deb'],
+  'Ubuntu e Debian': ['Ubuntu and Debian', 'Ubuntu y Debian'],
+  'Baixar .rpm': ['Download .rpm', 'Descargar .rpm'],
+  'Baixar AppImage': ['Download AppImage', 'Descargar AppImage'],
+  'Portátil': ['Portable', 'Portátil'],
+  'Baixar .exe': ['Download .exe', 'Descargar .exe'],
+  'Instalador': ['Installer', 'Instalador'],
+  'No computador · Solo · 12 personagens, 3 modos e 2 mapas': ['Desktop only · Solo · 12 characters, 3 modes and 2 maps', 'Solo en computadora · Un jugador · 12 personajes, 3 modos y 2 mapas'],
+  'Plante reforços nos vasos e aguente 20 ondas. A cada cinco, um chefe vem atrás do broto.': ['Grow reinforcements in pots and survive 20 waves. A boss targets the sprout every five waves.', 'Planta refuerzos en macetas y resiste 20 oleadas. Cada cinco oleadas, un jefe va a por el brote.'],
+  'Uma vida e nenhum limite de ondas. A cada três, um chefe entra na arena.': ['One life. Endless waves. A boss enters the arena every three waves.', 'Una vida y oleadas sin fin. Cada tres oleadas entra un jefe en la arena.'],
+  'Derrube zumbis, recolha as sementes e defenda cada cesto cheio. Você tem três minutos para completar os três.': ['Take down zombies, collect seeds and defend each full basket. Fill all three in three minutes.', 'Derriba zombis, recoge semillas y defiende cada cesta llena. Tienes tres minutos para llenar las tres.'],
+  'Uma rodada para atacar, outra para defender. Leve a carga mais longe que os rivais ou faça a entrega em menos tempo.': ['Attack for one round and defend for the other. Push farther than your rivals or deliver the payload faster.', 'Ataca una ronda y defiende la otra. Lleva la carga más lejos que tus rivales o entrégala en menos tiempo.'],
+  'Acerte alvos parados ou em movimento. Teste as habilidades e o Surto com vida e munição infinitas.': ['Shoot stationary or moving targets. Try your abilities and Surge with unlimited health and ammo.', 'Dispara a blancos fijos o móviles. Prueba tus habilidades y el Impulso supremo con vida y munición infinitas.'],
+  'Quatro contra quatro. A primeira equipe a chegar à meta vence. Se os quatro minutos acabarem, ganha quem estiver na frente.': ['Four against four. Reach the target first or take the lead before the four minutes run out.', 'Cuatro contra cuatro. Gana el equipo que alcance primero la meta o vaya en cabeza al acabar los cuatro minutos.'],
+  'Cada bandeira da sua equipe vale um ponto por segundo. Divida o time entre os três pontos e chegue a 150 primeiro.': ['Each flag you hold earns one point per second. Split up across the three objectives and reach 150 first.', 'Cada bandera de tu equipo suma un punto por segundo. Reparte a tu equipo entre los tres objetivos y llega primero a 150.']
+};
+
+const t = (() => {
+  const key = 'sproutless-site-language';
+  const picker = document.querySelector('#language');
+  const list = document.querySelector('#languages');
+  const options = [...list.querySelectorAll('button')];
+  const supported = ['pt', 'en', 'es'];
+  let choice = 'auto';
+  let index;
+  function translate(value) {
+    return (siteCopy[value] ?? gameCopy[value])?.[index] ?? value;
+  }
+  function preferred() {
+    const preferences = navigator.languages?.length ? navigator.languages : [navigator.language];
+    for (const tag of preferences) {
+      const code = tag.toLowerCase().split('-')[0];
+      if (supported.includes(code)) return code;
+    }
+    return 'en';
+  }
+  // Cache only the original static copy. Cards and other mutable controls
+  // are rendered from their game data on every language change.
+  const fixed = [];
+  const nodes = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  while (nodes.nextNode()) {
+    const node = nodes.currentNode;
+    const original = node.nodeValue.trim();
+    if (Object.hasOwn(siteCopy, original)) fixed.push(() => node.nodeValue = translate(original));
+  }
+  for (const element of document.querySelectorAll('[aria-label]')) {
+    const label = element.getAttribute('aria-label');
+    fixed.push(() => element.setAttribute('aria-label', translate(label)));
+  }
+  const title = document.title;
+  function apply() {
+    const lang = choice === 'auto' ? preferred() : choice;
+    index = supported.indexOf(lang) - 1;
+    document.documentElement.lang = lang === 'pt' ? 'pt-BR' : lang;
+    document.title = translate(title);
+    fixed.forEach(render => render());
+    for (const option of options) option.setAttribute('aria-checked', option.dataset.lang === choice);
+    picker.setAttribute('aria-label', translate('Idioma') + ' · ' + list.querySelector('[data-lang="'+lang+'"]').textContent);
+    document.dispatchEvent(new Event('site-language'));
+  }
+  try {
+    const saved = localStorage.getItem(key);
+    if (supported.includes(saved)) choice = saved;
+  } catch { /* The system language still works without storage. */ }
+  function open(option) {
+    list.hidden = false;
+    picker.setAttribute('aria-expanded', 'true');
+    (option || list.querySelector('[aria-checked=true]')).focus({preventScroll:true});
+  }
+  function close(refocus = false) {
+    list.hidden = true;
+    picker.setAttribute('aria-expanded', 'false');
+    if (refocus) picker.focus({preventScroll:true});
+  }
+  picker.onclick = () => list.hidden ? open() : close();
+  picker.onkeydown = event => {
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault();
+      open(event.key === 'ArrowDown' ? options[0] : options.at(-1));
+    }
+  };
+  list.onkeydown = event => {
+    const i = options.indexOf(document.activeElement);
+    const keys = {ArrowDown:(i+1)%options.length, ArrowUp:(i+options.length-1)%options.length, Home:0, End:options.length-1};
+    if (event.key === 'Escape' || event.key === 'Tab') close(true);
+    if (Object.hasOwn(keys,event.key)) {
+      event.preventDefault();
+      options[keys[event.key]].focus();
+    }
+  };
+  for (const event of ['pointerdown','focusin']) {
+    document.addEventListener(event, e => {
+      if (!list.hidden && !picker.parentElement.contains(e.target)) close();
+    });
+  }
+  options.forEach(option => option.onclick = () => {
+    choice = option.dataset.lang;
+    try {
+      if (choice === 'auto') localStorage.removeItem(key);
+      else localStorage.setItem(key, choice);
+    } catch { /* Keep the selection for the current page. */ }
+    apply();
+    close(true);
+  });
+  window.addEventListener('languagechange', () => { if (choice === 'auto') apply(); });
+  apply();
+  return translate;
+})();
