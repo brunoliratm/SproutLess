@@ -12,6 +12,7 @@ import { gardenIds } from './guardians.mjs';
 import { drawHeights } from './relevo.mjs';
 import { drawBoundary } from './perimetro.mjs';
 import { separateFaces } from './faces.mjs';
+import { buildClearing } from './sala.mjs';
 
 const destination = new URL('./assets/', import.meta.url);
 const vec = value => value.toArray();
@@ -34,6 +35,7 @@ function preparedBuilder(){
     // hill, rock and mushroom cap. Preserve the seeded stream and all props.
     const objects=/function (\w+)\((w,)?x,z(?=[,)])/g;
     const modified=original
+        .replace('../game/stage/folhagem.mjs',new URL('./folhagem.mjs',import.meta.url).href)
         .replace(objects,(signature,name,world)=>{
             if(['free','obstacle','patch','shadow','plaza'].includes(name))return signature;
             return `function ${name}(...args){ return place(${name}Parts,args,${world?1:0}); }
@@ -44,6 +46,7 @@ function preparedBuilder(){
         .replace('s*rand(24,39),z=rand(-35,29)','s*rand(29.5,39),z=rand(-35,29)')
         .replace(importLine,`import * as THREE from '${import.meta.resolve('three')}';
         import { addSurroundings, extendX } from '${new URL('./entorno.mjs',import.meta.url).href}';
+        export { worldBuilder, themes, layouts, windmill, cottage, sunflower };
         let stageDiscardGeometry = null, halfWidth = 24, anchor;
         function place(build,args,i) {
             if (!stageDiscardGeometry || anchor) return build(...args);
@@ -296,6 +299,7 @@ function exportMap(id) {
     scene.updateMatrixWorld(true);
     for (const [mesh,matrix] of start){
         const motion = { casts: mesh.castShadow };
+        if(mesh.userData.soil)motion.soil=mesh.userData.soil;
         if(!matrix.equals(mesh.matrixWorld)){
             const origin = new T.Vector3(), q = new T.Quaternion(), scale = new T.Vector3();
             const p1 = new T.Vector3(), q1 = new T.Quaternion(), s1 = new T.Vector3();
@@ -343,7 +347,8 @@ if(Number(long)+Number(team)+Number(garden)>1)throw Error('Escolha somente uma v
 const planner=long?planLong:team?planTeam:garden?planGarden:planTactics;
 const selected=args.filter(a=>!a.startsWith('--'));
 const propsOnly=args.includes('--props-only');
-const maps=propsOnly?[]:selected.length?selected:long?longIds:garden?gardenIds:MAPS.map(map=>map.id);
+const roomOnly=args.includes('--lobby');
+const maps=propsOnly||roomOnly?[]:selected.length?selected:long?longIds:garden?gardenIds:MAPS.map(map=>map.id);
 const layoutFile=new URL(long?'./layout-escolta.json':team?'./layout-equipes.json':garden?'./layout-defesa.json':'./layout.json',import.meta.url);
 let layouts={};
 if(selected.length){
@@ -353,7 +358,8 @@ for(const id of maps) {
     if(!MAPS.some(map=>map.id===id))throw new Error('Mapa desconhecido: '+id);
     layouts[id]=layoutOnly?exportLayout(planner(id,buildWorld(new T.Scene(),id))):exportMap(id);
 }
-if(!propsOnly)writeFileSync(layoutFile,JSON.stringify(layouts,null,2)+'\n');
+if(!propsOnly&&!roomOnly)writeFileSync(layoutFile,JSON.stringify(layouts,null,2)+'\n');
+if(roomOnly||(!args.length))buildClearing(prepared, new Asset());
 
 function exportProps(){
     const asset = new Asset(), matrix = new T.Matrix4();
@@ -397,4 +403,4 @@ function exportProps(){
     asset.add(flame,matrix.identity(),unlit,{});
     asset.write('props',{});
 }
-if(!layoutOnly&&!garden&&!team&&!long)exportProps();
+if(!roomOnly&&!layoutOnly&&!garden&&!team&&!long)exportProps();

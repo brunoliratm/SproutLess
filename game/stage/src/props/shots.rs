@@ -66,14 +66,32 @@ impl ProjectileVisual {
         }
     }
 
-    pub(super) fn thrown_barrel(&self, b: &Bullet, reduced: bool) -> Option<(Quat, f32)> {
-        let wrist = self.keg_rotation?;
+    pub(super) fn primary_barrel(&self, b: &Bullet, bore: Quat, view: EffectView) -> (Quat, f32) {
         let travel = b.pos.distance(self.physical);
         let duration = travel / b.v.length().max(1.);
-        Some((
-            turning_keg(Some(wrist), b.v, duration / 0.54, reduced),
-            keg_size(Some(wrist), b.size, duration / 0.21),
-        ))
+        if let Some(wrist) = self.keg_rotation {
+            return (
+                turning_keg(Some(wrist), b.v, duration / 0.54, view.simple()),
+                keg_size(Some(wrist), b.size, duration / 0.21),
+            );
+        }
+
+        // The foreground launcher is drawn through a separate projection.
+        // Fit the round to its bore until it clears the rim, then match the
+        // world shell. Spin starts at release, independent of the scene clock.
+        let start = if view.first_person && self.shooter == Some(0) {
+            0.058
+        } else {
+            0.118
+        };
+        let t = (travel / 2.8).min(1.);
+        let radius = start + (b.size - start) * t * t * (3. - 2. * t);
+        let spin = if view.simple() {
+            0.
+        } else {
+            (duration - 0.035).max(0.) * 9.
+        };
+        (bore * Quat::from_rotation_x(spin), radius)
     }
 
     pub(super) fn position(&self, game: &Game, physical: Vec3, bounced: bool) -> Vec3 {
@@ -141,16 +159,18 @@ impl ProjectileVisual {
         }
         let mouth = safe_origin(game, self.origin, self.mouth, tail);
         let root = clipped_end(game, tail, mouth);
-        (root.distance_squared(tail) > 0.0001).then_some((root, opacity))
+        (0.0001..=0.64)
+            .contains(&root.distance_squared(tail))
+            .then_some((root, opacity))
     }
 
     pub(super) fn tail(&self, game: &Game, bullet: &Bullet, pos: Vec3) -> Vec3 {
-        // A slow render may miss the first metre of flight. The first
-        // visible streak still reaches back to its frozen release position.
+        // Preserve the release pose on the first sample, even when the
+        // renderer missed several ticks. Never connect it across a long gap.
         if !bullet.bounced && !self.contacted && self.last == self.physical {
-            return clipped_end(game, pos, self.origin);
+            return clipped_end(game, pos, pos + (self.origin - pos).clamp_length_max(1.2));
         }
-        let distance = bullet.v.length() * 0.058;
+        let distance = (bullet.v.length() * 0.034).min(1.2);
         let travel = if bullet.bounced || self.contacted {
             distance
         } else {
@@ -500,6 +520,54 @@ fn external_progress(e: &Effect, f: f32, length: f32) -> f32 {
     u * u * (3. - 2. * u)
 }
 
+/// A cosmetic pulse on an already resolved ray. Its impact cue is independent
+/// of the flight, so even a renderer that skips the flight still shows the hit.
+struct Pulse {
+    tail: Vec3,
+    tip: Vec3,
+    opacity: f32,
+}
+
+impl Pulse {
+    fn new(from: Vec3, end: Vec3, age: f32, reach: f32, reduced: bool) -> Option<Self> {
+        let distance = end.distance(from);
+        if distance < 0.08 {
+            return None;
+        }
+        // The muzzle flash covers release. Move a detached stroke for just
+        // a few frames, then consume its tail at the exact clipped contact.
+        let flight = if reduced {
+            0.
+        } else {
+            // Keep the head visible on the next 60 Hz frame at close range,
+            // but arrive during the initial recoil of a short shot.
+            (distance * 0.004).clamp(0.030, 0.074)
+        };
+        let fade = ((age - flight) / 0.062).clamp(0., 1.);
+        if fade >= 1. {
+            return None;
+        }
+        let run = if reduced {
+            1.
+        } else {
+            (age / flight).clamp(0., 1.)
+        };
+        // The first stroke starts inside the muzzle flash, even for a short
+        // kernel or pellet. Its tail only detaches on the following frames.
+        let span = reach.min(distance * 0.31);
+        let launch = (distance * 0.08).min(0.075);
+        let first = span.min(1.7) + launch;
+        let front = first + (distance - first) * run;
+        let length = span.min(front - launch) * (1. - fade);
+        let axis = (end - from) / distance;
+        Some(Self {
+            tail: from + axis * (front - length),
+            tip: from.lerp(end, front / distance),
+            opacity: 1. - fade * fade * (3. - 2. * fade),
+        })
+    }
+}
+
 impl DrawList {
     fn muzzle_release(&mut self, game: &Game, e: &Effect, anchor: Vec3, end: Vec3, f: f32) {
         let visible = (f - 0.42).clamp(0., 0.58) / 0.58;
@@ -529,6 +597,29 @@ impl DrawList {
         if self.0.len() > start {
             self.0[start].tracer = true;
         }
+    }
+
+    // Thinner, dimmer segments towards the tail. The team colour stays
+    // visible behind the hot leading edge even on a crossing shot.
+    pub(super) fn shot_wake(
+        &mut self,
+        tail: Vec3,
+        tip: Vec3,
+        width: f32,
+        team: Vec3,
+        tint: Vec3,
+        opacity: f32,
+    ) {
+        let middle = tail.lerp(tip, 0.45);
+        self.shot_line(tail, middle, width * 0.43, team, opacity * 0.43);
+        self.shot_line(middle, tip, width, team, opacity * 0.78);
+        self.shot_line(
+            tail.lerp(tip, 0.72),
+            tip,
+            width * 1.26,
+            tint,
+            opacity * 0.95,
+        );
     }
 
     pub(super) fn arrow(&mut self, pos: Vec3, q: Quat, c: Vec3) {
@@ -658,9 +749,10 @@ impl DrawList {
         game: &Game,
         e: &Effect,
         f: f32,
-        reduced: bool,
+        view: EffectView,
         muzzle: Option<Vec3>,
     ) {
+        let reduced = view.simple();
         let u = 1. - f;
         if e.style == "chord" {
             self.soundwave(game, e, f, reduced);
@@ -698,9 +790,6 @@ impl DrawList {
             self.mark_emitters(start, external_shot(e));
             return;
         }
-        // This shot has already hit. Draw the entire path on the release
-        // frame, then let the tail burn away. A second, fake projectile
-        // travelling after damage makes both the aim and timing look wrong.
         let end = if e.device {
             e.b
         } else {
@@ -709,9 +798,7 @@ impl DrawList {
         let external = external_shot(e) && e.style != "contact";
         let origin = if external && e.style != "fire" {
             // Follow the small recoil and locomotion of the visible outlet
-            // during the first two frames. The collision-tested release ray
-            // and its contact stay frozen; the residual trace eases back to
-            // the release point while its tail burns away.
+            // during release, keeping the contact fixed as the barrel moves.
             let age = (1. - f) * e.ttl;
             let phase = ((age - 0.035) / 0.055).clamp(0., 1.);
             let weight = 1. - phase * phase * (3. - 2. * phase);
@@ -747,58 +834,6 @@ impl DrawList {
                 self.flame(game, e, muzzle.unwrap_or(e.a), end, f, reduced);
                 return;
             }
-            "arrow" | "kernel" | "milho" | "melancia" | "cebola" | "cuspidor" | "coco"
-            | "bananeira" | "ice" | "geada" | "lirio" | "harpoon" | "honey" | "apicultor"
-            | "abacaxi" | "cacau" | "medico" | "cartografo" | "lavanda" | "maracuja" | "hortela"
-            | "seed" => {
-                let (tint, width) = match e.style.as_str() {
-                    "ice" | "geada" | "lirio" => (color("#8af4ff"), 0.031),
-                    "milho" | "kernel" => (color("#ffbf32"), 0.026),
-                    "abacaxi" => (color("#ffd458"), 0.029),
-                    "medico" => (color("#63f4c6"), 0.024),
-                    "cartografo" => (color("#ffd267"), 0.035),
-                    "arrow" | "seed" => (e.color, 0.022),
-                    "harpoon" => (color("#ffdc85"), 0.043),
-                    "cacau" => (color("#ffb771"), 0.032),
-                    _ => (color(broto_sim::shot_color(&e.style)), 0.026),
-                };
-                let decay = (f * f * (3. - 2. * f)).clamp(0., 1.);
-                let progress = if reduced {
-                    0.
-                } else if external {
-                    external_progress(e, f, ray.length())
-                } else {
-                    u * (1.45 - u * 0.45)
-                };
-                let start = origin.lerp(end, progress);
-                // An outer team colour is visible at range. The hot centre
-                // and the flaking impact keep the weapon's own colour.
-                let radius = width * (0.65 + 0.42 * decay);
-                let first = self.0.len();
-                self.shot_line(start, end, radius * 1.65, e.color, decay * 0.46);
-                self.shot_line(start, end, radius, tint, decay * 0.96);
-                self.shot_line(
-                    start,
-                    end,
-                    radius * 0.43,
-                    tint.lerp(Vec3::ONE, 0.8),
-                    decay * 0.96,
-                );
-                self.mark_emitters(first, external);
-                if f > 0.55 && e.shooter.is_none() {
-                    let anchor = muzzle.unwrap_or(e.a);
-                    let k = ((f - 0.55) / 0.45).clamp(0., 1.);
-                    self.fade(GLOW, anchor, Vec3::splat(0.11 + 0.10 * k), tint, k * 0.77);
-                    self.fade(LIGHT, anchor, Vec3::splat(0.046 * k), Vec3::ONE, k * 0.90);
-                }
-                if !e.missed {
-                    if !reduced && ray.length_squared() > 0.018 {
-                        self.splinters(game, e, end, axis, tint, f);
-                    }
-                    self.fade(GLOW, end, Vec3::splat(0.126 * f), tint, 0.41 * decay);
-                }
-                return;
-            }
             "scatter" | "fan" => {
                 // Preserve the authoritative central ray. The surrounding
                 // streaks are decorative, clipped independently to cover.
@@ -821,33 +856,122 @@ impl DrawList {
                         right * angle.cos() + up * angle.sin()
                     };
                     let stop = clipped_end(game, origin, end + width * offset);
-                    let progress = if reduced {
-                        0.
-                    } else if external {
-                        external_progress(e, f, ray.length()) * 0.84
-                    } else {
-                        u * 0.84
-                    };
-                    let from = origin.lerp(stop, progress);
-                    self.shot_line(from, stop, 0.022, e.color, 0.49 * f);
-                    self.shot_line(from, stop, 0.014, tint, 0.94 * f);
-                    self.shot_line(from.lerp(stop, 0.58), stop, 0.007, Vec3::ONE, 0.83 * f);
+                    let reach = if fan { 0.95 } else { 0.58 };
+                    if let Some(pulse) =
+                        Pulse::new(origin, stop, u * e.ttl, reach, view.reduced_motion)
+                    {
+                        self.shot_wake(pulse.tail, pulse.tip, 0.018, e.color, tint, pulse.opacity);
+                    }
                 }
                 self.mark_emitters(first, external);
+                if !e.missed {
+                    self.fade(GLOW, end, Vec3::splat(0.104 * f), tint, 0.55 * f);
+                }
                 if !external {
                     self.fade(GLOW, e.a, Vec3::splat(0.122), e.color, 0.74 * f);
                 }
                 return;
             }
-            _ => {}
+            "spark" | "contact" => {}
+            _ => {
+                let (tint, width) = match e.style.as_str() {
+                    "ice" | "geada" | "lirio" => (color("#8af4ff"), 0.031),
+                    "milho" | "kernel" => (color("#ffbf32"), 0.026),
+                    "abacaxi" => (color("#ffd458"), 0.029),
+                    "medico" | "healing" => (color("#63f4c6"), 0.024),
+                    "cartografo" => (color("#ffd267"), 0.035),
+                    "arrow" | "seed" => (e.color, 0.028),
+                    "sniper" => (e.color, 0.052),
+                    "bambu" => (color("#bcf26c"), 0.040),
+                    "pellet" => (e.color, 0.018),
+                    "orquidea" => (color("#ec81ff"), 0.032),
+                    "harpoon" => (color("#ffdc85"), 0.043),
+                    "cacau" => (color("#ffb771"), 0.032),
+                    "melancia" | "cebola" | "cuspidor" | "coco" | "bananeira" | "honey"
+                    | "apicultor" | "lavanda" | "maracuja" | "hortela" => {
+                        (color(broto_sim::shot_color(&e.style)), 0.026)
+                    }
+                    _ => (e.color, 0.028),
+                };
+                let decay = f * f * (3. - 2. * f);
+                if e.style == "healing" {
+                    // Preserve the medic's uninterrupted support link.
+                    let progress = if reduced {
+                        0.
+                    } else if external {
+                        external_progress(e, f, ray.length())
+                    } else {
+                        u * (1.45 - u * 0.45)
+                    };
+                    let start = origin.lerp(end, progress);
+                    let radius = width * (0.65 + 0.42 * decay);
+                    let first = self.0.len();
+                    self.shot_line(start, end, radius * 1.65, e.color, decay * 0.46);
+                    self.shot_line(start, end, radius, tint, decay * 0.96);
+                    self.shot_line(
+                        start,
+                        end,
+                        radius * 0.43,
+                        tint.lerp(Vec3::ONE, 0.8),
+                        decay * 0.96,
+                    );
+                    self.mark_emitters(first, external);
+                } else if ray.dot(e.shot_direction) >= 0. {
+                    let reach = match e.style.as_str() {
+                        "sniper" | "harpoon" | "bambu" | "arrow" => 2.35,
+                        "kernel" | "milho" | "honey" | "apicultor" => 0.83,
+                        "pellet" => 0.56,
+                        _ => 1.38,
+                    };
+                    let age = u * e.ttl;
+                    if let Some(pulse) = Pulse::new(origin, end, age, reach, view.reduced_motion) {
+                        let first = self.0.len();
+                        self.shot_wake(pulse.tail, pulse.tip, width, e.color, tint, pulse.opacity);
+                        self.mark_emitters(first, external);
+
+                        // Use the same silhouettes as live rounds. Retire
+                        // the head on contact and leave only the fading wake.
+                        if pulse.tip.distance(end) > 0.82 && pulse.tip.distance(origin) > 0.82 {
+                            let radius = (width * 2.6).min(0.09);
+                            let kind = match e.style.as_str() {
+                                "ice" | "geada" | "lirio" => "ice",
+                                "orquidea" => "spark",
+                                "sniper" => "beacon",
+                                _ => &e.style,
+                            };
+                            self.shot_head(
+                                kind,
+                                pulse.tip,
+                                Quat::from_rotation_arc(Vec3::Y, axis),
+                                tint,
+                                radius,
+                                age * 14.,
+                            );
+                        }
+                    }
+                }
+                if f > 0.55 && !external && e.style != "pellet" {
+                    let anchor = muzzle.unwrap_or(e.a);
+                    let k = ((f - 0.55) / 0.45).clamp(0., 1.);
+                    self.fade(GLOW, anchor, Vec3::splat(0.11 + 0.10 * k), tint, k * 0.77);
+                    self.fade(LIGHT, anchor, Vec3::splat(0.046 * k), Vec3::ONE, k * 0.90);
+                }
+                if !e.missed {
+                    let pellet = e.style == "pellet";
+                    if !pellet && !reduced && ray.length_squared() > 0.018 {
+                        self.splinters(game, e, end, axis, tint, f);
+                    }
+                    let flash = if pellet { 0.055 } else { 0.126 };
+                    self.fade(GLOW, end, Vec3::splat(flash * f), tint, 0.41 * decay);
+                }
+                return;
+            }
         }
-        let r = match e.style.as_str() {
-            "sniper" => 0.055,
-            "pellet" => 0.022,
-            "contact" => 0.038,
-            _ => 0.032,
-        };
-        let a = if reduced || e.style == "contact" {
+        let r = if e.style == "contact" { 0.038 } else { 0.032 };
+        let a = if e.style == "contact" {
+            // A skipped render may have left the last sample far behind.
+            end - axis * ray.length().min(1.1) * f
+        } else if reduced {
             origin
         } else if external {
             origin.lerp(end, external_progress(e, f, ray.length()) * 0.70)
@@ -855,12 +979,9 @@ impl DrawList {
             e.a.lerp(end, ((u - 0.26).max(0.) * 0.93).clamp(0., 0.70))
         };
         let first = self.0.len();
-        if matches!(e.style.as_str(), "spark" | "orquidea") {
-            let arc = if e.style == "orquidea" {
-                color("#ec81ff")
-            } else {
-                e.color
-            };
+        if e.style == "contact" {
+            self.shot_wake(a, end, r, e.color, e.color.lerp(Vec3::ONE, 0.7), f * f);
+        } else if e.style == "spark" {
             let mut last = a;
             for j in 1..=8 {
                 let along = j as f32 / 8.;
@@ -873,10 +994,7 @@ impl DrawList {
                 } else {
                     clipped_end(game, last, base)
                 };
-                if !reduced && e.style == "orquidea" {
-                    self.shot_line(last, next, r * 1.65 * f, e.color, f * 0.34);
-                }
-                self.shot_line(last, next, r * f, arc, f * 0.93);
+                self.shot_line(last, next, r * f, e.color, f * 0.93);
                 self.shot_line(last, next, 0.010, Vec3::ONE, f * 0.96);
                 last = next;
             }
@@ -980,7 +1098,7 @@ mod tests {
         props.event(&game, &event, muzzle);
         assert_eq!(props.effects[0].a, muzzle);
         let mut draw = DrawList(Vec::new());
-        draw.weapon_effect(&game, &props.effects[0], 1., false, None);
+        draw.weapon_effect(&game, &props.effects[0], 1., EffectView::default(), None);
         let endpoints = draw
             .0
             .iter()
@@ -999,6 +1117,103 @@ mod tests {
     }
 
     #[test]
+    fn each_pulse_advances_without_ever_spanning_the_lane() {
+        for distance in [0.13, 4., 18., 65.] {
+            let end = Vec3::Z * distance;
+            for reach in [0.56, 0.83, 1.38, 2.35] {
+                let release = Pulse::new(Vec3::ZERO, end, 0., reach, false).unwrap();
+                assert!(release.tail.distance(Vec3::ZERO) < 0.08);
+            }
+            let mut last = 0.;
+            for age in [0., 0.016, 0.033, 0.075] {
+                let pulse = Pulse::new(Vec3::ZERO, end, age, 1.38, false).unwrap();
+                assert!(pulse.tail.z > 0. && pulse.tail.z < pulse.tip.z);
+                assert!(pulse.tip.z >= last && pulse.tip.z <= distance + 0.001);
+                assert!(pulse.tip.distance(pulse.tail) <= 1.381_f32.min(distance * 0.311));
+                last = pulse.tip.z;
+            }
+            assert!((last - distance).abs() < 0.001);
+            assert!(Pulse::new(Vec3::ZERO, end, 0.14, 1.38, false).is_none());
+            let still = Pulse::new(Vec3::ZERO, end, 0., 1.38, true).unwrap();
+            assert_eq!(still.tip, end);
+            assert!(still.tail.z > distance * 0.68);
+        }
+    }
+
+    #[test]
+    fn short_shot_is_still_in_flight_on_the_next_frame() {
+        let end = Vec3::Z * 4.;
+        let pulse = Pulse::new(Vec3::ZERO, end, 1. / 60., 1.38, false).unwrap();
+        assert!(pulse.tail.z > 0.);
+        assert!(pulse.tip.distance(end) > 0.82);
+    }
+
+    #[test]
+    fn light_quality_preserves_flight_unless_motion_is_reduced() {
+        let game = arena();
+        let mut props = Props::new();
+        let event = Event {
+            style: "kernel".into(),
+            b: Vec3::Y + Vec3::Z * 32.,
+            ..beam(41)
+        };
+        props.event(&game, &event, event.a);
+        let crosses_midfield = |reduced_motion| {
+            let view = EffectView {
+                low_detail: true,
+                reduced_motion,
+                first_person: true,
+            };
+            let mut draw = DrawList(Vec::new());
+            let e = &props.effects[0];
+            draw.weapon_effect(&game, e, 1. - 0.037 / e.ttl, view, None);
+            draw.0
+                .iter()
+                .any(|i| i.tracer && (12.0..20.0).contains(&i.transform.w_axis.z))
+        };
+        assert!(crosses_midfield(false));
+        assert!(!crosses_midfield(true));
+    }
+
+    #[test]
+    fn crossing_shots_leave_a_gap_between_release_and_impact_on_both_teams() {
+        let game = arena();
+        for actor in [0, 41] {
+            for style in [
+                "abacaxi", "kernel", "sniper", "bambu", "harpoon", "pellet", "scatter", "fan",
+            ] {
+                let mut props = Props::new();
+                let event = Event {
+                    style: style.into(),
+                    b: Vec3::Y + Vec3::Z * 32.,
+                    ..beam(actor)
+                };
+                props.event(&game, &event, event.a);
+                let e = &props.effects[0];
+                let mut draw = DrawList(Vec::new());
+                draw.weapon_effect(&game, e, 1., EffectView::default(), None);
+                assert!(draw
+                    .0
+                    .iter()
+                    .any(|i| i.tracer && i.transform.w_axis.z > 0.5));
+                assert!(
+                    draw.0.iter().filter(|i| i.tracer).all(|i| {
+                        // Impact fragments are short tracers at the opposite end.
+                        let z = i.transform.w_axis.z;
+                        i.transform.y_axis.length() < 2.4 && (z < 2.5 || z > event.b.z - 0.6)
+                    }),
+                    "{style}"
+                );
+                assert!(
+                    draw.0.iter().any(|i| i.mesh == GLOW
+                        && i.transform.w_axis.truncate().distance(event.b) < 0.002),
+                    "{style}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn only_contacts_emit_splinters_and_a_terminal_flash() {
         let game = arena();
         for missed in [false, true] {
@@ -1010,7 +1225,7 @@ mod tests {
             };
             props.event(&game, &event, game.eye());
             let mut draw = DrawList(Vec::new());
-            draw.weapon_effect(&game, &props.effects[0], 0.8, false, None);
+            draw.weapon_effect(&game, &props.effects[0], 0.8, EffectView::default(), None);
             assert!(draw.0.iter().any(|p| p.tracer));
             let beyond = |p: &Instance| p.transform.w_axis.z > 3.5;
             assert_eq!(draw.0.iter().any(|p| beyond(p) && p.mesh == GLOW), !missed);
@@ -1043,7 +1258,13 @@ mod tests {
             props.event(&game, &event, eye);
             for reduced in [false, true] {
                 let mut draw = DrawList(Vec::new());
-                draw.weapon_effect(&game, &props.effects[0], 0.72, reduced, None);
+                draw.weapon_effect(
+                    &game,
+                    &props.effects[0],
+                    0.72,
+                    EffectView::external(reduced),
+                    None,
+                );
                 let mut sides = [false; 2];
                 for p in &draw.0 {
                     let pos = p.transform.w_axis.truncate();
@@ -1079,7 +1300,7 @@ mod tests {
         let e = &props.effects[0];
         for reduced in [false, true] {
             let mut draw = DrawList(Vec::new());
-            draw.weapon_effect(&game, e, 0.35, reduced, Some(receded));
+            draw.weapon_effect(&game, e, 0.35, EffectView::external(reduced), Some(receded));
             assert!(draw.0.iter().filter(|i| i.mesh == FLAME).any(|i| {
                 [Vec3::Y * 0.5, Vec3::NEG_Y * 0.5]
                     .into_iter()
@@ -1128,7 +1349,7 @@ mod tests {
             let mut props = Props::new();
             props.event(&game, &event, Vec3::ZERO);
             let mut draw = DrawList(Vec::new());
-            draw.weapon_effect(&game, &props.effects[0], 1., false, None);
+            draw.weapon_effect(&game, &props.effects[0], 1., EffectView::default(), None);
             assert_eq!(
                 draw.0
                     .iter()
@@ -1164,7 +1385,7 @@ mod tests {
         assert_eq!(props.effects[96].a, left);
         assert_eq!(props.muzzle(42), None);
         let mut draw = DrawList(Vec::new());
-        props.fx(&mut draw, &game, 0.10, true);
+        props.fx(&mut draw, &game, 0.10, EffectView::external(true));
         assert!(draw.0.iter().any(|item| item.tracer && item.mesh == LINE));
         assert!(draw
             .0
@@ -1227,7 +1448,7 @@ mod tests {
         props.event(&game, &event, game.eye());
         let e = &props.effects[0];
         let mut draw = DrawList(Vec::new());
-        draw.weapon_effect(&game, e, 1., false, None);
+        draw.weapon_effect(&game, e, 1., EffectView::default(), None);
         assert!(draw.0.iter().any(|i| i.emitter && i.tracer));
         assert!(draw.0.iter().any(|i| i.emitter
             && i.mesh == LIGHT
@@ -1242,7 +1463,7 @@ mod tests {
     }
 
     #[test]
-    fn external_hitscan_stays_attached_during_the_first_frames() {
+    fn only_the_short_remote_release_stays_attached_during_the_first_frames() {
         let game = arena();
         let mouth = v(0.38, 1.18, 0.12);
         for actor in [0, 41] {
@@ -1254,11 +1475,19 @@ mod tests {
             props.event(&game, &event, mouth);
             let effect = &props.effects[0];
             let mut draw = DrawList(Vec::new());
-            draw.weapon_effect(&game, effect, 1. - 0.055 / effect.ttl, false, Some(mouth));
+            draw.weapon_effect(
+                &game,
+                effect,
+                1. - 0.055 / effect.ttl,
+                EffectView::default(),
+                Some(mouth),
+            );
             let attached = draw
                 .0
                 .iter()
-                .filter(|item| item.tracer && item.transform.y_axis.length() > 2.)
+                .filter(|item| {
+                    item.tracer && item.emitter && item.transform.y_axis.length() <= 0.21
+                })
                 .any(|item| {
                     [Vec3::Y * 0.5, Vec3::NEG_Y * 0.5]
                         .into_iter()
@@ -1281,11 +1510,18 @@ mod tests {
         props.event(&game, &event, game.eye());
         let e = &props.effects[0];
         let mut draw = DrawList(Vec::new());
-        draw.weapon_effect(&game, e, 1. - 0.025 / e.ttl, false, Some(moved));
+        // The pulse has just reached the contact while the outlet is still recoiling.
+        draw.weapon_effect(
+            &game,
+            e,
+            1. - 0.030 / e.ttl,
+            EffectView::default(),
+            Some(moved),
+        );
         let points = draw
             .0
             .iter()
-            .filter(|item| item.tracer && item.transform.y_axis.length() > 2.)
+            .filter(|item| item.tracer)
             .flat_map(|item| {
                 [
                     item.transform.transform_point3(Vec3::Y * 0.5),
@@ -1295,6 +1531,9 @@ mod tests {
             .collect::<Vec<_>>();
         assert!(points.iter().any(|p| p.distance(moved) < 0.002));
         assert!(points.iter().any(|p| p.distance(event.b) < 0.002));
+        assert!(points
+            .iter()
+            .all(|p| p.distance(moved) < 0.21 || p.distance(event.b) < 2.));
         assert_eq!(e.a, mouth);
     }
 
@@ -1426,7 +1665,7 @@ mod tests {
         props.event(&game, &e, game.eye());
         assert_eq!(props.effects[0].a, mouth);
         let mut draw = DrawList(Vec::new());
-        draw.weapon_effect(&game, &props.effects[0], 1., false, None);
+        draw.weapon_effect(&game, &props.effects[0], 1., EffectView::default(), None);
         assert!(!draw.0.iter().any(|item| item.tracer));
         assert!(draw
             .0
@@ -1550,7 +1789,7 @@ mod tests {
             for missed in [true, false] {
                 trail.missed = missed;
                 let mut only = DrawList(Vec::new());
-                only.weapon_effect(&game, trail, 0.85, reduced, None);
+                only.weapon_effect(&game, trail, 0.85, EffectView::external(reduced), None);
                 assert!(only.0.iter().any(|i| i.tracer));
                 assert_eq!(only.0.iter().any(|i| i.mesh == GLOW), !missed);
             }
@@ -1578,6 +1817,52 @@ mod tests {
     }
 
     #[test]
+    fn first_person_keg_leaves_the_bore_before_expanding() {
+        let mut game = arena();
+        let mut props = Props::new();
+        let muzzle = Vec3::new(0.23, 1.14, 0.7);
+        let event = Event {
+            kind: "launch".into(),
+            name: "bomba".into(),
+            id: 33,
+            b: Vec3::Z * 22.5,
+            ..beam(0)
+        };
+        game.bullets.push(Bullet {
+            id: event.id,
+            kind: event.name.clone(),
+            v: event.b,
+            pos: event.a,
+            size: 0.215,
+            ..Default::default()
+        });
+        let view = EffectView {
+            first_person: true,
+            ..Default::default()
+        };
+        let mut previous = 0.;
+        for distance in [0., 0.4, 1., 2., 3.] {
+            game.bullets[0].pos = event.a + Vec3::Z * distance;
+            let events = if distance == 0. {
+                std::slice::from_ref(&event)
+            } else {
+                &[]
+            };
+            let draw = props.frame_in_view(&game, 0.016, events, muzzle, view);
+            let keg = draw.iter().find(|p| p.mesh == KEG_WOOD).unwrap();
+            let radius = 0.118 * keg.transform.x_axis.truncate().length();
+            if distance == 0. {
+                assert!(keg.transform.w_axis.truncate().distance(muzzle) < 0.001);
+                assert!((0.04..0.08).contains(&radius), "launch radius {radius}");
+                assert!(keg.transform.y_axis.truncate().normalize().dot(Vec3::Z) > 0.999);
+            }
+            assert!(radius > previous);
+            previous = radius;
+        }
+        assert!((previous - game.bullets[0].size).abs() < 0.0001);
+    }
+
+    #[test]
     fn primary_keg_inherits_the_grip_on_the_release_frame() {
         let game = arena();
         let mut props = Props::new();
@@ -1598,7 +1883,7 @@ mod tests {
             size: 0.215,
             ..Default::default()
         };
-        let (q, r) = shot.thrown_barrel(&b, false).unwrap();
+        let (q, r) = shot.primary_barrel(&b, Quat::IDENTITY, EffectView::default());
         assert!(q.angle_between(wrist) < 0.001);
         assert_eq!(r, 0.118);
         assert!(shot.position(&game, event.a, false).distance(hand) < 0.001);
@@ -1606,7 +1891,11 @@ mod tests {
             pos: event.a + Vec3::Z * 3.,
             ..b
         };
-        assert_eq!(shot.thrown_barrel(&later, false).unwrap().1, b.size);
+        assert_eq!(
+            shot.primary_barrel(&later, Quat::IDENTITY, EffectView::default())
+                .1,
+            b.size
+        );
     }
 
     #[test]

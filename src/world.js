@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { capim, caminhosDaFazenda, direcao, girassol, soloNatural, trilha, tufo } from '../game/stage/folhagem.mjs';
 
 export const MAPS = [
   {id:'vila', name:'Vila dos Ventos', description:'Casas solares, jardins floridos e um moinho à beira-mar.', accent:'#76b94f'},
@@ -80,13 +81,15 @@ class Batch {
     this.normalMatrix.getNormalMatrix(this.matrix);
     const positions = g.attributes.position.array;
     const normals = g.attributes.normal.array;
+    const tint = g.attributes.color?.array;
     const col = color(tone);
     for(let i=0;i<positions.length;i+=3) {
       this.v.fromArray(positions,i).applyMatrix4(this.matrix);
       this.p.push(this.v.x,this.v.y,this.v.z);
       this.v.fromArray(normals,i).applyNormalMatrix(this.normalMatrix);
       this.n.push(this.v.x,this.v.y,this.v.z);
-      this.c.push(col.r,col.g,col.b);
+      if(tint)this.c.push(col.r*tint[i],col.g*tint[i+1],col.b*tint[i+2]);
+      else this.c.push(col.r,col.g,col.b);
     }
   }
   finish() {
@@ -157,6 +160,8 @@ function worldBuilder(scene, theme, seed) {
   const brightMaterial = new THREE.MeshBasicMaterial({vertexColors:true});
   const solidBatch = new Batch(staticGroup,material,true,true);
   const terrainBatch = new Batch(staticGroup,material,false,true);
+  // Keep the dirt tracks separate from steps, building trim and painted shadows.
+  const trails = theme.grassy ? new Batch(staticGroup,material,false,true) : terrainBatch;
   const distanceBatch = new Batch(staticGroup,material,false,false);
   const glowBatch = new Batch(staticGroup,brightMaterial,false,false);
   const animations=[];
@@ -212,20 +217,26 @@ function worldBuilder(scene, theme, seed) {
     const e=new THREE.Euler().setFromQuaternion(q);
     batch.add(cylinderGeometry,(a[0]+b[0])/2,(a[1]+b[1])/2,(a[2]+b[2])/2,r,len,r,c,e.x,e.y,e.z);
   }
-  function patch(x,z,w,d,c,y=.012,ry=0) {
-    box(x,y-.018,z,w,.036,d,c,0,ry,0,terrainBatch);
+  function patch(x,z,w,d,c,y=.012,ry=0,batch=terrainBatch) {
+    box(x,y-.018,z,w,.036,d,c,0,ry,0,batch);
   }
   function path(points,width,c,edge) {
     for(let j=0;j<points.length-1;j++) {
       const [x,z]=points[j], [a,b]=points[j+1];
       const len=Math.hypot(a-x,b-z), angle=Math.atan2(a-x,b-z);
+      if(theme.grassy && edge){
+        const strip=trilha(len,width,c,edge,direcao(x,z));
+        trails.add(strip,(x+a)/2,0,(z+b)/2,1,1,1,'#ffffff',0,angle);
+        disc(a,.023,b,width/2,width/2,c,trails);
+        continue;
+      }
       const count=Math.ceil(len/2.5);
       for(let k=0;k<count;k++){
         const t=(k+.5)/count;
-        if(edge) patch(x+(a-x)*t,z+(b-z)*t,width+.4,len/count+.12,edge,.007,angle);
-        patch(x+(a-x)*t,z+(b-z)*t,width,len/count+.07,c,.021,angle);
+        if(edge) patch(x+(a-x)*t,z+(b-z)*t,width+.4,len/count+.12,edge,.007,angle,trails);
+        patch(x+(a-x)*t,z+(b-z)*t,width,len/count+.07,c,.021,angle,trails);
       }
-      disc(a,.023,b,width/2,width/2,c);
+      disc(a,.023,b,width/2,width/2,c,trails);
     }
   }
   function shadow(x,z,w,d,c=theme.shadow) { disc(x,.005,z,w,d,c); }
@@ -264,7 +275,7 @@ function worldBuilder(scene, theme, seed) {
     for(let j=0;j<3;j++)ball(x+(j-1)*.43*s,(.38+.12*(j%2))*s,z+rand(-.2,.2)*s,.59*s,.6*s,.58*s,choose(palette),b);
   }
   function grass(x,z,s=1,tone=choose(theme.leaves)) {
-    for(let j=0;j<3;j++) solidBatch.add(coneGeometry,x+(j-1)*.11*s,.14*s,z,.067*s,.32*s,.055*s,tone,0,0,(j-1)*.25);
+    solidBatch.add(capim,x,0,z,s,s,s,tone,0,direcao(x,z));
   }
   function flower(x,z,s=1,tone='#f4da55') {
     const h=rand(.22,.42)*s;
@@ -318,10 +329,15 @@ function worldBuilder(scene, theme, seed) {
     g.setAttribute('color',new THREE.Float32BufferAttribute(colors,3));
     g.computeVertexNormals();
     const m=new THREE.Mesh(g,material); m.receiveShadow=true; staticGroup.add(m);
+    if(theme.grassy)m.userData.soil=1;
     // the tessellated plain stays exactly flat inside the arena.
   }
   function finish() {
     solidBatch.finish(); terrainBatch.finish(); distanceBatch.finish(); glowBatch.finish();
+    if(theme.grassy){
+      const trail=trails.finish();
+      if(trail)trail.userData.soil=2;
+    }
     return {obstacles, shotMeshes, zones, spawns, pickups, update:(time, dt)=>{ for(const animate of animations) animate(time,dt); }};
   }
   function dynamic(x,y,z,build,animate) {
@@ -576,7 +592,7 @@ function villa(w) {
 
 export function buildWorld(scene,id='vila') {
   const key=themes[id]?id:'vila';
-  const w=worldBuilder(scene,{...themes[key],layout:layouts[key]}, MAPS.findIndex(map=>map.id===key)*193+364);
+  const w=worldBuilder(scene,{...themes[key],layout:layouts[key],grassy:soloNatural(key)}, MAPS.findIndex(map=>map.id===key)*193+364);
   (builders[key]??villa)(w);
   decorate(w,key);
   return w.finish();
@@ -1013,20 +1029,15 @@ function barn(w,x,z,ww,d,h,inside=true) {
   for(let i=0;i<ww/.26;i++)box(x-ww*.5+i*.26,h*.5,front-.02,.035,h,.035,'#a15147');
 }
 function sunflower(w,x,z,s=1) {
-  const {cyl,ball,rod}=w;
-  cyl(x,.52*s,z,.045*s,1.04*s,'#6c8a41');
-  rod([x,.5*s,z],[x-.20*s,.72*s,z],.035*s,'#75934c');
-  w.solidBatch.add(sphereGeometry,x-.13*s,.67*s,z,.17*s,.06*s,.09*s,'#8ca956',0,0,.3);
-  for(let j=0;j<8;j++){
-    const a=j*Math.PI/4;
-    w.solidBatch.add(detailSphere,x+Math.cos(a)*.18*s,1.04*s+Math.sin(a)*.18*s,z,.115*s,.065*s,.05*s,'#e9b941',0,0,a);
-  }
-  ball(x,1.04*s,z+.05*s,.128*s,.128*s,.06*s,'#765742');
+  const a=direcao(x,z);
+  const yaw=Math.atan2(-x,6-z)+.36*Math.sin(a);
+  const lean=.12*Math.cos(a);
+  w.solidBatch.add(girassol,x,0,z,s,s,s,'#ffffff',-.12,yaw,lean);
+  w.solidBatch.add(tufo,x,0,z,1,.64,1,'#99b840',0,a);
 }
 function farm(w){
   const {box,path,patch,stone,tree,fence,cyl,cone,rand,choose,disc,crate,distanceBatch}=w;
-  path([[-6,-26],[-3,-12],[0,0],[2,7],[5,25]],3.2,'#c5ae80','#939251');
-  path([[-23,3],[-12,3],[-1,7],[12,7],[23,11]],2.6,'#c7b081','#939251');
+  for(const estrada of caminhosDaFazenda)path(...estrada);
   for(const [x,z,ww,d,h] of [[-13,-16,6.0,4.6,3.4],[13,0,5.5,4.7,3.3],[-11,10,5.4,4.7,3.2]])barn(w,x,z,ww,d,h);
   barn(w,2,-33,10,7,5.3,false);
   barn(w,-19,-36,7,6,4.3,false);

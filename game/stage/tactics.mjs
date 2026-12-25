@@ -8,6 +8,7 @@ import { gardenDesign, lanePath } from './guardians.mjs';
 import { placeHeights } from './relevo.mjs';
 import { stationFloor } from './bases.mjs';
 import { routes } from './escolta.mjs';
+import { caminhosDaFazenda, direcao, leira, muda, samambaia, tufo } from './folhagem.mjs';
 
 const PI=Math.PI, TAU=PI*2, wallThickness=.43;
 const box=new T.BoxGeometry(), cylinder=new T.CylinderGeometry(1,1,1,12);
@@ -276,10 +277,10 @@ const vehicleAxis=o=>{
     return {alongX,wide:Math.min(o.w,o.d),long:Math.max(o.w,o.d),
         point:(u,v)=>alongX?[o.x+v,o.z-u]:[o.x+u,o.z+v]};
 };
-// Vehicles and market displays have a full chassis and a narrower tall
-// load, hood or cab. Separating their actual collision volumes allows shots
-// over a tractor bonnet or cart edge, rather than treating the whole object
-// as an invisible solid tower.
+// The tractor faces local +Z. Its cab is above the large rear wheels.
+const tractorCab=-.24, tractorHood={offset:.21,width:.62,depth:.50,top:1.31};
+const streetGround=.036;
+// Walking volumes for the chassis and the narrower tall load or cab.
 const signatureProfiles={
     flower_cart:[1.02,.84,.68,.06],
     produce_stall:[1.04,.92,.55,-.19],
@@ -295,7 +296,7 @@ const signatureProfiles={
     forge_battery:[1.20,.90,.70,.05],
     mushroom_cluster:[.64,.77,.74,.02],
     crystal_garden:[.68,.80,.75,.02],
-    tractor:[1.05,.81,.45,.21],
+    tractor:[1.05,.81,.42,tractorCab],
     hay_wagon:[.81,.93,.79,.02],
     irrigation_rig:[.84,.89,.68,-.10],
     tea_cart:[.98,.88,.68,.05],
@@ -306,11 +307,19 @@ const signatureProfiles={
     shrine_brazier:[.79,.82,.72,.02],
 };
 function coverParts(o){
-    const profile=signatureProfiles[o.kind??o.type];
+    const kind=o.kind??o.type,profile=signatureProfiles[kind];
     if(!profile)return [rectangle(o.x,o.z,o.w,o.d,o.h)];
-    const [base,w,d,v]=profile,a=vehicleAxis(o),[x,z]=a.point(0,v*a.long);
-    return [rectangle(o.x,o.z,o.w,o.d,Math.min(base,o.h)),
-        rectangle(x,z,a.alongX?a.long*d:a.wide*w,a.alongX?a.wide*w:a.long*d,o.h)];
+    const [base,w,d,v]=profile,a=vehicleAxis(o);
+    function body(width,depth,offset,h){
+        const [x,z]=a.point(0,offset*a.long);
+        return rectangle(x,z,a.alongX?a.long*depth:a.wide*width,a.alongX?a.wide*width:a.long*depth,h);
+    }
+    const parts=[rectangle(o.x,o.z,o.w,o.d,Math.min(base,o.h)),body(w,d,v,o.h)];
+    if(kind==='tractor'){
+        const {width,depth,offset,top}=tractorHood;
+        parts.push(body(width,depth,offset,streetGround+top));
+    }
+    return parts;
 }
 const collidesPoints=(o,points,margin=1.12)=>points.some(p=>nearPoint(o,p,margin));
 const obstacleOnWall=(r,side,a,b,h,depth=wallThickness)=>{
@@ -2448,6 +2457,11 @@ function longRoofAccent(k,r,p){
     }
 }
 
+// The rotating head shares the fixed mast's centerline on the west silo.
+function vaneHub(r){
+    return [r.x-r.w*.22,r.height+4.98,r.z];
+}
+
 function roof(k,r,p){
     const y=r.height,w=r.w,d=r.d;
     if(r.long&&r.roof==='tower')return longTowerRoof(k,r,p);
@@ -2535,6 +2549,12 @@ function roof(k,r,p){
                 for(let j=0;j<5;j++)k.part(cylinder,[x,y+.52+j*.53,z],[1.70,.08,1.70],'#7e847f');
                 k.part(cone,[x,y+3.60,z],[1.82,1.20,1.82],'#777e76');
                 k.box([x,y+4.20,z],[.18,.16,.18],p.trim);
+                if(a===-1){
+                    const hub=vaneHub(r);
+                    k.part(cylinder,[x,y+4.27,z],[.13,.13,.13],p.beam);
+                    k.rod([x,y+4.28,z],hub,.048,p.beam);
+                    k.ball(hub,[.094,.094,.094],p.accent);
+                }
             }
         }else if(r.roof==='ziggurat'){
             for(let j=0;j<4;j++){
@@ -3348,21 +3368,27 @@ function tractor(k,o,p,irrigation=false){
         f.part(cylinder,0,H-.11,-d*.12,.14,.22,.14,'#647b72');
         f.part(torus,0,H-.01,-d*.12,.16,.16,.16,'#dec58d',[-PI/2,0,0]);
     }else{
-        f.box(0,1.03,d*.24,w*.62,.56,d*.42,paint);
-        f.box(0,1.03,d*.45,w*.55,.43,.06,'#655f52');
-        for(let i=0;i<6;i++)f.box((i-2.5)*w*.078,1.03,d*.49,.028,.36,.035,'#b1a38b');
+        const cab=d*tractorCab, sill=1.26, roof=H-.15;
+        const {width,depth,offset,top}=tractorHood;
+        f.box(0,top-.28,d*offset,w*width,.56,d*depth,paint);
+        const nose=d*(offset+depth/2);
+        f.box(0,1.03,nose+.019,w*.55,.43,.06,'#655f52');
+        for(let i=0;i<6;i++)f.box((i-2.5)*w*.078,1.03,nose+.060,.028,.36,.035,'#b1a38b');
         for(const a of [-1,1])f.box(a*w*.33,1.19,d*.44,.17,.16,.07,'#e6d8aa',[0,0,0],'light');
-        f.box(0,H*.72,-d*.24,w*.74,H*.49,d*.42,'#415e63');
-        f.box(0,H-.08,-d*.24,w*.83,.15,d*.49,paint);
+        // Extend the body above the rear axle to support the cabin floor.
+        f.box(0,(.88+sill)/2,cab,w*.79,sill-.88,d*.42,paint);
+        f.box(0,(sill+roof)/2,cab,w*.74,roof-sill,d*.42,'#415e63');
+        f.box(0,H-.075,cab,w*.83,.15,d*.49,paint);
         for(const a of [-1,1]){
-            f.box(a*w*.38,H*.75,-d*.24,.045,H*.40,d*.38,'#89a59f');
-            f.box(a*w*.41,H*.75,-d*.24,.045,H*.43,.05,paint);
-            f.box(a*w*.43,H*.51,-d*.30,.044,.055,.20,'#e3c98c');
-            f.box(a*w*.42,.91,-d*.26,.32,.16,d*.42,paint);
+            f.box(a*(w*.37+.018),(sill+roof)/2,cab,.045,roof-sill-.16,d*.38,'#89a59f');
+            f.box(a*w*.39,(sill+roof)/2,cab,.07,roof-sill,.05,paint);
+            f.box(a*w*.395,sill+.14,cab-d*.06,.044,.055,.20,'#e3c98c');
+            // Leave daylight above the tyre, even at the top of its tread.
+            f.box(a*w*.42,rear*2+.10,-d*.26,.34,.14,d*.42,paint);
         }
         f.part(cylinder,w*.24,1.54,d*.17,.07,.95,.07,'#5e5c51');
         f.part(cylinder,w*.24,2.04,d*.17,.12,.07,.12,'#8a826b');
-        f.ball(0,H+.035,-d*.24,.088,.075,.088,'#eab976',[0,0,0],'light');
+        f.ball(0,H+.035,cab,.088,.075,.088,'#eab976',[0,0,0],'light');
     }
 }
 function hayWagon(k,o,p){
@@ -3968,10 +3994,7 @@ function freeDecoration(plan,x,z,r=.15){
     return !plan.rooms.some(o=>nearPoint(o,[x,z],r))&&!plan.obstacles.some(o=>nearPoint(o,[x,z],r));
 }
 function fern(k,x,z,y,size,tone){
-    for(let j=0;j<5;j++){
-        const a=j*TAU/5,dx=Math.sin(a),dz=Math.cos(a);
-        k.part(chip,[x+dx*size*.24,y+size*.14,z+dz*size*.24],[size*.080,size*.07,size*.34],tone,[.30,a,.12]);
-    }
+    k.part(samambaia,[x,y,z],[size,size,size],tone,[0,direcao(x,z),0]);
 }
 function smallMushroom(k,x,z,size,p){
     k.part(cylinder,[x,size*.48,z],[size*.16,size*.80,size*.16],p.trim);
@@ -4093,6 +4116,63 @@ function gardenVerge(k,plan,p){
         }
     }
 }
+function farmFields(k,plan){
+    // Keep the meadow out of the map's seeded placement and collision streams.
+    const scatter=new Kit(73921);
+    const tones=['#8cb441','#aac44a','#729d3c','#c5c952','#92ae3a'];
+    const roads=caminhosDaFazenda.flatMap(([points,width])=>points.slice(1).map(([u,v],i)=>{
+        const [x,z]=points[i],length=Math.hypot(u-x,v-z);
+        return {x,z,dx:(u-x)/length,dz:(v-z)/length,length,width};
+    }));
+    const onRoad=(x,z)=>roads.some(road=>rayHit({x,z,w:road.width+.96,d:road.width+.96},road)!==Infinity);
+    function patch(x,z,count){
+        const tone=scatter.choose(tones);
+        for(let i=0;i<Math.floor(count);i++){
+            const a=scatter.rand(0,TAU),r=scatter.rand(.04,.64);
+            const px=x+r*Math.cos(a),pz=z+r*Math.sin(a);
+            if(!freeDecoration(plan,px,pz,.24))continue;
+            if(onRoad(px,pz))continue;
+            const s=scatter.rand(.52,1.13),h=scatter.rand(.32,.69)*(1-r*.51);
+            k.part(tufo,[px,-.03,pz],[s,h,s],i%4?tone:scatter.choose(tones),
+                [0,a,0],'ground');
+        }
+    }
+    for(const [points,width] of caminhosDaFazenda){
+        const {length,at}=lanePath(points);
+        for(const side of [-1,1]){
+            for(let t=.3;t<length;t+=scatter.rand(.73,2.08)){
+                const [x,z]=at(t,side*(width*.5+scatter.rand(1.08,1.63)));
+                patch(x,z,scatter.rand(3,9));
+            }
+        }
+    }
+    for(const side of [-1,1])for(let z=-2;z<4.4;z+=.74){
+        patch(side*4.40,z,6);
+    }
+    for(let i=0;i<150;i++)patch(scatter.rand(-22,22),scatter.rand(-22,22),scatter.rand(3,7));
+
+    // Join adjacent rows of soil, leaving the existing cover gaps open.
+    for(const side of [-1,1])for(let x=5.1;x<17.5;x+=1.15){
+        const xx=x*side,step=.76;
+        let start;
+        for(let z=-2;z<=6.5+step;z+=step){
+            if(z>6.5||!freeDecoration(plan,xx,z,.39)||onRoad(xx,z)){
+                if(start!==undefined){
+                    k.part(leira(xx,start-step/2,z-step/2),[0,0,0],[1,1,1],'#ffffff',[0,0,0],'ground');
+                    start=undefined;
+                }
+                continue;
+            }
+            start??=z;
+            for(let i=0;i<2;i++){
+                const px=xx+(i-.5)*.30;
+                const a=direcao(px,z),s=1+.19*Math.sin(a);
+                k.part(muda,[px,.014,z+.056*Math.cos(a)],[s,s,s],'#ffffff',[0,a,0]);
+            }
+        }
+    }
+}
+
 function streetDecor(k,plan,p){
     const id=plan.id;
     // Fill the outer walls and yards with small in-scale detail while
@@ -4160,7 +4240,7 @@ function streetDecor(k,plan,p){
                 if(i%2===0){smallMushroom(k,x,z,.17,p);smallMushroom(k,x+.20,z,.13,p);k.disc(x,z,.29,.17,'#9786ab',.032);}
                 break;
             case 'fazenda':
-                if(i%2===0){k.disc(x,z,.25,.19,'#93aa62',.028);fern(k,x,z,.04,.30,'#9db257');}
+                if(i%2===0)fern(k,x,z,-.05,.48,'#91b34e');
                 break;
             case 'canais':
                 if(i%3===0)fern(k,x,z,.035,.27,'#759e72');
@@ -4206,23 +4286,7 @@ function streetDecor(k,plan,p){
             for(const a of [-1,1])k.ground(x+a*(x===0?1.62:1.0),waterZ,.12,waterDepth*1.28,p.beam,0,.142);
         }
     }
-    if(id==='fazenda'){
-        // Dense miniature crops occupy the actual open field instead of a
-        // collection of identically patterned sheds.
-        for(const a of [-1,1])for(let x=5.1;x<17.5;x+=1.15){
-            for(let z=-2.0;z<=6.5;z+=.76){
-                const xx=x*a;
-                if(!freeDecoration(plan,xx,z,.28))continue;
-                k.ground(xx,z,.74,.62,'#a58c58',0,.027);
-                for(let i=0;i<2;i++){
-                    const px=xx+(i-.5)*.30;
-                    k.rod([px,.04,z],[px,.27,z],.017,'#78974e');
-                    k.part(chip,[px+.04,.15,z],[.06,.045,.12],'#92af56',[.13,i,.32]);
-                    k.ball([px,.29,z],[.055,.074,.053],'#d6b85f');
-                }
-            }
-        }
-    }
+    if(id==='fazenda')farmFields(k,plan);
 }
 
 function animatedTacticalDetail(asset,plan){
@@ -4285,8 +4349,7 @@ function animatedTacticalDetail(asset,plan){
         }
     }else if(id==='fazenda'){
         const silo=plan.rooms.find(r=>r.roof==='silo');
-        const center=[silo.x,silo.height+4.45,silo.z];
-        dynamic(center,[0,1,0],.29,0,0,0,k=>{
+        dynamic(vaneHub(silo),[0,1,0],.29,0,0,0,k=>{
             k.rod([-.42,0,0],[.42,0,0],.031,p.beam);
             k.part(cone,[.41,0,0],[.12,.26,.12],p.accent,[0,0,-PI/2]);
             k.box([-.35,0,0],[.22,.14,.07],p.trim);
@@ -4355,7 +4418,7 @@ export function buildTacticalMeshes(asset,plan,saveCover=null) {
     for(const o of plan.covers){
         if(signatureProfiles[o.kind]){
             k.ground(o.x,o.z,o.w*.96,o.d*.95,p.floor[0],0,.032);
-            cover({...o,groundY:.036},p,o.kind,plan.rooms[0].kind);
+            cover({...o,groundY:streetGround},p,o.kind,plan.rooms[0].kind);
         }else{
             k.box([o.x,.047,o.z],[o.w,.126,o.d],p.shade);
             cover(o,p,o.kind,plan.rooms[0].kind);

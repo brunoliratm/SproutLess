@@ -62,8 +62,8 @@ fn bounce_path(id: &str) -> Option<String> {
 }
 
 fn map_paths(id: &str) -> impl Iterator<Item = String> {
-    [world_path(id), ambient_path(id)]
-        .into_iter()
+    std::iter::once(world_path(id))
+        .chain((id != "sala").then(|| ambient_path(id)))
         .chain(bounce_path(id))
 }
 

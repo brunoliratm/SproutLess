@@ -1,4 +1,30 @@
 //! Adjust the 3D target only. Text, sights and menus use the window size.
+
+// Only the near model needs this pass. High resolves four shaded samples
+// per pixel up to 1080p. A scaled world can instead keep the near model at
+// screen resolution. Reuse native MSAA whenever a new layer would not help.
+pub(super) fn hand_size(
+    (w, h): (i32, i32),
+    (rw, rh, samples): (i32, i32, i32),
+    quality: usize,
+    limit: i32,
+) -> Option<(i32, i32)> {
+    let pixels = i64::from(w) * i64::from(h);
+    if quality == 2 && pixels <= 2_100_000 && w.max(h) <= limit / 2 {
+        return Some((2 * w, 2 * h));
+    }
+    if samples > 1 && (rw >= w - 1 || quality == 2) {
+        return None;
+    }
+    let scale = (2_400_000. / pixels as f32)
+        .sqrt()
+        .min(1.)
+        .min(limit as f32 / w.max(h) as f32);
+    let width = (scale * w as f32).round().max(1.) as i32;
+    let height = (scale * h as f32).round().max(1.) as i32;
+    (width >= rw && height >= rh && (width > rw || height > rh)).then_some((width, height))
+}
+
 #[derive(Default)]
 pub(super) struct Budget {
     level: u8,
@@ -158,6 +184,22 @@ impl Drop for Meter {
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hand_budget_preserves_near_detail_and_respects_device_limits() {
+        let view = (1920, 1080);
+        let full = (1920, 1080, 2);
+        assert_eq!(hand_size(view, full, 2, 4096), Some((3840, 2160)));
+        assert_eq!(hand_size(view, full, 2, 2048), None);
+        assert_eq!(hand_size(view, full, 1, 4096), None);
+        assert_eq!(hand_size((1280, 720), (1280, 720, 1), 0, 4096), None);
+        assert_eq!(hand_size(view, (1920, 1080, 1), 1, 4096), None);
+        assert_eq!(hand_size(view, (1280, 720, 1), 0, 4096), Some(view));
+        assert_eq!(hand_size(view, (1200, 675, 1), 1, 4096), Some(view));
+        assert_eq!(hand_size((3840, 2160), (3840, 2160, 4), 2, 8192), None);
+        let (w, h) = hand_size((7680, 2160), (1260, 354, 1), 1, 2048).unwrap();
+        assert!(w <= 2048 && h <= 2048 && w * h <= 2_405_000);
+    }
 
     fn run(b: &mut Budget, fps: u32, ms: f32, seconds: u32) {
         for _ in 0..fps * seconds {

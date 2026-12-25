@@ -339,6 +339,144 @@ impl DrawList {
                     straight,
                 );
             }
+            "abacaxi" => {
+                // A faceted seed with a small green crown trailing it.
+                part(CHIP, v(0., 0.18, 0.), v(0.91, 1.04, 0.85), tint, straight);
+                part(
+                    LIGHT,
+                    v(0., 0.66, 0.),
+                    v(0.50, 0.48, 0.50),
+                    color("#fff4a5"),
+                    straight,
+                );
+                for side in [-1., 1.] {
+                    part(
+                        CHIP,
+                        v(side * 0.29, -0.72, 0.),
+                        v(0.23, 0.73, 0.29),
+                        color("#a3da46"),
+                        Quat::from_rotation_z(side * 0.55),
+                    );
+                }
+            }
+            "bambu" => {
+                // Tapered cane, a light node and a darker cut tip.
+                part(CHIP, Vec3::ZERO, v(0.39, 1.80, 0.39), tint, straight);
+                part(
+                    LIGHT,
+                    v(0., -0.64, 0.),
+                    v(0.46, 0.16, 0.46),
+                    color("#ffec90"),
+                    straight,
+                );
+                part(
+                    CHIP,
+                    v(0., 0.94, 0.),
+                    v(0.28, 0.72, 0.28),
+                    color("#549240"),
+                    straight,
+                );
+            }
+            "cacau" => {
+                // Two lobes around the seam of a cocoa bean.
+                part(
+                    LIGHT,
+                    Vec3::ZERO,
+                    v(0.61, 1.03, 0.54),
+                    color("#713621"),
+                    straight,
+                );
+                for side in [-1., 1.] {
+                    part(
+                        LIGHT,
+                        v(side * 0.34, 0., 0.),
+                        v(0.49, 1.06, 0.60),
+                        tint,
+                        Quat::from_rotation_z(side * 0.12),
+                    );
+                }
+            }
+            "hortela" | "maracuja" => {
+                // Mint sap has two leaf fins. Nectar keeps a violet calyx.
+                let mint = kind == "hortela";
+                let fins = if mint {
+                    color("#88da58")
+                } else {
+                    color("#bb76d6")
+                };
+                let spread = if mint { 0.68 } else { 0.34 };
+                part(LIGHT, v(0., 0.28, 0.), v(0.75, 0.86, 0.75), tint, straight);
+                for side in [-1., 1.] {
+                    part(
+                        CHIP,
+                        v(side * 0.40, -0.44, 0.),
+                        v(0.33, 0.89, 0.32),
+                        fins,
+                        Quat::from_rotation_z(side * spread),
+                    );
+                }
+                part(
+                    LIGHT,
+                    v(0., 0.91, 0.),
+                    v(0.32, 0.32, 0.32),
+                    color("#fffad5"),
+                    straight,
+                );
+            }
+            "lavanda" => {
+                part(CHIP, v(0., 0.48, 0.), v(0.50, 0.95, 0.50), tint, straight);
+                for side in [-1., 1.] {
+                    part(
+                        LIGHT,
+                        v(side * 0.36, -0.14, 0.),
+                        v(0.40, 0.72, 0.40),
+                        color("#ab6de1"),
+                        Quat::from_rotation_z(-side * 0.52),
+                    );
+                }
+                part(
+                    CHIP,
+                    v(0., -0.82, 0.),
+                    v(0.21, 0.62, 0.21),
+                    color("#8cca6a"),
+                    straight,
+                );
+            }
+            "medico" => {
+                part(LIGHT, v(0., -0.21, 0.), v(0.48, 0.89, 0.48), tint, straight);
+                part(
+                    CHIP,
+                    v(0., 0.84, 0.),
+                    v(0.17, 0.95, 0.17),
+                    color("#d5faff"),
+                    straight,
+                );
+                part(
+                    LIGHT,
+                    v(0., -0.92, 0.),
+                    v(0.64, 0.19, 0.64),
+                    color("#ee7054"),
+                    straight,
+                );
+            }
+            "cartografo" => {
+                // A two-colour compass needle and brass hub.
+                part(
+                    CHIP,
+                    v(0., 0.68, 0.),
+                    v(0.44, 0.91, 0.44),
+                    color("#ff6846"),
+                    straight,
+                );
+                part(
+                    CHIP,
+                    v(0., -0.68, 0.),
+                    v(0.44, 0.91, 0.44),
+                    color("#f9f2cf"),
+                    straight,
+                );
+                part(LIGHT, Vec3::ZERO, v(0.59, 0.51, 0.59), tint, straight);
+            }
             "kernel" | "milho" => {
                 part(LIGHT, Vec3::ZERO, v(0.86, 1.04, 0.62), tint, straight);
                 part(
@@ -367,9 +505,20 @@ mod tests {
 
     #[test]
     fn travelling_heads_are_compact_camera_faded_and_match_the_flight() {
-        // All IDs of physical shots, except barrels and the two long
-        // shafted weapons, which retain their own contact-point geometry.
+        // Compact shots use the particle pass. Long shafts and barrels have
+        // their own geometry and contact constraints.
         for (kind, radius) in [
+            ("abacaxi", 0.075),
+            ("bambu", 0.09),
+            ("cacau", 0.083),
+            ("hortela", 0.068),
+            ("maracuja", 0.068),
+            ("lavanda", 0.068),
+            ("medico", 0.062),
+            ("cartografo", 0.09),
+            ("milho", 0.068),
+            ("kernel", 0.068),
+            ("apicultor", 0.068),
             ("melancia", 0.20),
             ("cebola", 0.125),
             ("coco", 0.22),

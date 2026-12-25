@@ -12,10 +12,11 @@ License:        LicenseRef-Sproutless
 URL:            https://github.com/brunoliratm/SproutLess
 ExclusiveArch:  x86_64
 Requires:       libGL.so.1()(64bit)
+Recommends:     /usr/bin/curl
 
 %description
-Play solo or with a friend on a local network. Includes 30 characters,
-seven modes and 12 maps. Requires OpenGL 3.3 or newer.
+Play solo or with friends on a local network. Includes 30 characters,
+six modes and 12 maps. Requires OpenGL 3.3 or newer.
 
 %install
 mkdir -p "%{buildroot}"

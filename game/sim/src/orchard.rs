@@ -225,11 +225,14 @@ impl Game {
                     },
                 );
             } else if self.is_partner(target) {
-                self.partner_feedback(Event {
-                    kind: "heal".into(),
-                    value: heal,
-                    ..Default::default()
-                });
+                self.partner_feedback(
+                    target,
+                    Event {
+                        kind: "heal".into(),
+                        value: heal,
+                        ..Default::default()
+                    },
+                );
             }
         }
         heal

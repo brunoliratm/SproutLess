@@ -16,6 +16,7 @@ fn retake_under_fire() {
                             mode: mode.into(),
                             map: map.id.clone(),
                             plant: "milho".into(),
+                            difficulty: 2,
                             ..Default::default()
                         },
                         base + seed * step,

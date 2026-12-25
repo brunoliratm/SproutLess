@@ -395,6 +395,7 @@ impl Game {
         // The first encounter teaches the lane. Each later group keeps its
         // character even after shuffling the order of the three attackers.
         let w = self.mission.wave;
+        let duo = self.duo_garden();
         let stage = defense_stage(w);
         let block = defense_block(w);
         let (squads, fronts): (&[[&str; 3]], usize) = match stage {
@@ -459,7 +460,11 @@ impl Game {
             ["bruto", "maquinista", "sprinter"],
         ];
         let extra_groups = [0, 2, 3, 4][block as usize].min(9 - squads.len());
-        let extra_start = (w as usize - 1) * 2;
+        // Two trios per stage wrap the ten groups exactly. Offset each solo
+        // block so bosses get different escorts and the heavier trios do
+        // not cluster in the second wave just after a boss.
+        let rotation = if duo { 0 } else { [0, 5, 4, 3][block as usize] };
+        let extra_start = (stage as usize - 1) * 2 + rotation;
         let mut queue: Vec<String> = squads
             .iter()
             .copied()
@@ -473,6 +478,18 @@ impl Game {
             for group in queue.chunks_mut(3) {
                 for i in (1..group.len()).rev() {
                     group.swap(i, self.pick_index(i + 1));
+                }
+                // A shield or heavy draws fire before its escort. Keep
+                // healers and buffers behind an ally on the same approach.
+                if !duo {
+                    if let Some(lead) = group
+                        .iter()
+                        .position(|id| matches!(id.as_str(), "escudo" | "bruto" | "ferreiro"))
+                    {
+                        group.swap(0, lead);
+                    } else if matches!(group[0].as_str(), "medico" | "roqueiro" | "cartografo") {
+                        group.swap(0, 1);
+                    }
                 }
             }
         }
@@ -501,8 +518,23 @@ impl Game {
                 point(self.world.spawns[(first + offset) % gate_count])
             })
             .collect();
-        if self.duo_garden() {
+        if duo {
             self.prepare_duo_defense();
+        } else if defense_night(w) && gate_count > 2 {
+            // On night raids split the opening attack across the widest pair.
+            // The boss keeps its announced gate and the first escort flanks it.
+            let gates = &self.world.spawns;
+            let gap = |i: usize| (point(gates[i]) - point(gates[first])).length_squared();
+            let far = (0..gate_count)
+                .max_by(|&a, &b| gap(a).total_cmp(&gap(b)))
+                .unwrap();
+            let flank = point(gates[far]);
+            let order = &mut self.mission.entrances;
+            if let Some(i) = order.iter().position(|&gate| gate == flank) {
+                order.swap(1, i);
+            } else {
+                order[1] = flank;
+            }
         }
         if w == 1 {
             self.setup_garden();
@@ -809,6 +841,7 @@ impl Game {
                 closest = gap;
                 advanced = if dist(pos, b) <= reach { i + 1 } else { i };
             } else if !was_following
+                && !closest.is_finite()
                 && gap <= 5.
                 && rejoin.is_none_or(|(_, best)| gap < best)
                 && clear_path_body(
@@ -830,6 +863,14 @@ impl Game {
         if !closest.is_finite() {
             if let Some((next, _)) = rejoin {
                 advanced = next;
+            } else if !was_following
+                && dist(pos, self.core.pos) < dist(point(points[march.next]), self.core.pos)
+            {
+                // A pursuit ended beyond the lane's rejoin corridor. Let
+                // navigation finish the siege instead of backtracking to
+                // a distant bend and picking up the same distraction again.
+                self.enemies[index].garden_march = None;
+                return None;
             }
         }
         march.next = march.next.max(advanced);
@@ -943,7 +984,19 @@ impl Game {
         let interval = if in_group == 0 {
             3.55 - 0.15 * block as f32
         } else {
-            (2.59 - 0.30 * stage as f32 - 0.08 * block as f32).max(1.0)
+            let gap = (2.59 - 0.30 * stage as f32 - 0.08 * block as f32).max(1.0);
+            // Let the escort close up behind the lead. Return those seconds
+            // before the third attacker so the next warning stays on time.
+            let shift = if duo || m.wave == 1 {
+                0.
+            } else {
+                (gap - 1.).min(0.45)
+            };
+            if in_group == 1 {
+                gap - shift
+            } else {
+                gap + shift
+            }
         };
         let pace = if duo { 0.85 } else { 1. };
         m.spawn_in = interval * self.d.pace * pace;
@@ -1025,6 +1078,51 @@ mod tests {
         });
         assert_eq!(g.defenses[i].kind, kind, "{} / {i}", g.world.id);
     }
+    #[test]
+    fn solo_squads_send_armor_before_support_and_rotate_reinforcements() {
+        let mut g = garden("vila");
+        let mut previous = Vec::new();
+        for wave in 2..=DEFENSE_WAVES {
+            g.mission.wave = wave;
+            g.prepare_defense();
+            let offset = usize::from(defense_boss_wave(wave));
+            let squads = &g.mission.queue[offset..];
+            for group in squads.chunks_exact(3) {
+                let armored = |id: &String| matches!(id.as_str(), "escudo" | "bruto" | "ferreiro");
+                if group.iter().any(armored) {
+                    assert!(armored(&group[0]), "{wave}: {group:?}");
+                }
+                assert!(!matches!(
+                    group[0].as_str(),
+                    "medico" | "roqueiro" | "cartografo"
+                ));
+            }
+            if defense_stage(wave) == 1 {
+                let mut escort = squads[6..9].to_vec();
+                escort.sort();
+                assert_ne!(escort, previous);
+                previous = escort;
+            }
+        }
+    }
+
+    #[test]
+    fn escort_closes_the_gap_without_shortening_the_trio_cycle() {
+        let mut g = garden("vila");
+        g.mission.wave = 2;
+        g.prepare_defense();
+        g.start_defense();
+        g.send_attackers(0., 0);
+        let first = g.mission.spawn_in;
+        g.mission.spawn_in = 0.;
+        g.send_attackers(0., 1);
+        let second = g.mission.spawn_in;
+        assert_eq!(g.mission.spawned, 2);
+        assert!(first < second);
+        assert!((first + second - 2. * 1.99 * g.d.pace).abs() < 0.001);
+        assert!(g.announced_entrance().is_none());
+    }
+
     #[test]
     fn defense_progression_increases_bounded_pressure_and_rotates_the_bosses() {
         let mut g = garden("vila");
@@ -1304,6 +1402,14 @@ mod tests {
                 let entrants = &g.mission.entrances;
                 let expected = if wave < 4 { 2 } else { gate_count };
                 assert_eq!(entrants.len(), expected);
+                if defense_night(wave) {
+                    let flank = dist(entrants[0], entrants[1]);
+                    assert!(g
+                        .world
+                        .spawns
+                        .iter()
+                        .all(|&gate| dist(entrants[0], point(gate)) <= flank));
+                }
                 for (index, lane) in entrants.iter().enumerate() {
                     assert!(!entrants[..index].contains(lane));
                     assert!(g.world.spawns.iter().any(|&p| point(p) == *lane));
@@ -1356,6 +1462,24 @@ mod tests {
             }
         }
         assert!(curved >= 6, "há poucas rotas com desvio real: {curved}");
+    }
+
+    #[test]
+    fn a_pursuit_beyond_the_lane_resumes_the_siege_without_backtracking() {
+        let mut g = garden("vila");
+        let start = point(g.defense_lanes()[0][0]);
+        let i = g.add_enemy("marujo", start);
+        g.enemies[i].garden_march = Some(March {
+            lane: 0,
+            next: 1,
+            following: false,
+        });
+        assert!(g.garden_route_goal(i).is_some());
+        // The player drew the attacker off its assigned approach, then
+        // disappeared close to the core, out of the lane's rejoin radius.
+        g.enemies[i].pos = g.core.pos - Vec3::Z * 8.;
+        assert!(g.garden_route_goal(i).is_none());
+        assert!(g.enemies[i].garden_march.is_none());
     }
 
     #[test]
@@ -1637,7 +1761,7 @@ mod tests {
             },
             849,
         );
-        other.on_kill(Vec3::ZERO);
+        other.on_kill();
         assert_eq!(other.mission.funds, 0);
     }
     #[test]

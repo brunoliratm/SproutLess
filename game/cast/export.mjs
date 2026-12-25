@@ -146,18 +146,12 @@ function flutter(m,pivot,build,amount=.05,frequency=1.7) {
     }
 `);
   code = patch(code, 'animate(0,0);\n  return {root,animate};', 'return {root,animate};');
+  code = patch(code, 'export function makeWeapon(id){', `export function makeWeapon(id){
+  if(id==='cebola'||id==='maracuja') return twinBuds(id);`);
   code = patch(code, 'const end=buds[name](m,p,rotating);m.finish();root.add(m.root);',
-    "const end=buds[name](m,p,rotating);m.finish();root.add(m.root);root.name='fps';m.root.name='weapon-body';for(const stock of [...m.root.children]){if(stock.name==='weapon-stock') root.add(stock);}plantFuel(m.root,name,p,end);");
-  code = patch(code, 'function fpsStem(m,p,r=.077) {', `
-function fpsStem(m,p,r=.077){anchored(m,'weapon-stock',[0,0,0],[0,0,.20],b=>fpsStemGeometry(b,p,r));}
-function fpsStemGeometry(m,p,r=.077) {
-`);
+    "const end=buds[name](m,p,rotating);m.finish();root.add(m.root);root.name='fps';m.root.name='weapon-body';plantFuel(m.root,name,p,end);");
   code = patch(code, 'spin=new THREE.Group();', "spin=new THREE.Group();spin.name='rotor';");
   code = patch(code, 'animate(0,0,{});\n  return {root,muzzle,animate};', 'return {root,muzzle,animate};');
-  code = patch(code, 'foliage(m,p,[s*.033,-.054,.111],[s*.158,-.053,-.132],.075,.18,s===1?p.light:p.leaf,[s,1,0]);',
-    'anchored(m,"weapon-leaf",[s*.033,-.054,.111],[s*.158,-.053,-.132],b=>foliage(b,p,[s*.033,-.054,.111],[s*.158,-.053,-.132],.075,.18,s===1?p.light:p.leaf,[s,1,0]));');
-  code = patch(code, 'leaf(m,[s*.041,-.085,.135],[s*.19,-.19,.046],.067,p.light,.10,.32,[s,1,0],\'skin\',true,.17);',
-    'anchored(m,"weapon-leaf",[s*.041,-.085,.135],[s*.19,-.19,.046],b=>leaf(b,[s*.041,-.085,.135],[s*.19,-.19,.046],.067,p.light,.10,.32,[s,1,0],\'skin\',true,.17));');
   code = patch(code, 'leaf(m,[x+dx*r*.46,y+dy*r*.46,z+.04],[x+dx*r*1.32,y+dy*r*1.32,z-length],r*.44,\n      i%2?c:c2,.12,.25,[dx,dy,0],\'skin\',true);',
     'anchored(m,"weapon-petal",[x+dx*r*.46,y+dy*r*.46,z+.04],[x+dx*r*1.32,y+dy*r*1.32,z-length],b=>leaf(b,[x+dx*r*.46,y+dy*r*.46,z+.04],[x+dx*r*1.32,y+dy*r*1.32,z-length],r*.44,i%2?c:c2,.12,.25,[dx,dy,0],\'skin\',true));');
   return code;
@@ -380,6 +374,7 @@ function exportAsset(id, kind, actor) {
   const root = actor.root;
   if(kind==='zombie')dressCape(root,id,zombies.desktopPalette(id).wide);
   if(kind==='zombie'&&id==='bomba')addHeldKeg(actor);
+  if(kind==='zombie')undead.equipWeapon(actor,id);
   root.updateMatrixWorld(true);
   const bounds = new THREE.Box3().setFromObject(root,true);
   // Dormant forms must not resize the base character or its viewmodel.

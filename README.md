@@ -8,7 +8,7 @@
   <a href="https://github.com/brunoliratm/SproutLess/releases"><strong>Downloads</strong></a>
 </p>
 
-**Sproutless** is a first-person hero shooter where plants and zombies battle across 12 maps. Pick one of 30 characters and play solo against bots or with a friend on your local network.
+**Sproutless** is a first-person hero shooter where plants and zombies battle across 12 maps. Pick one of 30 characters and play solo against bots or with friends on your local network.
 
 ## Which side are you on?
 
@@ -18,20 +18,19 @@ The **13 zombies** have a few tricks of their own. Doca reels in opponents with 
 
 Every character has a **Surge** that changes their appearance and powers up their abilities for a few seconds. Saving yours for a fight over the last flag can turn the tide of a match.
 
-## Seven game modes
+## Six game modes
 
 | Mode | Objective |
 | --- | --- |
 | **Escort** | Take turns attacking and defending. Push the payload farther than your opponents or complete the route faster. |
-| **Battle** | Fight in teams of four. The first team to reach 25 eliminations wins. If time runs out, the team in the lead wins. |
+| **Battle** | Fight in teams of four. The first team to reach 40 eliminations wins. After five minutes, the team in the lead wins. A tie goes to sudden death. |
 | **Domination** | Capture flags and defend the ones your team holds. |
 | **Sprout Guardians** | Plant reinforcements in pots and protect the sprout through 20 waves of zombies. A boss arrives every fifth wave. |
 | **Survival** | Fight off waves of zombies and try to beat your personal best. |
-| **Golden Harvest** | Collect and deliver 15 seeds while the zombies try to stop you. |
 | **Training Ground** | Try out weapons, abilities, and transformations against stationary or moving targets. |
 
 ## Team up or face off
 
-Windows and Linux players can join the same local match. Defend the garden together in **Sprout Guardians**, or choose whether to team up or play on opposite sides in **Battle**, **Domination**, and **Escort**.
+Windows and Linux players can join the same local match. Up to four players can team up or face off in **Battle**, **Domination**, and **Escort**. Bots fill the remaining spots in both squads. In **Sprout Guardians**, defend the garden solo, with a friend, or with a bot. If a guest leaves mid-match, a bot takes over their character.
 
 Sproutless is available in English, Portuguese, and Spanish. The [solo browser demo](https://brunoliratm.github.io/SproutLess/jogar/) features 12 characters, 3 modes, and 2 maps.

@@ -44,13 +44,13 @@ export function finishPlants(code, patch) {
   change(code.slice(start,end), String.raw`
 // A closed, cambered blade with a tapered edge, fine vascular ridges and
 // a waxy upper side. The contour still follows the original growth axis.
-function leaf(m,a,b,width,c,curve=.15,thickness=.17,normal=[0,0,1],material='skin',vein=false,serration=0,smoothFace=false){
+function leaf(m,a,b,width,c,curve=.15,thickness=.17,normal=[0,0,1],material='skin',vein=false,serration=0,smoothFace=false,near=false){
   const start=V(...a), end=V(...b), axis=end.clone().sub(start), len=axis.length();
   if(len<.001)return;
   const y=axis.clone().normalize(),x=y.clone().cross(V(...normal)).normalize();
   if(x.lengthSq()<.001)x.copy(y).cross(V(1,0,0)).normalize();
   const z=x.clone().cross(y).normalize();
-  const large=len>.22&&width>.065, n=serration?26:large?20:12, sides=12;
+  const large=len>.22&&width>.065, n=near?54:serration?26:large?20:12, sides=near?32:12;
   const positions=[],indices=[],uv=[],colors=[];
   const base=color(c), green=base.g>base.r*.85&&base.g>base.b*.86;
   if(m.wind&&large&&green&&!smoothFace){
@@ -77,7 +77,10 @@ function leaf(m,a,b,width,c,curve=.15,thickness=.17,normal=[0,0,1],material='ski
   for(let i=0;i<=n;i++){
     const t=i/n;
     for(let j=0;j<sides;j++){
-      const u=j/sides*2*PI, lateral=Math.cos(u),up=Math.sin(u)>0?1:-1;
+      const u=j/sides*2*PI, column=Math.cos(u),up=Math.sin(u)>0?1:-1;
+      // Concentrate samples around the raised midrib. On the close leaves
+      // veins are part of the blade, so the tips cannot float or flicker.
+      const lateral=near?column*Math.abs(column)**.72:column;
       positions.push(...surface(t,lateral,up).toArray());uv.push(j/sides,t);
       // Keep the rim a little warmer and the underside deeper. A brighter
       // band along the raised midrib stays in contact during flutter.
@@ -88,6 +91,13 @@ function leaf(m,a,b,width,c,curve=.15,thickness=.17,normal=[0,0,1],material='ski
       const pigment=vascular&&up>0?.047*Math.sin(t*PI*5-Math.abs(lateral)*1.7)*Math.abs(lateral):0;
       const tint=base.clone().lerp(light,top+.22*t+edge*.23+mid*.14+side+pigment)
         .lerp(shade,(up<0?.36:.065)+.26*(1-t)**2);
+      if(near){
+        const v=Math.abs(lateral),fan=Math.sin(PI*t);
+        const midrib=Math.exp(-((v/.053)**2))*fan**.42;
+        const branches=Math.pow(.5+.5*Math.cos(PI*12*(t-.17*v)),9)*fan*v*(1-v);
+        tint.lerp(light,.79*midrib+.86*branches+.22*edge)
+          .lerp(shade,.32*Math.exp(-(((v-.14)/.075)**2))*fan+.21*(1-t));
+      }
       colors.push(...tint.toArray());
       if(i<n){const a=i*sides+j,b=i*sides+(j+1)%sides;indices.push(a,a+sides,b,b,a+sides,b+sides);}
     }
@@ -108,7 +118,7 @@ function leaf(m,a,b,width,c,curve=.15,thickness=.17,normal=[0,0,1],material='ski
   g.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));
   g.setIndex(indices);g.computeVertexNormals();g.userData.surface=1;
   m.add(g,'#ffffff',V(0,0,0),V(1,1,1),quat(),material);g.dispose();
-  if(vascular){
+  if(vascular&&!near){
     // Sample the actual triangulated face, including the serrations. This
     // keeps the vascular ridges continuous over a bent or curled leaf.
     function at(t,lateral){
@@ -195,102 +205,26 @@ function stem`);
     `  growth(m,[[0,.008,0],[0,.067,0],[.006,.116,-.007],[0,.198,0]],
       [.14,.239,.173,.082],green.dark,'skin',.09,true);`);
 
-  // The grip and its travelling sheath form a stalk with flutes and a
-  // leaf scar. A fixed collar overlaps it as it bends during recoil.
+  // Fit each plant to its own barrel. The stem rides the same joint as
+  // the fruit, while the two free leaves flex from their actual roots.
   change("p=palettes[name],root=new THREE.Group();","p={...palettes[name],species:name},root=new THREE.Group();");
+  code = `import {pineappleRind,pineappleCrown} from '${new URL('./abacaxi.mjs',import.meta.url).href}';\n` + code;
+  code = `import {plantGrip} from '${new URL('./calice.mjs',import.meta.url).href}';\n` + code;
   const gripStart=code.indexOf('function fpsStem(');
   const gripEnd=code.indexOf('function seedFlower(',gripStart);
   if(gripStart<0||gripEnd<0)throw new Error('Missing weapon stalk');
   change(code.slice(gripStart,gripEnd),String.raw`
-function weaponStalk(m,p,r,collar=false){
-  const id=p.species;
-  const twig=['cacau','coco'].includes(id);
-  const tips=['orquidea','lavanda','lirio','hortela'].includes(id);
-  const points=collar?[[.021,-.044,.173],[.013,-.008,.16],[.003,.016,.119],[0,.021,.047]]:
-    [[.055,-.337,.332],[.032,-.163,.227],[.023,-.061,.184],[.013,-.009,.157]];
-  const line=new THREE.CatmullRomCurve3(points.map(v=>V(...v)));
-  const n=30,sides=40,frames=line.computeFrenetFrames(n,false);
-  const pos=[],uv=[],rgb=[],idx=[];
-  const base=color(p.leaf).lerp(color(twig?'#ad7541':tips?'#38958f':'#588822'),twig?.65:.24);
-  const shade=base.clone().lerp(color(twig?'#4b332d':'#123d32'),.74);
-  const light=color(twig?'#ffd575':tips?'#bcf7c3':'#d4f165');
-  const blend=base.clone().lerp(light,twig?.18:.16);
-  for(let i=0;i<=n;i++){
-    const t=i/n,center=line.getPointAt(t);
-    const radius=r*(collar?.40+.21*Math.sin(t*PI):.56+.061*Math.cos(t*PI*2.6)-.081*t);
-    for(let j=0;j<sides;j++){
-      const a=j/sides*2*PI,w=a+.21*t;
-      const flute=Math.pow(.5+.5*Math.cos(w*6),3);
-      const fibre=Math.pow(.5+.5*Math.cos(w*12),4);
-      const seam=t-(collar?.34:.51)-.053*Math.cos(a+.8);
-      const fold=Math.exp(-(seam*seam)/.0028);
-      const crease=Math.exp(-((seam+.085)**2)/.002);
-      const rr=radius*(.98+.082*flute+.027*fibre+.115*fold);
-      const q=center.clone().addScaledVector(frames.normals[i],rr*Math.cos(a))
-        .addScaledVector(frames.binormals[i],rr*Math.sin(a));
-      pos.push(...q.toArray());uv.push(j/sides,t);
-      const paint=shade.clone().lerp(blend,.23+.19*t+.40*flute+.19*fibre)
-        .lerp(light,.43*fold+.09*flute).multiplyScalar(1-.35*crease-.15*Math.pow(Math.max(0,-Math.cos(w*6)),5));
-      rgb.push(...paint.toArray());
-      if(i<n){const k=i*sides+j,l=i*sides+(j+1)%sides;idx.push(k,l,k+sides,l,l+sides,k+sides);}
-    }
-  }
-  for(const end of [0,n]){
-    const center=pos.length/3,first=end*sides;
-    pos.push(...line.getPointAt(end/n).toArray());uv.push(.5,end/n);
-    rgb.push(...base.toArray());
-    for(let i=0;i<sides;i++){
-      const a=first+i,b=first+(i+1)%sides;
-      if(end===0)idx.push(center,b,a);else idx.push(center,a,b);
-    }
-  }
-  const g=new THREE.BufferGeometry();
-  for(const [name,data,size] of [['position',pos,3],['color',rgb,3],['uv',uv,2]])
-    g.setAttribute(name,new THREE.Float32BufferAttribute(data,size));
-  g.setIndex(idx);g.computeVertexNormals();g.userData.surface=1;
-  m.add(g,'#ffffff',V(0,0,0),V(1,1,1),quat(),'skin');g.dispose();
-}
-function fpsStem(m,p,r=.077){
-  const id=p.species;
-  const cold=['lirio','hortela','lavanda','orquidea'].includes(id);
-  const broad=['melancia','coco','cebola','cacau'].includes(id);
-  const twig=['cacau','coco'].includes(id);
-  const slim=['lirio','bambu','lavanda','hortela','orquidea'].includes(id);
-  anchored(m,'weapon-stock',[0,0,0],[0,0,.20],b=>{
-    weaponStalk(b,p,r);
-    // The underside fans out from two successive growth nodes, leaving
-    // space between the leaves. Stalk motion carries both blades with it.
-    for(const s of [-1,1]){
-      const a=[.023+s*r*.08,-.069,.187], tip=[s*(broad?.189:.141),s>0?-.111:-.159,slim?-.104:.025];
-      anchored(b,'weapon-leaf',a,tip,m=>leaf(m,a,tip,slim?.026:.041,
-        s<0?p.leaf:p.light,.14,.17,[s,.95,0],'skin',true,slim?.014:.066));
-    }
-  });
-  weaponStalk(m,p,r,true);
-  // Sepals wrap the rear of each bud. The inner rim, folded midrib and
-  // coloured underside remain visible to the first-person camera.
-  const collars={
-    abacaxi:[6,.138,.063,.171],pimenta:[5,.139,.050,.166],
-    melancia:[5,.148,.057,.140],lirio:[3,.087,.040,.162],
-    orquidea:[3,.096,.043,.122],
-    hortela:[4,.081,.038,.112],cebola:[3,.125,.051,.128],
-    maracuja:[5,.110,.056,.141],
-    coco:[3,.119,.056,.143],lavanda:[3,.085,.034,.125],
-    bananeira:[3,.117,.057,.142],cacau:[5,.125,.051,.147]
-  };
-  if(!collars[id])return;
-  const [count,wrap,width,length]=collars[id];
-  const root=twig?'#54412a':cold?'#215257':'#234731';
-  const rim=cold?'#a5ede1':twig?'#dfc371':'#c2db5e';
-  for(let i=0;i<count;i++){
-    const a=2*PI*i/count+(id==='abacaxi'?.21:slim?.36:.06);
-    const tip=length*(1.0+.12*Math.cos(a*2.3));
-    const blade=color(p.leaf).lerp(color(cold?'#4da79c':twig?'#849138':'#76ae33'),.38+.16*Math.sin(a*2.6));
-    const end=wrap*(1.01+.05*Math.sin(a*2.8));
-    const rows=[[.163,r*.22,.006],[.154,r*.64,width*.58],[.134,wrap*.68,width],
-      [.163-tip*.58,wrap*.93,width*.78],[.163-tip*.83,end,width*.45],[.163-tip,end+.014,.0005]];
-    budBlade(m,a,.019,rows,{base:blade,root,back:root,edge:rim,vein:rim,compact:true,
-      texture:'sepal',surface:1,cup:-.017,thick:.0046,relief:.0045,ruffle:.14,fixed:true});
+function fpsStem(m,p){
+  const {geometry,curve}=plantGrip(p);
+  m.add(geometry,'#ffffff',V(0,0,0),V(1,1,1),quat(),'skin');
+  geometry.dispose();
+  if(p.species==='milho')return; // Its four husks have their own hinges.
+  const broad=['melancia','coco','cebola','cacau','maracuja'].includes(p.species);
+  for(const side of [-1,1]){
+    const a=curve.getPoint(side>0?.46:.42).toArray();
+    const b=[a[0]+side*(broad?.16:.134),a[1]-.037,a[2]-(broad?.174:.203)];
+    anchored(m,'weapon-leaf',a,b,l=>leaf(l,a,b,broad?.042:.033,
+      side<0?p.leaf:p.light,.066,.20,[side,.8,0],'skin',true,.022,false,true));
   }
 }
 `);
@@ -304,43 +238,13 @@ function fpsStem(m,p,r=.077){
       m.add(scaleGeometry,['#fbc84e','#eba336','#f0b441'][(row+i)%3],V(x,y,z),V(.041,.035,.038),new THREE.Quaternion().setFromUnitVectors(Z,V(Math.sin(a),Math.cos(a),0)),'skin');
       ball(m,x*1.08,.03+(y-.03)*1.08,z-.007,.009,.009,.01,'#91622f','skin',quat(),true);
     }
-  }`,`  pineappleRind(m);`);
+  }`,`  for(const geometry of [pineappleRind(),pineappleCrown()]){
+    m.add(geometry,'#ffffff',V(0,0,0),V(1,1,1),quat(),'skin');
+    geometry.dispose();
+  }`);
   change("  for(const s of [-1,1]) foliage(m,p,[s*.05,.09,.095],[s*.16,.145,-.05],.055,.24,p.dark,[s,1,0]);","");
-  change('function pineappleBud(m,p) {',String.raw`
-function pineappleRind(m){
-  const xyz=[],uv=[],rgb=[],indices=[],n=112,sides=140;
-  const gold=color('#faac22'),yellow=color('#ffe58a'),crease=color('#925023');
-  const wrap=a=>a-Math.round(a);
-  for(let i=0;i<=n;i++){
-    const t=i/n,row=t*8-.5,z=.14-.41*t;
-    const swell=.012+.988*Math.sin(PI*t)**.60;
-    for(let j=0;j<sides;j++){
-      const a=j/sides*2*PI,u=j/sides*10;
-      let distance=Infinity,du=0,dv=0,cx=0,cy=0;
-      for(const r of [Math.floor(row),Math.ceil(row)]){
-        const x=wrap(u-r*.5),v=row-r,d=Math.abs(x)*2+Math.abs(v);
-        if(d<distance){distance=d;du=x;dv=v;cx=Math.round(u-r*.5);cy=r;}
-      }
-      const smoothDistance=Math.sqrt(4*du*du+.0036)+Math.sqrt(dv*dv+.0036)-.12;
-      const rim=THREE.MathUtils.smoothstep(smoothDistance,.66,.925);
-      const pore=Math.exp(-((du/.10)**2+((dv-.05)/.18)**2));
-      const lip=Math.exp(-((du/.17)**2+((dv+.19)/.15)**2));
-      const raised=(.010*(1-rim)-.0045*pore+.005*lip-.0015*rim)*swell;
-      xyz.push(Math.sin(a)*(.127*swell+raised),.03+Math.cos(a)*(.122*swell+raised),z);
-      uv.push(j/sides,t);
-      const tint=gold.clone().lerp(yellow,.11+.19*(1-rim)+.08*Math.sin(cx*3.1+cy*2.2))
-        .lerp(crease,.66*rim+.82*pore).lerp(yellow,.57*lip).multiplyScalar(.89+.092*Math.sin(PI*t));
-      rgb.push(...tint.toArray());
-      if(i<n){const a=i*sides+j,b=i*sides+(j+1)%sides;indices.push(a,b,a+sides,b,b+sides,a+sides);}
-    }
-  }
-  const g=new THREE.BufferGeometry();
-  for(const [name,data,size] of [['position',xyz,3],['color',rgb,3],['uv',uv,2]])
-    g.setAttribute(name,new THREE.Float32BufferAttribute(data,size));
-  g.setIndex(indices);g.computeVertexNormals();g.userData.surface=2;
-  m.add(g,'#ffffff',V(0,0,0),V(1,1,1),quat(),'skin');g.dispose();
-}
-function pineappleBud(m,p) {`);
+  change("  growth(m,[[0,.03,-.19],[0,.032,-.28],[0,.037,-.391]],[.091,.079,.057],p.leaf,'skin',.14);",
+    "  growth(m,[[0,.03,-.213],[0,.032,-.307],[0,.036,-.403]],[.069,.057,.043],p.dark,'skin',.05,true);");
   // One smooth culm, with leaf scars formed by the same wall of tissue.
   change(`  const sections=[.16,.045,-.075,-.195,-.315,-.425];
   for(let i=0;i<sections.length-1;i++){
@@ -401,7 +305,7 @@ function pineappleBud(m,p) {`);
   // Retain the bore and radius of each socket. Round its lip into the
   // throat with one connected surface and progressively dark tissue.
   const socketStart=code.indexOf('function socket(');
-  const socketEnd=code.indexOf('function weaponStalk(',socketStart);
+  const socketEnd=code.indexOf('function fpsStem(',socketStart);
   if(socketStart<0||socketEnd<0)throw new Error('Missing seed socket');
   change(code.slice(socketStart,socketEnd),String.raw`
 function socket(m,x,y,z,r,outer,inside){

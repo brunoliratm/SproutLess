@@ -310,16 +310,27 @@ impl Game {
         target: Target,
         point: Vec3,
     ) -> bool {
-        let aim = point + Vec3::Y * if target == Target::Core { 0.7 } else { 0.99 };
+        self.horde_shot_aim(z, from, target, point).is_some()
+    }
+
+    fn horde_shot_aim(&self, z: &Enemy, from: Vec3, target: Target, point: Vec3) -> Option<Vec3> {
+        let body = point + Vec3::Y * if target == Target::Core { 0.7 } else { 0.99 };
         let base = from + Vec3::Y * z.d.height * 0.64;
-        let muzzle = self.shot_origin(z, from, base, aim);
-        match target {
-            Target::Defense(id) => self.defense_clear(muzzle, id),
-            _ => {
-                let radius = if z.d.boss { 0.23 } else { 0.17 };
-                visible_segment(&self.world.obstacles, muzzle, aim, radius * 0.55)
+        let radius = if z.d.boss { 0.23 } else { 0.17 };
+        let clear = |aim| {
+            let muzzle = self.shot_origin(z, from, base, aim);
+            match target {
+                Target::Defense(id) => self.defense_clear(muzzle, id),
+                _ => visible_segment(&self.world.obstacles, muzzle, aim, radius * 0.55),
             }
+        };
+        if clear(body) {
+            return Some(body);
         }
+        // Keep the committed position even if the target dodged during wind-up.
+        let height = self.target_eye(target)?.y - self.target_pos(target).y;
+        let head = point + Vec3::Y * height;
+        clear(head).then_some(head)
     }
 
     // At melee range a boss can notice a plant circling its feet, while
@@ -494,7 +505,6 @@ impl Game {
     }
 
     fn choose_horde_plan(&mut self, index: usize) {
-        let route = self.garden_route_goal(index);
         let mut z = self.enemies[index].clone();
         let withdrawing = matches!(z.tactic, Tactic::Cover | Tactic::Retreat);
         let finished_withdrawal = withdrawing
@@ -679,12 +689,7 @@ impl Game {
             }
         }
         if goal.is_none() {
-            let preferred = if self.mode == "colheita" {
-                self.core.pos
-            } else {
-                Vec3::ZERO
-            };
-            let preferred = self.known_route(&z, z.pos, 21.).unwrap_or(preferred);
+            let preferred = self.known_route(&z, z.pos, 21.).unwrap_or(Vec3::ZERO);
             goal = if z.patrol_goal.is_some_and(|p| dist(z.pos, p) > 1.6) && z.stuck_time < 0.7 {
                 z.patrol_goal
             } else {
@@ -724,7 +729,12 @@ impl Game {
         // Preserve real combat plans, evasion and support. When the
         // attacker is simply marching to the core, use its authored lane
         // instead of taking the shortest route across the entire arena.
-        let following = route.is_some() && target == Some(Target::Core) && tactic == Tactic::Attack;
+        let route = if target == Some(Target::Core) && tactic == Tactic::Attack {
+            self.garden_route_goal(index)
+        } else {
+            None
+        };
+        let following = route.is_some();
         if following {
             goal = route;
         }
@@ -1904,14 +1914,18 @@ impl Game {
         if !self.target_alive(target) || boss && self.horde_hidden(target) {
             return;
         }
-        if shot {
+        let shot_aim = if shot {
             let z = &self.enemies[index];
-            let aim = z.last_aim + Vec3::Y * if target == Target::Core { 0.7 } else { 0.99 };
-            let clear = self.horde_shot_clear(z, z.pos, target, z.last_aim);
-            if z.heading_error(aim - z.pos).abs() > 0.48 || !clear {
+            let Some(aim) = self.horde_shot_aim(z, z.pos, target, z.last_aim) else {
+                return;
+            };
+            if z.heading_error(aim - z.pos).abs() > 0.48 {
                 return;
             }
-        }
+            Some(aim)
+        } else {
+            None
+        };
         self.enemies[index].attack = 1.;
         if kind != "bomba" && !shot {
             self.npc_sound(
@@ -1950,7 +1964,7 @@ impl Game {
             {
                 self.harm(Target::Core, damage, pos, false)
             }
-        } else if shot {
+        } else if let Some(aim) = shot_aim {
             self.noise(pos, 19., false);
             let offsets: &[f32] = match (kind.as_str(), self.enemies[index].form) {
                 ("almirante", 0) => &[-0.316, -0.158, 0., 0.158, 0.316],
@@ -1965,7 +1979,7 @@ impl Game {
                 _ => &[0.],
             };
             for &offset in offsets {
-                self.enemy_shot(index, target, offset);
+                self.enemy_shot(index, aim, offset);
             }
             self.npc_sound(
                 Target::Enemy(index),
@@ -2524,7 +2538,7 @@ mod tests {
     #[test]
     fn horde_melee_defense_clash_starts_outside_the_wide_face() {
         for (side, yaw) in [(Vec3::X, 0.), (Vec3::Z, std::f32::consts::FRAC_PI_2)] {
-            let (mut g, i) = focus_case("bruto", "colheita", 8.);
+            let (mut g, i) = focus_case("bruto", "treino", 8.);
             let dir = -side;
             g.enemies[i].pos = side * 2.7;
             g.enemies[i].angle = dir.x.atan2(dir.z);
@@ -2543,7 +2557,7 @@ mod tests {
 
     #[test]
     fn wounded_gunner_finishes_withdrawal_at_the_actual_movement_margin() {
-        let (mut g, i) = focus_case("cuspidor", "colheita", 10.);
+        let (mut g, i) = focus_case("cuspidor", "treino", 10.);
         let z = &mut g.enemies[i];
         z.hp *= 0.2;
         z.damage_at = g.time;
@@ -2562,7 +2576,7 @@ mod tests {
 
     #[test]
     fn horde_gunner_can_shoot_while_moving_sideways_to_cover() {
-        let (mut g, i) = focus_case("cuspidor", "colheita", 10.);
+        let (mut g, i) = focus_case("cuspidor", "treino", 10.);
         let z = &mut g.enemies[i];
         z.hp *= 0.27;
         z.damage_at = g.time;
@@ -2574,6 +2588,80 @@ mod tests {
         g.update_enemies(1. / 45.);
         assert!(g.enemies[i].wind > 0.);
         assert!(g.enemies[i].velocity.x > 0.);
+    }
+
+    #[test]
+    fn horde_gunner_aims_over_low_cover_and_checks_the_wall_again_at_release() {
+        let (mut g, i) = focus_case("cuspidor", "infinito", 10.);
+        g.world.obstacles.push(Obstacle {
+            x: 0.,
+            z: 3.,
+            w: 2.5,
+            d: 0.5,
+            h: 1.32,
+            base: 0.,
+            shape: 0,
+        });
+        let z = &g.enemies[i];
+        assert!(g.sees(z, Target::Player, 25.));
+        assert_eq!(
+            g.horde_shot_aim(z, z.pos, Target::Player, g.player.pos),
+            Some(g.eye())
+        );
+        g.start_attack(i, Target::Player);
+        g.finish_attack(i);
+        assert!(g.bullets[0].v.y > 0.);
+        g.player.invulnerable = 0.;
+        g.player.shield = 0.;
+        let hp = g.player.hp;
+        for _ in 0..90 {
+            g.update_shots(1. / 45.);
+            if g.bullets.is_empty() {
+                break;
+            }
+        }
+        assert!(g.bullets.is_empty() && g.player.hp < hp);
+        g.start_attack(i, Target::Player);
+        g.world.obstacles[0].h = 3.;
+        assert!(!g.sees(&g.enemies[i], Target::Player, 25.));
+        g.finish_attack(i);
+        assert!(g.bullets.is_empty());
+    }
+
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    fn farm_gunner_moves_out_from_low_cover_and_returns_fire() {
+        let (mut g, i) = focus_case("cuspidor", "infinito", 14.);
+        g.world = data()
+            .maps
+            .iter()
+            .find(|m| m.id == "fazenda")
+            .unwrap()
+            .clone();
+        // West lane. The bale at (-4.55, 2.90) screens the muzzle, not the eyes.
+        g.player.pos = Vec3::new(-4.7, 0., 15.2);
+        let start = Vec3::new(-4.7, 0., 1.2);
+        g.enemies[i].pos = start;
+        g.enemies[i].awareness = Awareness::default();
+        let z = &g.enemies[i];
+        assert!(g.world.can_stand_height(start, z.d.radius, z.d.height));
+        assert!(g.world.can_stand_height(g.player.pos, 0.38, 1.93));
+        assert!(line_of_sight(
+            &g.world.obstacles,
+            g.eye(),
+            Game::observer_eye(z)
+        ));
+        assert!(g.sees(z, Target::Player, 25.));
+        assert!(!g.horde_shot_clear(z, start, Target::Player, g.player.pos));
+        for _ in 0..45 * 6 {
+            g.time += 1. / 45.;
+            g.update_enemies(1. / 45.);
+            if !g.bullets.is_empty() {
+                break;
+            }
+        }
+        assert!(!g.bullets.is_empty());
+        assert!(dist(g.enemies[i].pos, start) > 0.4);
     }
 
     #[test]
@@ -2649,7 +2737,7 @@ mod tests {
 
     #[test]
     fn wounded_horde_does_not_seek_a_pickup_it_cannot_collect() {
-        let (mut g, i) = focus_case("cuspidor", "colheita", 8.);
+        let (mut g, i) = focus_case("cuspidor", "treino", 8.);
         g.enemies[i].hp *= 0.2;
         g.enemies[i].damage_at = g.time;
         let z = &g.enemies[i];
@@ -2692,7 +2780,7 @@ mod tests {
                 matches!(def.id.as_str(), "medico" | "roqueiro" | "cartografo")
             );
 
-            let (mut g, i) = focus_case(&def.id, "colheita", def.range * 0.8);
+            let (mut g, i) = focus_case(&def.id, "infinito", def.range * 0.8);
             g.player.spawn_protection = 0.;
             g.player.invulnerable = 0.;
             g.player.shield = 0.;
@@ -2799,14 +2887,8 @@ mod tests {
             horde_standoff(sniper, horde_priorities(&sniper.kind)) / sniper.d.range
                 > horde_standoff(rifle, horde_priorities(&rifle.kind)) / rifle.d.range
         );
-        for (kind, mode) in [
-            ("cuspidor", "infinito"),
-            ("almirante", "colheita"),
-            ("sucata", "colheita"),
-            ("matriarca", "colheita"),
-            ("faroleiro", "colheita"),
-        ] {
-            let (mut g, i) = focus_case(kind, mode, 8.);
+        for kind in ["cuspidor", "almirante", "sucata", "matriarca", "faroleiro"] {
+            let (mut g, i) = focus_case(kind, "infinito", 8.);
             let z = &mut g.enemies[i];
             z.damage_at = g.time;
             z.hp *= 0.2;
@@ -2898,11 +2980,11 @@ mod tests {
     #[test]
     fn horde_focus_prefers_an_interception_for_ninja_and_cover_for_a_wounded_gunner() {
         for (kind, expected) in [("ninja", Tactic::Flank), ("bruto", Tactic::Attack)] {
-            let (mut g, i) = focus_case(kind, "colheita", 8.);
+            let (mut g, i) = focus_case(kind, "treino", 8.);
             g.choose_horde_plan(i);
             assert_eq!(g.enemies[i].tactic, expected, "{kind}");
         }
-        let (mut g, i) = focus_case("cuspidor", "colheita", 10.);
+        let (mut g, i) = focus_case("cuspidor", "treino", 10.);
         let z = &mut g.enemies[i];
         z.damage_at = g.time;
         z.hp *= 0.60;
@@ -3210,7 +3292,7 @@ mod tests {
     #[test]
     fn every_boss_recognises_a_close_flank_during_cooldown_and_marks_its_own_strike() {
         let dt = 1. / 45.;
-        for mode in ["infinito", "defesa", "colheita"] {
+        for mode in ["infinito", "defesa"] {
             for (kind, windup, radius, color, damage) in [
                 ("almirante", 0.78, 2.65, "#ffce59", 41.),
                 ("matriarca", 0.88, 1.65, "#d187ff", 35.),
@@ -3682,7 +3764,7 @@ mod tests {
     fn retreat_turns_forward_when_the_pending_shot_is_over() {
         let mut g = Game::new(
             Config {
-                mode: "colheita".into(),
+                mode: "treino".into(),
                 ..Default::default()
             },
             19,
@@ -3719,7 +3801,7 @@ mod tests {
     fn archer_only_releases_a_forward_arrow_and_uses_bow_sound() {
         let mut g = Game::new(
             Config {
-                mode: "colheita".into(),
+                mode: "treino".into(),
                 ..Default::default()
             },
             19,

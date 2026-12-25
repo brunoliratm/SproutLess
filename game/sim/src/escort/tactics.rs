@@ -278,7 +278,7 @@ impl Game {
                 && !a.hidden()
                 && a.spawn_protection <= 0.
                 && (self.contesting_cart(a)
-                    || Some(a.id) != self.partner_id && a.frozen <= 0. && a.stuck_time < 0.6)
+                    || !self.is_human_id(a.id) && a.frozen <= 0. && a.stuck_time < 0.6)
                 && (a.id == z.id || a.tactic.can_escort())
         };
         let leading = mates

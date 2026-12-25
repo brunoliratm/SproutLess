@@ -298,17 +298,23 @@ impl Game {
         } else if self.teams || self.is_partner(actor) {
             if self.bot_mut(actor).surge.earn(points) && self.is_partner(actor) {
                 let name = surge(&self.bot(actor).kind).name;
-                self.partner_feedback(Event {
-                    kind: "sound".into(),
-                    name: "ready".into(),
-                    volume: 0.8,
-                    ..Default::default()
-                });
-                self.partner_feedback(Event {
-                    kind: "tip".into(),
-                    text: format!("Surto pronto · {name}"),
-                    ..Default::default()
-                });
+                self.partner_feedback(
+                    actor,
+                    Event {
+                        kind: "sound".into(),
+                        name: "ready".into(),
+                        volume: 0.8,
+                        ..Default::default()
+                    },
+                );
+                self.partner_feedback(
+                    actor,
+                    Event {
+                        kind: "tip".into(),
+                        text: format!("Surto pronto · {name}"),
+                        ..Default::default()
+                    },
+                );
             }
         }
     }

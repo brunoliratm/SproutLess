@@ -13,7 +13,7 @@ fn table(
     y: f32,
     merit: u32,
     objective: bool,
-    partner: Option<u64>,
+    g: &Game,
 ) {
     let color = if friendly { SKY } else { RED };
     let faction = if undead { "Zumbis" } else { "Plantas" };
@@ -39,7 +39,7 @@ fn table(
         let cy = y + (ROW - 1.) * 0.5;
         let stats = row.stats;
         let mvp = merit > 0 && stats.merit() == merit;
-        let friend = partner == Some(row.id);
+        let friend = !row.player && g.is_human_id(row.id);
         p.block(
             r(96., y, 1088., ROW - 1.),
             if row.player || friend {
@@ -58,7 +58,7 @@ fn table(
         if row.player {
             p.body("Você", 334., cy, 18., color);
         } else if friend {
-            p.body("Amigo", 334., cy, 18., color);
+            p.body("Jogador", 334., cy, 18., color);
         }
         if mvp {
             p.icon("star", 399., cy, 21., GOLD);
@@ -122,8 +122,8 @@ impl Menu {
             p.fit_title(&row.hero.name, 476., 137., 30., 216., CREAM);
             let side = if row.player {
                 "Você"
-            } else if self.online && g.partner_id() == Some(row.id) {
-                "Amigo"
+            } else if self.online && g.is_human_id(row.id) {
+                "Jogador"
             } else if row.friendly {
                 "Sua equipe"
             } else {
@@ -147,9 +147,8 @@ impl Menu {
         }
 
         let objective = g.mode != "equipes";
-        let partner = if self.online { g.partner_id() } else { None };
-        table(p, &rows, true, g.undead, 177., merit, objective, partner);
-        table(p, &rows, false, !g.undead, 363., merit, objective, partner);
+        table(p, &rows, true, g.undead, 177., merit, objective, g);
+        table(p, &rows, false, !g.undead, 363., merit, objective, g);
         p.block(r(96., 547., 1088., 1.), PALE.a(0.26));
         p.mid(
             &format!(
@@ -262,7 +261,7 @@ impl Menu {
             self.button(
                 p,
                 r(450., 638., 380., 57.),
-                "Voltar à rede local",
+                "Voltar à sala",
                 Act::Go(Page::Lan),
                 "back",
                 GOLD,

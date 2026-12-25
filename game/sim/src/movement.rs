@@ -827,7 +827,7 @@ impl Game {
                     .map(|(i, z)| (Target::Ally(i), z)),
             )
         {
-            if z.d.fly || self.partner_id == Some(z.id) {
+            if z.d.fly || self.guest_ids.contains(&Some(z.id)) {
                 continue;
             }
             let floor = self.world.support_below(z.pos, z.d.radius, z.pos.y);
@@ -865,7 +865,7 @@ impl Game {
     pub(crate) fn ride_current(&self, z: &Enemy) -> Option<Jump> {
         if !z.valid()
             || !z.grounded()
-            || self.partner_id == Some(z.id)
+            || self.is_human_id(z.id)
             || z.frozen > 0.
             || z.d.boss
             || z.d.fly

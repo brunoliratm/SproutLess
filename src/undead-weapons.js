@@ -25,7 +25,7 @@ function material(name = 'normal') {
 const V = ([x,y,z]) => new THREE.Vector3(x,y,z);
 
 class Sculpture {
-  constructor() { this.pieces = new Map(); }
+  constructor(world=false) { this.pieces = new Map(); this.world = world; }
   add(geo,c,x=0,y=0,z=0,rx=0,ry=0,rz=0,sx=1,sy=1,sz=1,kind='normal') {
     if(!geo.index) geo.setIndex(Array.from({length:geo.attributes.position.count},(_,i)=>i));
     geo.scale(sx,sy,sz);
@@ -43,27 +43,27 @@ class Sculpture {
     this.pieces.get(kind).push(geo);
   }
   ball(c,x,y,z,sx,sy=sx,sz=sx,rx=0,ry=0,rz=0,kind='normal') {
-    this.add(new THREE.SphereGeometry(1,16,10),c,x,y,z,rx,ry,rz,sx,sy,sz,kind);
+    this.add(this.world?new THREE.SphereGeometry(1,8,5):new THREE.SphereGeometry(1,16,10),c,x,y,z,rx,ry,rz,sx,sy,sz,kind);
   }
   box(c,x,y,z,sx,sy,sz,rx=0,ry=0,rz=0,kind='normal') {
     this.add(new THREE.BoxGeometry(sx,sy,sz),c,x,y,z,rx,ry,rz,1,1,1,kind);
   }
   cyl(c,x,y,z,rt,rb,h,rx=0,ry=0,rz=0,kind='normal',n=14) {
-    this.add(new THREE.CylinderGeometry(rt,rb,h,n),c,x,y,z,rx,ry,rz,1,1,1,kind);
+    this.add(new THREE.CylinderGeometry(rt,rb,h,this.world?Math.min(n,10):n),c,x,y,z,rx,ry,rz,1,1,1,kind);
   }
   rod(c,a,b,r1,r2=r1,kind='normal',n=12) {
     const u=V(a),v=V(b);
-    const g=new THREE.CylinderGeometry(r2,r1,u.distanceTo(v),n);
+    const g=new THREE.CylinderGeometry(r2,r1,u.distanceTo(v),this.world?Math.min(n,7):n);
     g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0,1,0),v.clone().sub(u).normalize()));
     const p=u.add(v).multiplyScalar(.5);
     this.add(g,c,p.x,p.y,p.z,0,0,0,1,1,1,kind);
   }
   tube(c,points,r,kind='normal',segments=12) {
     const line = new THREE.CatmullRomCurve3(points.map(V));
-    this.add(new THREE.TubeGeometry(line,segments,r,7,false),c,0,0,0,0,0,0,1,1,1,kind);
+    this.add(new THREE.TubeGeometry(line,this.world?Math.min(segments,6):segments,r,this.world?5:7,false),c,0,0,0,0,0,0,1,1,1,kind);
   }
   ring(c,x,y,z,r,th,rx=0,ry=0,rz=0,kind='normal') {
-    this.add(new THREE.TorusGeometry(r,th,8,24),c,x,y,z,rx,ry,rz,1,1,1,kind);
+    this.add(new THREE.TorusGeometry(r,th,this.world?4:8,this.world?12:24),c,x,y,z,rx,ry,rz,1,1,1,kind);
   }
   poly(c,x,y,z,pts,depth=.026,bevel=.008,rx=0,ry=0,rz=0,kind='normal') {
     const shape=new THREE.Shape();
@@ -80,7 +80,8 @@ class Sculpture {
   }
   lathe(c,x,y,z,profile,kind='metal') {
     // Radial profile in the (radius,z) plane, to make real hollowed muzzles.
-    const g=new THREE.LatheGeometry(profile.map(([r,d])=>new THREE.Vector2(r,d)),24);
+    const g=this.world?new THREE.LatheGeometry(profile.map(([r,d])=>new THREE.Vector2(r,d)),12)
+      :new THREE.LatheGeometry(profile.map(([r,d])=>new THREE.Vector2(r,d)),24);
     this.add(g,c,x,y,z,PI/2,0,0,1,1,1,kind);
   }
   finish(origin=[0,0,0]) {

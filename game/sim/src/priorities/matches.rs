@@ -44,7 +44,11 @@ fn setup(map: &str, mode: &str, n: usize, repeat: usize) -> Game {
         ..Default::default()
     };
     // Both sides here have four bots and no human pilot.
-    let mut g = Game::new_exhibition(config, 68219 + 839 * repeat as u64 + n as u64);
+    let g = Game::new_exhibition(config, 68219 + 839 * repeat as u64 + n as u64);
+    lineups(g, mode, n, repeat)
+}
+
+fn lineups(mut g: Game, mode: &str, n: usize, repeat: usize) -> Game {
     g.allies.clear();
     g.enemies.clear();
     bench(&mut g);
@@ -93,6 +97,9 @@ struct Sample {
     cluster: u32,
     group: u32,
     far: u32,
+    under_fire: u32,
+    stationary_hit: u32,
+    alone_attack: u32,
     cover: u32,
     returning_fire: u32,
     paced_stop: u32,
@@ -241,6 +248,16 @@ impl Sample {
         self.cluster += u32::from(nearest < 3.);
         self.group += u32::from(close >= 2);
         self.far += u32::from(nearest > 12.);
+        if g.time - z.damage_at < 1. {
+            self.under_fire += 1;
+            self.stationary_hit += u32::from(flat(z.velocity).length_squared() < 0.25);
+        }
+        self.alone_attack += u32::from(
+            nearest > 12.
+                && z.attack == 1.
+                && z.shot_target
+                    .is_some_and(|t| g.target_friendly(t) != z.ally),
+        );
         self.cover += u32::from(matches!(z.tactic, Tactic::Cover | Tactic::Retreat));
         if let Some(order) = z.watch {
             assert!(z.target.is_none(), "histórico não pode fornecer um alvo");
@@ -257,6 +274,59 @@ impl Sample {
         } else {
             self.lane = 0;
         }
+    }
+}
+
+#[test]
+#[ignore = "90 s por mapa em Batalha, com escalações e sementes fixas"]
+fn battle_sample() {
+    // BROTO_BENCH_PARTY=1 exercises the symmetric lobby rules with
+    // the very same fighters, maps, level and seeds as the solo test.
+    let party = std::env::var("BROTO_BENCH_PARTY").as_deref() == Ok("1");
+    for (n, map) in data().maps.iter().enumerate().take(6) {
+        // Solo rules must be selected before spawn. Exhibitions always
+        // use neutral tactics even with difficulty set to 2.
+        let config = Config {
+            mode: "equipes".into(),
+            map: map.id.clone(),
+            difficulty: 2,
+            ..Default::default()
+        };
+        let mut g = Game::new(config, 68219 + n as u64);
+        if party {
+            g.set_party_bots(&[], &[]).unwrap();
+        }
+        let mut g = lineups(g, "equipes", n, 0);
+        g.prepare_navigation();
+        let mut sample = [Sample::default(); 8];
+        let mut steps = Vec::new();
+        for frame in 1..=90 * RATE {
+            if g.over.is_some() {
+                break;
+            }
+            g.events.clear();
+            let start = std::time::Instant::now();
+            g.step(1. / RATE as f32, &Input::default());
+            steps.push(start.elapsed().as_nanos() as u64);
+            for (z, r) in g.allies.iter().chain(&g.enemies).zip(&mut sample) {
+                r.tick(&g, z, frame);
+            }
+        }
+        let support: f32 = g.match_rows().iter().map(|r| r.stats.support).sum();
+        let sum = |f: fn(&Sample) -> u32| sample.iter().map(f).sum::<u32>();
+        steps.sort_unstable();
+        println!(
+            "BATALHA {}",
+            json!({
+                "sala": party,
+                "mapa": map.id, "frames": sum(|r| r.frames), "sob_fogo": sum(|r| r.under_fire),
+                "parado_sob_fogo": sum(|r| r.stationary_hit), "agrupado": sum(|r| r.cluster),
+                "ataques_isolados": sum(|r| r.alone_attack), "ataques": sum(|r| r.attacks),
+                "apoio": support, "mortes": sum(|r| r.deaths), "tiros_recuando": sum(|r| r.returning_fire),
+                "passos": steps.len(), "total_ns": steps.iter().sum::<u64>(),
+                "p99_ns": steps[steps.len() * 99 / 100]
+            })
+        );
     }
 }
 

@@ -9,7 +9,7 @@ use crate::{
     controls::{Controls, MouseButton, Scancode as Key},
     gpu::Device,
     hud::Hud,
-    menu::{Act, Change, LanCmd, LanView, Lobby, Menu, Page, Tab},
+    menu::{Act, Change, LanAct, LanCmd, LanView, Menu, Page, Tab},
     paint::{r, Paint, DEEP, WHITE},
     preview::Forecast,
     profile::{undead, Profile, Settings, Storage},
@@ -118,6 +118,9 @@ impl App {
         }
     }
     fn modified(&mut self) {
+        if self.menu.room_setup_enabled() {
+            self.menu.lan.sync(&self.profile.config);
+        }
         self.dirty = true;
         self.save_timer = 0.45;
     }
@@ -128,6 +131,9 @@ impl App {
         self.controls = Controls::default();
         self.dragging = false;
         self.sliding = None;
+        if page == Page::Setup {
+            self.menu.lan.sync(&self.profile.config);
+        }
         self.menu.open(page);
         if page == Page::Play {
             self.scene.resume();
@@ -147,8 +153,9 @@ impl App {
         }
         self.game = None;
         self.menu.online = false;
-        self.menu.lan = Lobby::new(&self.profile.config);
-        self.go(Page::Lan);
+        self.menu.lan.reset(&self.profile.config);
+        self.menu.tab = Tab::Mode;
+        self.go(Page::Setup);
     }
     fn lan_error(&mut self, message: String) {
         let old = self.menu.lan.view;
@@ -163,19 +170,24 @@ impl App {
             }
             self.leave_lan();
         } else {
-            self.menu.lan.friend = None;
-            self.menu.lan.view = match old {
-                LanView::Join | LanView::Connecting => LanView::Join,
-                LanView::Create | LanView::Hosting | LanView::Ready => LanView::Create,
-                _ => LanView::Main,
-            };
-            self.menu.lan_focus();
+            if matches!(old, LanView::Join | LanView::Connecting) {
+                self.menu.lan.view = LanView::Join;
+                self.menu.lan.guests.clear();
+                self.menu.lan.guest_index = None;
+                self.menu.lan.friend = None;
+                self.menu.lan_focus();
+            } else {
+                self.leave_lan();
+            }
         }
         self.menu.toast(message);
     }
     #[cfg(not(target_arch = "wasm32"))]
     fn enter_match(&mut self, game: Game) {
         self.menu.online = true;
+        if game.garden_bot() {
+            self.menu.toast("Seu parceiro saiu. Um bot assumiu a planta.");
+        }
         self.scene.start(&game);
         self.hud = Hud::default();
         self.game = Some(game);
@@ -184,7 +196,7 @@ impl App {
     fn lan_command(&mut self, cmd: LanCmd, previous: LanView) {
         match cmd {
             LanCmd::Disconnect => self.leave_lan(),
-            LanCmd::Home => self.go(Page::Home),
+            LanCmd::None if self.menu.page == Page::Setup => self.menu.lan_focus(),
             #[cfg(target_arch = "wasm32")]
             _ => {
                 let _ = previous;
@@ -230,7 +242,27 @@ impl App {
                 config = prev.config.clone();
             }
         }
-        let mut game = Game::new(config, seed());
+        let config = crate::profile::match_config(&config);
+        let mut game = match self.menu.lan.garden_bot.as_deref() {
+            Some(plant) if config.mode == "defesa" && !cfg!(target_arch = "wasm32") => {
+                match Game::new_garden_with_bot(config.clone(), plant, seed()) {
+                    Ok(game) => game,
+                    Err(message) => {
+                        self.menu.toast(message);
+                        return;
+                    }
+                }
+            }
+            _ => Game::new(config.clone(), seed()),
+        };
+        if game.teams {
+            self.menu.lan.sync(&config);
+            let [allies, rivals] = self.menu.lan.active_bots();
+            if let Err(message) = game.set_party_bots(&allies, &rivals) {
+                self.menu.toast(message);
+                return;
+            }
+        }
         if let Some(i) = training {
             game.train(i);
         } else if let Some(prev) = &self.game {
@@ -255,6 +287,16 @@ impl App {
         if self.menu.bind.take().is_some() {
             return;
         }
+        if self.menu.lan.has_invitation() || self.menu.lan.is_editing() {
+            self.menu.lan.back();
+            self.menu.lan_focus();
+            return;
+        }
+        if self.menu.mode_preview.take().is_some() {
+            self.menu.hits.clear();
+            self.menu.focus = Some(Act::Modes);
+            return;
+        }
         match self.menu.page {
             Page::Play => self.go(Page::Paused),
             Page::Paused => self.go(Page::Play),
@@ -265,11 +307,14 @@ impl App {
                 self.go(Page::Perks)
             }
             Page::Confirm => self.go(Page::Paused),
-            Page::Lan => {
-                let prev = self.menu.lan.view;
-                let cmd = self.menu.lan.back();
-                self.lan_command(cmd, prev);
+            _ if self.menu.room_setup_enabled() && self.menu.tab != Tab::Mode => {
+                self.menu.tab = Tab::Mode;
+                self.menu.end_surge_preview();
+                self.menu.turn = 0.;
+                self.menu.speed = 0.;
+                self.menu.lan_focus();
             }
+            Page::Lan => self.leave_lan(),
             Page::Results if self.menu.online => self.leave_lan(),
             Page::Results => {
                 self.game = None;
@@ -293,8 +338,18 @@ impl App {
         } else {
             match self.menu.tab {
                 Tab::Mode => {
-                    c.mode = d.modes[i].id.clone();
-                    c.map = crate::profile::world(c).id.clone();
+                    if let Some(preview) = &mut self.menu.mode_preview {
+                        if let Some(target) = d.modes.get(i) {
+                            if i != preview.index {
+                                preview.index = i;
+                                preview.elapsed = 0.;
+                            }
+                            if self.menu.keyboard && self.menu.lan.mode_blocker(target).is_none() {
+                                self.menu.focus = Some(Act::Tab(Tab::Mode));
+                            }
+                        }
+                    }
+                    return;
                 }
                 Tab::Character if undead(c) => c.fighter = d.fighters[i].id.clone(),
                 Tab::Character => c.plant = d.plants[i].id.clone(),
@@ -353,7 +408,50 @@ impl App {
         self.sound.configure(s);
         self.modified();
     }
+    fn confirm_mode(&mut self, index: usize) -> bool {
+        let target = &data().modes[index];
+        if let Some(reason) = self.menu.lan.mode_blocker(target) {
+            self.menu.toast(reason);
+            return false;
+        }
+        let c = &mut self.profile.config;
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.menu.page == Page::Lan {
+            if !self
+                .network
+                .change_mode(&mut self.menu.lan, target, c.difficulty)
+            {
+                return false;
+            }
+            c.side.clone_from(&self.menu.lan.config.side);
+        }
+        c.mode.clone_from(&target.id);
+        c.map = crate::profile::world(c).id.clone();
+        #[cfg(target_arch = "wasm32")]
+        broto_sim::demo::normalize(c);
+        self.modified();
+        self.menu.mode_preview = None;
+        true
+    }
+
     pub fn act(&mut self, act: Act) {
+        // Keyboard shortcuts, controller input and stale mouse events must
+        // respect the same modal boundary as the painted hit targets.
+        if self.menu.lan.has_invitation()
+            && !matches!(act, Act::Back | Act::Lan(LanAct::Invite(_)))
+            && !(self.menu.lan.invite_choice.is_some()
+                && matches!(act, Act::Lan(LanAct::EditBot | LanAct::Bot(None))))
+        {
+            return;
+        }
+        if self.menu.mode_preview.is_some()
+            && !matches!(
+                act,
+                Act::Back | Act::Pick(_) | Act::ToggleClip | Act::Tab(Tab::Mode) | Act::Random
+            )
+        {
+            return;
+        }
         self.sound.play(match act {
             Act::Pick(_) | Act::Tab(_) | Act::Perk(_) => "select",
             Act::Back => "back",
@@ -362,13 +460,32 @@ impl App {
         self.menu.bind = None;
         match act {
             Act::Lan(action) => {
+                if self.menu.room_setup_enabled() {
+                    self.menu.lan.sync(&self.profile.config);
+                }
                 let prev = self.menu.lan.view;
                 let cmd = self.menu.lan.act(action);
                 self.menu.changed = 0.;
                 self.menu.speed = 0.;
                 self.menu.turn = 0.;
                 self.menu.hits.clear();
-                self.lan_command(cmd, prev);
+                if self.menu.page == Page::Setup
+                    && (cmd == LanCmd::Host || self.menu.lan.view == LanView::Join)
+                {
+                    let rivals = self.menu.show_rivals;
+                    self.go(Page::Lan);
+                    self.menu.show_rivals = cmd == LanCmd::Host && rivals;
+                }
+                if cmd == LanCmd::None {
+                    if matches!(
+                        action,
+                        LanAct::Slot(..) | LanAct::Bot(_) | LanAct::Invite(_) | LanAct::InviteMenu(_) | LanAct::EditBot
+                    ) {
+                        self.menu.lan_focus();
+                    }
+                } else {
+                    self.lan_command(cmd, prev);
+                }
             }
             Act::Go(Page::Lan) => self.leave_lan(),
             Act::Go(page) => {
@@ -379,6 +496,33 @@ impl App {
             }
             Act::Back => self.back(),
             Act::Quit => self.done = true,
+            #[cfg(not(target_arch = "wasm32"))]
+            Act::Release => {
+                if self.menu.page == Page::Home && self.menu.new_version.is_some()
+                    && sdl2::url::open_url(crate::updates::RELEASES).is_err()
+                {
+                    self.menu.toast("Não foi possível abrir o GitHub no navegador.");
+                }
+            }
+            Act::Start
+                if self.menu.lan.is_editing()
+                    || self.menu.room_setup_enabled() && self.menu.tab != Tab::Mode => {}
+            Act::Start if self.menu.page == Page::Lan => {
+                if self.menu.room_setup_enabled() {
+                    // A guest can finish connecting between the last draw and this click.
+                    #[cfg(not(target_arch = "wasm32"))]
+                    if let Err(reason) = self.network.lobby(&mut self.menu.lan, &self.profile.config) {
+                        self.lan_error(reason);
+                        return;
+                    }
+                    if !self.menu.lan.guests.is_empty() {
+                        self.menu.lan_focus();
+                        return;
+                    }
+                    self.leave_lan();
+                    self.start(None);
+                }
+            }
             Act::Start => self.start(None),
             #[cfg(not(target_arch = "wasm32"))]
             Act::Training => self.start(Some(0)),
@@ -439,14 +583,79 @@ impl App {
                     self.go(Page::Play)
                 }
             }
+            Act::Modes => {
+                if !(self.menu.page == Page::Setup
+                    || self.menu.page == Page::Lan
+                        && matches!(self.menu.lan.view, LanView::Ready | LanView::Hosting))
+                    || self.menu.lan.is_editing()
+                    || self.menu.tab != Tab::Mode
+                {
+                    return;
+                }
+                let index = data()
+                    .modes
+                    .iter()
+                    .position(|m| m.id == self.profile.config.mode)
+                    .unwrap_or(0);
+                self.menu.mode_preview = Some(crate::menu::ModePreview {
+                    index,
+                    elapsed: 0.,
+                    paused: self.profile.settings.reduced,
+                });
+                self.menu.hits.clear();
+                self.menu.focus = Some(Act::Pick(index));
+            }
+            Act::ToggleClip => {
+                if let Some(preview) = &mut self.menu.mode_preview {
+                    preview.paused = !preview.paused;
+                }
+            }
+            Act::Lineup(rivals) => {
+                self.menu.show_rivals = rivals;
+                self.menu.hits.clear();
+                self.menu.focus = Some(Act::Lineup(rivals));
+                self.menu.turn = 0.;
+                self.menu.speed = 0.;
+                self.menu.changed = 0.;
+            }
             Act::Tab(tab) => {
+                if let Some(preview) = self.menu.mode_preview {
+                    if !self.confirm_mode(preview.index) {
+                        return;
+                    }
+                }
+                self.menu.show_rivals = false;
                 self.menu.tab = tab;
                 self.menu.end_surge_preview();
                 self.menu.changed = 0.;
                 self.menu.turn = 0.;
                 self.menu.speed = 0.;
                 self.menu.hits.clear();
-                self.menu.focus = Some(Act::Tab(tab));
+                self.menu.focus = Some(match tab {
+                    Tab::Mode => Act::Modes,
+                    Tab::Character => {
+                        let c = &self.profile.config;
+                        let cast = if undead(c) {
+                            &data().fighters
+                        } else {
+                            &data().plants
+                        };
+                        Act::Pick(
+                            cast.iter()
+                                .position(|h| h.id == crate::profile::hero(c).id)
+                                .unwrap_or(0),
+                        )
+                    }
+                    Tab::Arena => Act::Pick(
+                        data()
+                            .maps
+                            .iter()
+                            .position(|map| {
+                                map.id == crate::profile::world(&self.profile.config).id
+                            })
+                            .unwrap_or(0),
+                    ),
+                });
             }
             Act::Pick(i) => self.select(i),
             Act::Side(z) => {
@@ -469,6 +678,11 @@ impl App {
                 self.menu.turn = 0.;
             }
             Act::Difficulty(i) => {
+                if !matches!(self.profile.config.mode.as_str(), "defesa" | "infinito")
+                    || i >= data().difficulties.len()
+                {
+                    return;
+                }
                 self.profile.config.difficulty = i;
                 self.modified();
             }
@@ -497,6 +711,21 @@ impl App {
             Act::Random => {
                 let d = data();
                 let c = &self.profile.config;
+                if let Some(preview) = self.menu.mode_preview {
+                    let choices: Vec<_> = d
+                        .modes
+                        .iter()
+                        .enumerate()
+                        .filter(|(i, m)| {
+                            *i != preview.index && self.menu.lan.mode_blocker(m).is_none()
+                        })
+                        .map(|(i, _)| i)
+                        .collect();
+                    if !choices.is_empty() {
+                        self.select(choices[seed() as usize % choices.len()]);
+                    }
+                    return;
+                }
                 if self.menu.tab == Tab::Arena {
                     let choices: Vec<_> = d
                         .maps
@@ -515,7 +744,7 @@ impl App {
                     return;
                 }
                 let (n, cur) = match self.menu.tab {
-                    Tab::Mode => (d.modes.len(), d.modes.iter().position(|m| m.id == c.mode)),
+                    Tab::Mode => return,
                     Tab::Character if undead(c) => (
                         d.fighters.len(),
                         d.fighters.iter().position(|h| h.id == c.fighter),
@@ -581,6 +810,8 @@ impl App {
             Key::Return | Key::KpEnter | Key::Space => {
                 let default = match self.menu.page {
                     Page::Results if self.menu.online => Some(Act::Go(Page::Lan)),
+                    _ if self.menu.mode_preview.is_some() => Some(Act::Tab(Tab::Mode)),
+                    _ if self.menu.room_setup_enabled() && self.menu.tab != Tab::Mode => Some(Act::Tab(Tab::Mode)),
                     Page::Setup | Page::Results => Some(Act::Start),
                     Page::Home => Some(Act::Go(Page::Setup)),
                     Page::Paused => Some(Act::Back),
@@ -590,7 +821,28 @@ impl App {
                     self.act(a);
                 }
             }
-            Key::Tab if self.menu.page == Page::Setup => {
+            Key::Tab if self.menu.mode_preview.is_some() || self.menu.lan.has_invitation() => {
+                // The close icon and the Back button are two mouse targets,
+                // but a single keyboard stop.
+                let mut actions = Vec::with_capacity(self.menu.hits.len());
+                for h in &self.menu.hits {
+                    if !actions.contains(&h.action) {
+                        actions.push(h.action);
+                    }
+                }
+                if !actions.is_empty() {
+                    let n = actions.len();
+                    let current = actions.iter().position(|&a| Some(a) == self.menu.focus);
+                    let next = match (current, shift) {
+                        (Some(i), true) => (i + n - 1) % n,
+                        (Some(i), false) => (i + 1) % n,
+                        (None, true) => n - 1,
+                        (None, false) => 0,
+                    };
+                    self.menu.focus = Some(actions[next]);
+                }
+            }
+            Key::Tab if self.menu.room_setup_enabled() && !self.menu.lan.is_editing() => {
                 self.act(Act::Tab(self.menu.tab.next(shift)))
             }
             Key::Num1 | Key::Num2 | Key::Num3 if self.menu.page == Page::Perks => {
@@ -613,7 +865,8 @@ impl App {
                 };
                 if let Some(Act::Change(c)) = self.menu.focus {
                     if dir.x != 0.
-                        && (c.range().is_some() || matches!(c, Change::Reticle | Change::Quality | Change::Language))
+                        && (c.range().is_some()
+                            || matches!(c, Change::Reticle | Change::Quality | Change::Language))
                     {
                         self.change(c, dir.x as i32, None);
                         return;
@@ -669,7 +922,18 @@ impl App {
             }
         }
     }
-    pub(crate) fn mouse_down(&mut self, position: Vec2, mouse_btn: MouseButton) {
+    pub(crate) fn mouse_down(&mut self, position: Vec2, mouse_btn: MouseButton, clicks: u8) {
+        // A double click on Select or Back must not also trigger Start or
+        // disconnect the host in the room revealed underneath.
+        if clicks > 1
+            && matches!(self.menu.page, Page::Setup | Page::Lan)
+            && (mouse_btn == MouseButton::Right
+                || self.menu.pick(self.paint.point(position)).is_some_and(|h| {
+                    matches!(h.action, Act::Back | Act::Start | Act::Lan(LanAct::Start))
+                }))
+        {
+            return;
+        }
         if self.playing() {
             self.controls.mouse(mouse_btn, true);
         } else if mouse_btn == MouseButton::Left {
@@ -677,9 +941,16 @@ impl App {
             self.menu.pointer(pt);
             if let Some(hit) = self.menu.pick(pt) {
                 self.act(hit.action);
-            } else if pt.x > 500.
+            } else if self.menu.lan.invite_choice.is_some() {
+                // Consume the click, even if it was over Start or another control.
+                self.act(Act::Back);
+            } else if !self.menu.lan.has_invitation() && pt.x > 500.
                 && (self.menu.page == Page::Book
-                    || (self.menu.page == Page::Setup && self.menu.tab != Tab::Arena))
+                    || self.menu.viewing_hero() && pt.x < 930.
+                    || self.menu.room_setup_enabled()
+                        && self.menu.tab == Tab::Mode
+                        && self.menu.mode_preview.is_none()
+                        && !self.menu.lan.is_editing())
             {
                 self.dragging = true;
             }
@@ -729,8 +1000,12 @@ impl App {
                 xrel, yrel, x, y, ..
             } => self.motion(xy(x, y), xrel, yrel),
             Event::MouseButtonDown {
-                mouse_btn, x, y, ..
-            } => self.mouse_down(xy(x, y), mouse_btn),
+                mouse_btn,
+                x,
+                y,
+                clicks,
+                ..
+            } => self.mouse_down(xy(x, y), mouse_btn, clicks),
             Event::MouseButtonUp { mouse_btn, .. } => self.mouse_up(mouse_btn),
             _ => {}
         }
@@ -742,12 +1017,23 @@ impl App {
         #[cfg(not(target_arch = "wasm32"))]
         if self.menu.page == Page::Lan && self.network.connected() {
             let old = self.menu.lan.view;
+            let setup = self.menu.room_setup_enabled();
+            let editing = self.menu.lan.is_editing();
+            let dialog = self.menu.lan.has_invitation();
             if let Some(game) = self
                 .network
                 .lobby(&mut self.menu.lan, &self.profile.config)?
             {
                 self.enter_match(game);
-            } else if old != self.menu.lan.view {
+            } else if old != self.menu.lan.view
+                || setup != self.menu.room_setup_enabled()
+                || editing != self.menu.lan.is_editing()
+                || dialog != self.menu.lan.has_invitation()
+            {
+                if setup && !self.menu.room_setup_enabled() && self.menu.tab != Tab::Mode {
+                    self.menu.tab = Tab::Mode;
+                    self.menu.end_surge_preview();
+                }
                 self.menu.lan_focus();
             }
         }
@@ -776,6 +1062,7 @@ impl App {
             game.step(dt, &input);
             #[cfg(not(target_arch = "wasm32"))]
             if self.menu.online {
+                let had_bot = game.garden_bot();
                 let before = self.network.countdown();
                 if let Err(error) = self.network.tick(game, &input, dt) {
                     // The last write can fail after the match has been decided.
@@ -787,6 +1074,9 @@ impl App {
                     }
                     return Err(error);
                 }
+                if !had_bot && game.garden_bot() && game.over.is_none() {
+                    self.menu.toast("Seu parceiro saiu. Um bot assumiu a planta.");
+                }
                 let count = self.network.countdown();
                 if before != count {
                     self.sound.play(if count == 0 { "wave" } else { "hover" });
@@ -794,6 +1084,8 @@ impl App {
                 if before > 0 || count > 0 || self.network.waiting(game).is_some() {
                     self.controls.cancel();
                 }
+            } else if game.garden_bot() {
+                game.step_party(dt, &input, &[]);
             } else {
                 game.step(dt, &input);
             }
@@ -820,7 +1112,9 @@ impl App {
                 // closed during the announcement. Never award twice.
                 let show_summary = game.result_left <= 0.;
                 if !was_over {
-                    self.menu.summary = if self.menu.online {
+                    // A two-plant run has its own respawns and wave budget.
+                    // It earns XP without competing for solo records.
+                    self.menu.summary = if self.menu.online || game.garden_bot() {
                         self.profile.record_lan(game)
                     } else {
                         self.profile.record(game)

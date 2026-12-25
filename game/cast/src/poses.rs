@@ -17,9 +17,8 @@ pub(super) fn ability_frame(id: &str, state: &State) -> Option<AbilityFrame> {
     let frame = AttackFrame::new;
     let (frame, weight, crouch) = match (id, phase) {
         ("ferreiro", "forge_prepare" | "forge_rush" | "forge_recover") => {
-            // The helmet ducks behind the free right forearm. The left glove
-            // is sculpted with the hammer: keep the hammer on that side and
-            // let the entire lever follow the shoulder and elbow.
+            // Rig labels follow the portrait as seen from the front. The
+            // smith's right hand (leftFore) carries the hammer.
             let guard = frame(
                 [0.10, -0.16, -0.06],
                 [0.23, 0.12, 0.04],
@@ -64,9 +63,9 @@ pub(super) fn ability_frame(id: &str, state: &State) -> Option<AbilityFrame> {
             (slide, envelope(p, 0.18, 0.66), 0.18)
         }
         ("cuspidor", "sludge_drink") => {
-            // The actual bottle is fixed to rightFore. Raise its cap towards
-            // the mouth and tip the head back a little while the left hand
-            // stays available for balance.
+            // Raise the valve on the slime tank towards
+            // the mouth and tip the head back while the supporting hand
+            // stays on the forward rail.
             let raise = frame(
                 [-0.12, -0.14, -0.045],
                 [-0.10, 0.23, -0.075],
@@ -189,73 +188,24 @@ pub(super) fn weapon_adjust(id: &str, state: &State, local: Mat4) -> Mat4 {
         * Mat4::from_quat(rotation(cant.x * a, cant.y * a, cant.z * a))
 }
 
-// The receiver of the world model has its spear welded into the same
-// rightFore material as the guide. The separation plane follows the actual
-// sculpture at the brass collar, as in the studio's detachable diver.
-fn used_vertices(part: &Part, indices: Vec<u32>) -> Part {
-    let mut map = vec![u32::MAX; part.vertices.len()];
-    let mut result = Part {
-        vertices: Vec::new(),
-        indices: Vec::with_capacity(indices.len()),
-        surface: part.surface,
-        node: part.node,
-        surge_root: None,
-        surge_accent: part.surge_accent,
-    };
-    for old in indices {
-        let slot = &mut map[old as usize];
-        if *slot == u32::MAX {
-            *slot = result.vertices.len() as u32;
-            result.vertices.push(part.vertices[old as usize]);
-        }
-        result.indices.push(*slot);
-    }
-    result
-}
-
 pub(super) fn prepare_harpoon(model: &mut Model) {
     if model.id != "mergulhador" {
         return;
     }
-    if matches!(model.rig.kind, Kind::Undead) {
-        // The FPS spear already has its own bone; its muzzle jewel must go
-        // with it, leaving the complete launcher and both gripping hands.
-        for (i, part) in model.parts.iter().enumerate() {
-            let node = &model.rig.nodes[part.node];
-            if node.parent >= 0
+    // Both cameras export the whole harpoon as one removable part. The
+    // jewel on the FPS tip leaves with it, while the rail and scope stay put.
+    for (i, part) in model.parts.iter().enumerate() {
+        let node = &model.rig.nodes[part.node];
+        if node.name == "npc-harpoon"
+            || (node.parent >= 0
                 && matches!(
                     model.rig.nodes[node.parent as usize].name.as_str(),
                     "harpoon" | "weapon-charge"
-                )
-            {
-                model.detachable_harpoon.push(i);
-            }
-        }
-        return;
-    }
-    if !matches!(model.rig.kind, Kind::Zombie) {
-        return;
-    }
-    let mut detached = Vec::new();
-    for part in &mut model.parts {
-        if part.surge_root.is_some() || model.rig.nodes[part.node].name != "rightFore" {
-            continue;
-        }
-        let (mut rail, mut spear) = (Vec::new(), Vec::new());
-        for tri in part.indices.chunks_exact(3) {
-            if tri.iter().any(|&i| part.vertices[i as usize][2] >= 0.54) {
-                spear.extend_from_slice(tri);
-            } else {
-                rail.extend_from_slice(tri);
-            }
-        }
-        if !spear.is_empty() {
-            detached.push(used_vertices(part, spear));
-            *part = used_vertices(part, rail);
+                ))
+        {
+            model.detachable_harpoon.push(i);
         }
     }
-    model.detachable_harpoon = (model.parts.len()..model.parts.len() + detached.len()).collect();
-    model.parts.extend(detached);
 }
 
 pub(super) fn detached_emitter(
@@ -267,7 +217,7 @@ pub(super) fn detached_emitter(
         return None;
     }
     let (mount, point) = match model.rig.kind {
-        Kind::Zombie => ("rightFore", Vec3::new(-0.003, -0.16, 0.524)),
+        Kind::Zombie => ("npc-weapon", Vec3::new(0., 0.094, 0.625)),
         Kind::Undead => ("body", Vec3::new(0., 0.094, -0.625)),
         _ => return None,
     };
@@ -355,7 +305,7 @@ mod tests {
     }
 
     #[test]
-    fn sludge_pose_crouches_without_moving_anchored_shoes_and_lifts_the_bottle() {
+    fn sludge_pose_crouches_without_moving_anchored_shoes_and_lifts_the_tank() {
         let model = actor("cuspidor");
         let base = State::default();
         let contacts = model.ground_feet(0.0, &base).unwrap();
@@ -383,10 +333,10 @@ mod tests {
         for foot in ["legRFoot", "legLFoot"] {
             assert!(origin(&idle, foot).distance(origin(&slide, foot)) < 0.025);
         }
-        let bottle = |p: &Pose| {
-            p.matrices[joint(&model, "rightFore")].transform_point3(Vec3::new(0.028, -0.08, 0.24))
+        let valve = |p: &Pose| {
+            p.matrices[joint(&model, "npc-receiver")].transform_point3(Vec3::new(0., 0.16, -0.173))
         };
-        assert!(bottle(&drink).y > bottle(&idle).y + 0.15);
+        assert!(valve(&drink).y > valve(&idle).y + 0.15, "idle {:?}, raised {:?}", valve(&idle), valve(&drink));
         assert!(drink.matrices.iter().all(|m| m.is_finite()));
     }
 
@@ -436,7 +386,7 @@ mod tests {
                 }
             }
             let rail = match model.rig.kind {
-                Kind::Zombie => joint(&model, "rightFore"),
+                Kind::Zombie => joint(&model, "npc-receiver"),
                 Kind::Undead => model
                     .parts
                     .iter()
@@ -448,7 +398,7 @@ mod tests {
                 _ => unreachable!(),
             };
             let mount = match model.rig.kind {
-                Kind::Zombie => Vec3::new(-0.003, -0.16, 0.524),
+                Kind::Zombie => Vec3::new(0., 0.094, 0.625),
                 _ => Vec3::new(0., 0.094, -0.625),
             };
             assert!(

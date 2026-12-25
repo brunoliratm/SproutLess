@@ -74,6 +74,7 @@ const actors = [
 const layouts = [...new Set(['vila',...teamMaps.map(map=>map.id),...gardens.map(map=>map.id)])];
 const assets = [
     ...actors,
+    'stage/assets/sala.gz',
     ...layouts.map(id=>`stage/assets/${id}.gz`),
     ...layouts.map(id=>`stage/assets/ambient/${id}.rg.gz`),
 ];
@@ -87,6 +88,14 @@ const interfaceFiles = {
     'nunito-OFL.txt':'assets/nunito-OFL.txt',
     'motor.js':join(wasm,'game.js'),
 };
+// Direct media URLs keep the optional movies out of the WASM startup payload.
+for(const id of modes) interfaceFiles['modo-'+id+'.webm']='assets/modos/'+id+'.webm';
+const posters=modes.map(id=>{
+    const clip=readFileSync('assets/modos/'+id+'.mjpg');
+    const end=clip.indexOf(Buffer.from([0xff,0xd9]));
+    if(end<0)throw Error('Clipe de modo incompleto: '+id);
+    return [id,clip.subarray(0,end+2)];
+});
 // Fail before changing the output if a required asset is missing.
 for(const path of [...assets,...Object.values(interfaceFiles),join(wasm,'game_bg.wasm')]) {
     if(!statSync(path,{throwIfNoEntry:false})?.isFile())throw Error('Arquivo necessário ausente: '+path);
@@ -123,10 +132,17 @@ const code=await build({
     define:{__GAME_FILES__:JSON.stringify(files)},
 });
 for(const [name,source] of Object.entries(interfaceFiles))put('dados/'+name,readFileSync(source));
+for(const [id,image] of posters)put('dados/modo-'+id+'.jpg',image);
 put('dados/jogo.js',Buffer.from(code.outputFiles[0].contents));
+const {version}=JSON.parse(readFileSync('../package.json','utf8'));
 const counts=`${plants.length+fighters.length} personagens · ${modes.length} modos · ${maps.length} mapas`;
 const fullCounts=[data.plants.length+data.fighters.length,data.modes.length,data.maps.length].join(',');
 const html=readFileSync('web/index.html','utf8')
+    .replace(/src="dados\/(motor|jogo)\.js"/g,(_,name)=>{
+        const sum=createHash('sha256').update(readFileSync(join(out,name+'.js'))).digest('hex');
+        return 'src="dados/'+name+'.js?v='+sum.slice(0,12)+'"';
+    })
+    .replace(/(<span id="version">)[^<]*(<\/span>)/,(_,before,after)=>before+version+after)
     .replace(/(<p id="catalogue">)[^<]*(<\/p>)/,(_,before,after)=>before+counts+after)
     .replace(/data-full="[\d,]+"/,'data-full="'+fullCounts+'"');
 put('index.html',Buffer.from(html));

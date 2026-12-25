@@ -1,12 +1,12 @@
 {
   "name": "sproutless",
-  "version": "1.5.8",
+  "version": "1.5.9",
   "private": true,
   "type": "module",
   "description": "Recursos 3D, prévia e verificações do Sproutless.",
   "scripts": {
     "build": "bash game/tools/web.sh",
-    "test": "node --test --test-concurrency=1 game/stage/faces.test.mjs",
+    "test": "node --test --test-concurrency=1 game/stage/faces.test.mjs game/stage/tractor.test.mjs game/cast/abacaxi.test.mjs",
     "check": "node game/tools/check-web.mjs"
   },
   "dependencies": {

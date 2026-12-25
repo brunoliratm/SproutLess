@@ -7,6 +7,51 @@ const player = new AudioPlayer();
 const ui = globalThis.sproutUI;
 let app, stopped = false, busy = true, last = 0, loaded = false;
 let pending=null, drag=null, hintTimer, pauseWhenReady=false;
+// Direct video playback also works from file://, without copying frames to WebGL.
+const clip = $('mode-video');
+let preview;
+function positionClip() {
+    if (!preview) return;
+    const {x,y,w,h}=preview, box=canvas.getBoundingClientRect();
+    Object.assign(clip.style, {
+        left:box.left+x*box.width+'px', top:box.top+y*box.height+'px',
+        width:w*box.width+'px', height:h*box.height+'px'
+    });
+}
+function playClip() {
+    if (!preview || preview.paused || document.hidden) clip.pause();
+    else {
+        const requested=preview;
+        clip.play().catch(()=>{
+            // A late rejection from a previous clip must not pause the next one.
+            if (requested===preview && !stopped && !document.hidden) app.clip_blocked();
+        });
+    }
+}
+globalThis.sproutModeClip = (id,x,y,w,h,paused)=>{
+    if (!id) {
+        preview=undefined;
+        clip.hidden=true;
+        clip.pause();
+        clip.removeAttribute('src');
+        clip.removeAttribute('poster');
+        clip.load();
+        return;
+    }
+    const old=preview;
+    if (old && old.id===id && old.paused===paused && old.x===x && old.y===y && old.w===w && old.h===h) return;
+    preview={id,x,y,w,h,paused};
+    if (old?.id!==id) {
+        clip.pause();
+        clip.poster='dados/modo-'+id+'.jpg';
+        clip.src='dados/modo-'+id+'.webm';
+        clip.hidden=false;
+    }
+    positionClip();
+    playClip();
+};
+window.addEventListener('resize',positionClip);
+
 // The message key remains stable even if the language changes during load.
 // Internal errors stay in the console; the visible message is always local.
 class PreviewError extends Error {
@@ -43,7 +88,10 @@ async function load(path) {
             script.remove();
             fail(); // Ignored if the chunk already delivered its data.
         };
-        script.src = url;
+        // A returning player may still have the previous release in the HTTP cache.
+        // Share unchanged models with the showcase and refresh only changed chunks.
+        script.src = location.protocol === 'file:' ? url :
+            url + '?v=' + encodeURIComponent(integrity.slice(7, 19));
         document.head.append(script);
     });
     const result = bytes(data);
@@ -91,6 +139,7 @@ async function resources(paths, from, to) {
 
 function stop() {
     stopped = busy = true;
+    if (preview) globalThis.sproutModeClip('');
     try { app?.save(); } catch { /* A failed module may be unusable. */ }
     player.close();
     if (document.pointerLockElement) document.exitPointerLock();
@@ -242,7 +291,7 @@ function listen() {
                 releaseMissing(e);
                 drag={buttons:e.buttons&7,x:e.clientX,y:e.clientY,scale:Math.max(1,1560/canvas.clientWidth)};
             }
-            app.button(e.button,true,...point(e));
+            app.button(e.button,true,...point(e),e.detail);
         });
     };
     window.addEventListener('mouseup', e=>{
@@ -272,7 +321,8 @@ function listen() {
         if (!e.repeat) gesture(()=>app.key(e.code,true,e.altKey,e.shiftKey));
     });
     window.addEventListener('keyup', e=>{
-        if (!stopped && !busy) app.key(e.code,false,e.altKey,e.shiftKey);
+        // A held preview key may be released while a new character is loading.
+        if (!stopped) app.key(e.code,false,e.altKey,e.shiftKey);
     });
     function blur() {
         if (stopped) return;
@@ -281,6 +331,7 @@ function listen() {
     }
     window.addEventListener('blur', blur);
     document.addEventListener('visibilitychange',()=>{
+        playClip();
         if (document.hidden) blur();
         else if (!stopped) player.resume();
     });

@@ -59,9 +59,8 @@ export const zombies=[
 export const modeText={
  defesa:'Proteja o broto por 20 ondas. Plante nos vasos e enfrente um chefe a cada cinco ondas.',
  infinito:'Sobreviva com uma só vida. A cada três ondas, um chefe entra na arena.',
- colheita:'Em 3 minutos, encha 3 cestos com 5 sementes cada. Derrote zumbis, recolha as sementes e defenda cada cesto cheio dentro do círculo.',
  escolta:'Ataque e defenda em duas rodadas. Fique junto à carga para avançar ou bloquear. Vence quem chegar mais longe ou entregar mais rápido.',
  treino:'Treine com plantas ou zumbis. Vida e munição infinitas, alvos parados ou móveis e Surto sempre pronto após o efeito.',
- equipes:'Jogue com três aliados contra quatro rivais. Vence quem eliminar 25 ou liderar após quatro minutos.',
+ equipes:'Jogue com três aliados contra quatro rivais. Vence a equipe que fizer 40 eliminações ou liderar após cinco minutos.',
  dominio:'Dispute três bandeiras em equipes de quatro. Cada uma rende um ponto por segundo. Vença ao chegar a 150.'
 };

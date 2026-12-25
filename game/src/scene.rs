@@ -5,6 +5,7 @@ mod budget;
 mod husks;
 mod lighting;
 mod model;
+mod rally;
 use model::Asset;
 mod sentry;
 mod tunnel;
@@ -18,7 +19,7 @@ use crate::{
 };
 use broto_cast::{Model, Pose, State};
 use broto_sim::{Event, Game};
-use broto_stage::{Instance, Props, World};
+use broto_stage::{EffectView, Instance, Props, World};
 #[cfg(not(target_arch = "wasm32"))]
 mod resources {
     pub use broto_cast::{actor, weapon};
@@ -73,7 +74,9 @@ impl Environment {
             })
             .collect();
         let sun = world.sky.sun_dir.normalize();
-        let (span, radius, resolution): (f32, f32, i32) = if id.starts_with("arena-longa-") {
+        let (span, radius, resolution): (f32, f32, i32) = if id == "sala" {
+            (11., 44., 1536)
+        } else if id.starts_with("arena-longa-") {
             (90., 114., 4096)
         } else if id.starts_with("arena-") {
             (54., 74., 3072)
@@ -256,6 +259,7 @@ impl DashView {
 #[derive(Clone, Copy, Default)]
 pub struct Motion {
     dash: DashView,
+    bite: actors::BiteMotion,
     pub sway: Vec2,
     landing: f32,
     spin: f32,
@@ -397,13 +401,19 @@ pub struct Backdrop<'a> {
 pub struct Scene {
     g: Device,
     solid: Shader,
+    #[cfg(not(target_arch = "wasm32"))]
+    grain: crate::gpu::Texture,
     prepass: Option<Shader>,
     depth: Shader,
     sky: Shader,
     post: Shader,
     quad: Quad,
     max_samples: i32,
+    max_side: i32,
     target: Target,
+    hand_layer: Option<Target>,
+    hand_request: Option<(i32, i32)>,
+    hand_visible: bool,
     mobile_depth: Target,
     strides: HashMap<u64, actors::Stride>,
     local_flex: broto_cast::FlexMotion,
@@ -420,7 +430,6 @@ pub struct Scene {
     pub motion: Motion,
     pub camera: Camera,
     pub muzzle: Vec2,
-    shots_fired: u32,
     pub reticle: Vec2,
     pub quality: usize,
     width: i32,
@@ -440,7 +449,11 @@ impl Scene {
         let prepass = if cfg!(target_arch = "wasm32") {
             None
         } else {
-            Some(Shader::new(g, model::VERTEX, "#version 330 core\nvoid main(){}")?)
+            Some(Shader::new(
+                g,
+                model::VERTEX,
+                "#version 330 core\nvoid main(){}",
+            )?)
         };
         let depth = Shader::new(
             g,
@@ -454,17 +467,27 @@ impl Scene {
         let sky = Shader::new(g, QUAD, include_str!("shaders/sky.frag"))?;
         let post = Shader::new(g, QUAD, include_str!("shaders/post.frag"))?;
         let max_samples = unsafe { g.get_parameter_i32(gl::MAX_SAMPLES) };
+        let max_side = unsafe {
+            g.get_parameter_i32(gl::MAX_TEXTURE_SIZE)
+                .min(g.get_parameter_i32(gl::MAX_RENDERBUFFER_SIZE))
+        };
         let quad = Quad::new(g);
         Ok(Self {
             g: g.clone(),
             solid,
+            #[cfg(not(target_arch = "wasm32"))]
+            grain: model::grain(g),
             prepass,
             depth,
             sky,
             post,
             quad,
             max_samples,
+            max_side,
             target: Target::new(g, 320, 180, 1, false),
+            hand_layer: None,
+            hand_request: None,
+            hand_visible: false,
             mobile_depth: Target::new(g, 1536, 1536, 1, true),
             strides: HashMap::new(),
             local_flex: Default::default(),
@@ -484,7 +507,6 @@ impl Scene {
                 eye: Vec3::ZERO,
             },
             muzzle: Vec2::ZERO,
-            shots_fired: 0,
             reticle: Vec2::splat(0.5),
             quality: 1,
             width: 320,
@@ -503,7 +525,6 @@ impl Scene {
     pub fn start(&mut self, g: &Game) {
         self.resume();
         self.motion = Motion::default();
-        self.shots_fired = 0;
         self.flashes.clear();
         self.strides.clear();
         self.local_flex = Default::default();
@@ -560,6 +581,8 @@ impl Scene {
         let (w, h) = (w.max(1), h.max(1));
         if (w, h, quality) != (self.width, self.height, self.quality) {
             self.frozen = None;
+            self.hand_layer = None;
+            self.hand_request = None;
         }
         self.width = w;
         self.height = h;
@@ -594,6 +617,24 @@ impl Scene {
     fn aspect(&self) -> f32 {
         self.width as f32 / self.height as f32
     }
+    fn prepare_hand(&mut self) {
+        self.hand_visible = false;
+        let size = self.gun.as_ref().and_then(|_| {
+            budget::hand_size(
+                (self.width, self.height),
+                (self.target.w, self.target.h, self.target.samples),
+                self.quality,
+                self.max_side,
+            )
+        });
+        if self.hand_request != size {
+            // An unsupported optional layer falls back to the scene depth
+            // buffer. Do not retry the same allocation on every frame.
+            self.hand_request = size;
+            self.hand_layer = None;
+            self.hand_layer = size.and_then(|(w, h)| Target::try_new(&self.g, w, h, 1, false));
+        }
+    }
     fn world(&mut self, moving: bool, game: Option<&Game>, bodies: &[actors::Body]) {
         let env = self.level.as_mut().unwrap();
         let poses = env.world.poses(self.time);
@@ -615,9 +656,16 @@ impl Scene {
             g.enable(gl::DEPTH_TEST);
             g.depth_func(gl::LEQUAL)
         }
-        let draw_level = |program: &Shader| {
-            for (mesh, &pose) in env.meshes.iter().zip(&poses) {
-                mesh.draw_visible(program, pose);
+        let draw_level = |program: &Shader, depth_only| {
+            for (i, (mesh, &pose)) in env.meshes.iter().zip(&poses).enumerate() {
+                let ground = env.world.soil(i);
+                if ground != 0 {
+                    program.int("ground", ground.into());
+                }
+                mesh.draw_visible(program, pose, depth_only);
+                if ground != 0 {
+                    program.int("ground", 0);
+                }
             }
             if let Some(rails) = &self.track {
                 program.mat("model", Mat4::IDENTITY);
@@ -630,9 +678,18 @@ impl Scene {
             depth.bind();
             depth.mat("vp", cam.vp);
             unsafe { g.color_mask(false, false, false, false) };
-            draw_level(depth);
             self.near_depth(depth, bodies);
-            unsafe { g.color_mask(true, true, true, true) };
+            // Only large, front-facing surfaces are worth drawing twice.
+            // The colour pass still draws and writes depth for every face.
+            unsafe {
+                g.enable(gl::CULL_FACE);
+                g.cull_face(gl::BACK);
+            }
+            draw_level(depth, true);
+            unsafe {
+                g.disable(gl::CULL_FACE);
+                g.color_mask(true, true, true, true);
+            }
         }
         let s = &self.solid;
         s.bind();
@@ -662,6 +719,8 @@ impl Scene {
         s.float("shadowTexel", 1. / env.shadow.w as f32);
         s.int("shadows", 1);
         s.int("softShadows", (self.quality > 0) as i32);
+        #[cfg(not(target_arch = "wasm32"))]
+        self.grain.bind(5);
         s.int("hand", 0);
         s.int("actor", 0);
         s.int("studio", 0);
@@ -670,7 +729,7 @@ impl Scene {
         s.v3("tint", Vec3::ONE);
         s.v3("flash", Vec3::ZERO);
         s.float("opacity", 1.);
-        draw_level(s);
+        draw_level(s, false);
         // Only shade the sky where the opaque level left a clear depth.
         // Keep the depth buffer available for characters and translucent FX.
         unsafe {
@@ -713,6 +772,20 @@ impl Scene {
         p.bind();
         self.target.texture.bind(0);
         p.int("image", 0);
+        // A paused frame reuses the same two resolved textures. Menus,
+        // spectator shots, scopes and third-person abilities have no hand.
+        let hand = self
+            .hand_layer
+            .as_ref()
+            .filter(|_| self.hand_visible && game.is_some());
+        if let Some(t) = hand {
+            t.texture.bind(1);
+        }
+        p.int("handImage", hand.is_some() as i32);
+        p.int(
+            "handPass",
+            hand.map_or(0, |t| if t.w > self.width { 2 } else { 1 }),
+        );
         p.v2(
             "stepSize",
             Vec2::new(1. / self.width as f32, 1. / self.height as f32),
@@ -747,11 +820,62 @@ impl Scene {
             g.disable(gl::BLEND);
         }
     }
+    fn gallery_pose(
+        &mut self,
+        item: &Figure,
+        slot: usize,
+        yaw: f32,
+        dt: f32,
+        reduced: bool,
+    ) -> Pose {
+        let t = self.time;
+        let model = &self.cast[item.id].model;
+        // Keep the same inertial response as gameplay, even when the
+        // model is just turning on the character selection screen.
+        if slot == self.gallery_motion.len() {
+            self.gallery_motion.push(Default::default());
+        }
+        let mut state = item.state;
+        let (id, flex) = &mut self.gallery_motion[slot];
+        if id != item.id || dt < 0. {
+            *id = item.id.to_owned();
+            *flex = Default::default();
+        }
+        if model.flexible() {
+            state.sway = Some(if reduced {
+                Default::default()
+            } else {
+                flex.step(t, dt, yaw, &state, 1.)
+            });
+        }
+        model.pose(t, &state)
+    }
+
     fn studio(&self) {
+        #[cfg(not(target_arch = "wasm32"))]
+        self.grain.bind(5);
         model::studio(&self.solid);
+    }
+    fn menu_background(&self, contacts: &[[f32; 4]; 4], blur: f32, tint: f32) {
+        self.post.bind();
+        self.post.list("contacts", contacts);
+        self.finish_world(blur, tint, None, false);
+        self.post.list("contacts", &[[0.; 4]; 4]);
+    }
+    fn begin_figures(&self) {
+        self.target.begin();
+        unsafe {
+            self.g.enable(gl::DEPTH_TEST);
+            self.g.disable(gl::CULL_FACE);
+            self.g.clear_color(0., 0., 0., 0.);
+            self.g.clear(gl::COLOR_BUFFER_BIT);
+        }
     }
     pub fn menu(&mut self, plan: &Backdrop, t: f32, view: Rect, mouse: Vec2, reduced: bool) {
         self.frozen = None;
+        self.hand_layer = None;
+        self.hand_request = None;
+        self.hand_visible = false;
         self.flashes.clear();
         let t = if reduced { 0.65 } else { t };
         let sway = if reduced {
@@ -769,6 +893,10 @@ impl Scene {
                 .retain(|id, _| plan.figures.iter().any(|figure| figure.id == id));
         }
         self.level(plan.map);
+        if plan.map == "sala" {
+            self.rally(plan, view, dt, sway, reduced);
+            return;
+        }
         if let Some(id) = plan.rail {
             self.track.get_or_insert_with(|| {
                 let cart = broto_sim::data().routes[id].preview_cart();
@@ -833,23 +961,14 @@ impl Scene {
                 d.h * 0.086 / view.h,
             ];
         }
-        self.post.bind();
-        self.post.list("contacts", &contacts);
-        self.finish_world(plan.blur, plan.tint, None, false);
-        self.post.list("contacts", &[[0.; 4]; 4]);
+        self.menu_background(&contacts, plan.blur, plan.tint);
         if plan.figures.is_empty() {
             return;
         }
         for item in &plan.figures {
             self.require(item.id);
         }
-        self.target.begin();
-        unsafe {
-            self.g.enable(gl::DEPTH_TEST);
-            self.g.disable(gl::CULL_FACE);
-            self.g.clear_color(0., 0., 0., 0.);
-            self.g.clear(gl::DEPTH_BUFFER_BIT | gl::COLOR_BUFFER_BIT);
-        }
+        self.begin_figures();
         self.studio();
         let fov = 32f32.to_radians();
         for (slot, item) in plan.figures.iter().enumerate() {
@@ -869,35 +988,28 @@ impl Scene {
                 * Mat4::look_at_rh(eye, Vec3::ZERO, Vec3::Y);
             let yaw = item.yaw + (t * 0.86 + item.state.phase).sin() * 0.09 + sway.x * 0.105;
             let root = Mat4::from_rotation_y(yaw) * Mat4::from_translation(-model.center);
-            // Keep the same inertial response as gameplay, even when the
-            // model is just turning on the character selection screen.
-            if slot == self.gallery_motion.len() {
-                self.gallery_motion.push(Default::default());
-            }
-            let mut state = item.state;
-            let (id, flex) = &mut self.gallery_motion[slot];
-            if id != item.id || dt < 0. {
-                *id = item.id.to_owned();
-                *flex = Default::default();
-            }
-            if model.flexible() {
-                state.sway = Some(if reduced {
-                    Default::default()
-                } else {
-                    flex.step(t, dt, yaw, &state, 1.)
-                });
-            }
+            let pose = self.gallery_pose(item, slot, yaw, dt, reduced);
             self.solid.mat("vp", vp);
             self.solid.v3("eye", eye);
-            let pose = model.pose(t, &state);
             unsafe { self.g.clear(gl::DEPTH_BUFFER_BIT) }
-            asset.draw(&self.solid, root, &pose);
+            self.cast[item.id].draw(&self.solid, root, &pose);
         }
         self.finish_world(0., 0., None, true);
     }
     // All camera angles must use the same attack, stride and ability phases.
     fn player_state(&mut self, game: &Game, events: &[Event], steady: bool) -> State {
         let p = &game.player;
+        if game.hero.id == "dioneia" && p.hp > 0. && p.down <= 0. {
+            self.motion.bite.step(
+                events,
+                0,
+                p.swing.active() && p.swing.elapsed < p.swing.impact,
+                p.swing.phase() >= 1.,
+                || game.bite_focus(),
+            );
+        } else {
+            self.motion.bite = Default::default();
+        }
         let a = &self.motion;
         let third = a.ability.blend();
         let aim = p.aim;
@@ -909,12 +1021,8 @@ impl Scene {
             force.x * p.yaw.sin() - force.z * p.yaw.cos(),
         );
         let cable = game.cable_point();
-        // Count releases, not rounds remaining. Training and an active
-        // surge may fire without consuming ammo, a shotgun emits many rays.
-        self.shots_fired = self
-            .shots_fired
-            .wrapping_add(events.iter().filter(|e| e.kind == "shot").count() as u32);
-        let shot_index = self.shots_fired.saturating_sub(1);
+        // Network snapshots can include several releases in a single frame.
+        let shot_index = p.shot_index();
         let melee = broto_sim::melee(&game.hero.id).is_some();
         State {
             form: a.form,
@@ -947,11 +1055,7 @@ impl Scene {
             melee,
             shot_index,
             swing: p.swing.phase(),
-            attack_side: if (melee && p.swing.combo == 1) || (!melee && shot_index % 2 == 1) {
-                -1.
-            } else {
-                1.
-            },
+            attack_side: if p.primary_side(melee) { 1. } else { -1. },
             draw: p.draw,
             gait: p.steps * PI,
             kick: p.kick * (0.28 + 0.72 * vigor),
@@ -1002,6 +1106,7 @@ impl Scene {
             return;
         }
         self.frozen = frozen;
+        self.prepare_hand();
         let p = &game.player;
         let steady = settings.reduced;
         self.time = game.scene_time();
@@ -1086,10 +1191,15 @@ impl Scene {
             start = body.muzzle;
         }
         let bodies = self.poses(game, dt, steady, events);
-        let mut props =
-            self.effects
-                .props
-                .frame(game, dt, events, start, steady || self.quality == 0);
+        let view = EffectView {
+            first_person: !body_visible,
+            low_detail: self.quality == 0,
+            reduced_motion: steady,
+        };
+        let mut props = self
+            .effects
+            .props
+            .frame_in_view(game, dt, events, start, view);
         if let Some(preview) = preview {
             preview.geometry(game, steady, self.effects.meshes.len() - 1, &mut props);
         }
@@ -1115,7 +1225,17 @@ impl Scene {
             .zip(weapon.as_ref())
             .filter(|_| p.down <= 0. && !body_visible && !(scope && aim > 0.77 && third == 0.))
         {
-            unsafe { self.g.clear(gl::DEPTH_BUFFER_BIT) }
+            if let Some(t) = &self.hand_layer {
+                self.target.end();
+                t.begin();
+                self.hand_visible = true;
+                unsafe {
+                    self.g.clear_color(0., 0., 0., 0.);
+                    self.g.clear(gl::COLOR_BUFFER_BIT | gl::DEPTH_BUFFER_BIT);
+                }
+            } else {
+                unsafe { self.g.clear(gl::DEPTH_BUFFER_BIT) }
+            }
             self.solid.int("actor", 1);
             self.solid.int("hand", 1);
             // Instanced effects disable pigment. Restore it for the local
@@ -1126,6 +1246,16 @@ impl Scene {
                 self.husks(&plant.pose, &state, husk_drop);
                 unsafe { self.g.clear(gl::DEPTH_BUFFER_BIT) }
             }
+            // Overlapping leaves and fittings cover many of the same
+            // pixels. Use this frame's exact pose and projection twice.
+            if let Some(depth) = &self.prepass {
+                depth.bind();
+                depth.mat("vp", hand_proj);
+                unsafe { self.g.color_mask(false, false, false, false) }
+                asset.draw_depth(depth, "model", Mat4::IDENTITY, pose);
+                unsafe { self.g.color_mask(true, true, true, true) }
+                self.solid.bind();
+            }
             self.solid.mat("vp", hand_proj);
             asset.draw_palette(
                 &self.solid,
@@ -1135,7 +1265,12 @@ impl Scene {
                 Vec3::new(0.052, 0.026, 0.0) * vigor * p.kick.powi(4),
             );
         }
-        self.finish_world(if paused { 4.6 } else { 0. }, 0., Some(game), false);
+        if let Some(t) = self.hand_layer.as_ref().filter(|_| self.hand_visible) {
+            t.end();
+        } else {
+            self.target.end();
+        }
+        self.present(if paused { 4.6 } else { 0. }, 0., Some(game), false);
         #[cfg(not(target_arch = "wasm32"))]
         if timing {
             self.meter.end();
@@ -1488,7 +1623,7 @@ fn weapon_view(aspect: f32, s: &State, id: &str) -> Mat4 {
     let side = broto_cast::weapon_side(id);
     // The swing and strum already carry their own recoil. An extra camera
     // kick here would pop the entire arm down on the impact frame.
-    let kick = if guitar || id == "ferreiro" {
+    let kick = if guitar || matches!(id, "ferreiro" | "pitaya") {
         0.
     } else {
         s.kick

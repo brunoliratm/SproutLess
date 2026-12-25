@@ -130,7 +130,12 @@ impl Game {
     /// Reposition only when it extends useful support. Weapon healers already
     /// have long reach; standing in the same space as an ally wastes that
     /// reach and exposes both to the same attack.
-    pub(crate) fn bot_support_goal(&self, actor: Target, threat: Option<Vec3>) -> Option<Vec3> {
+    pub(crate) fn bot_support_goal(
+        &self,
+        actor: Target,
+        ally: Target,
+        threat: Option<Vec3>,
+    ) -> Option<Vec3> {
         let z = self.bot(actor);
         let threat = threat.or_else(|| z.awareness.memory(self.time));
         if z.hp <= 0.
@@ -145,6 +150,10 @@ impl Game {
         let ability_ready = z.ability <= 1. || z.charge >= 100. || z.surge.charge >= 100.;
         let (heal, shield, reach, working_distance) = match z.kind.as_str() {
             "hortela" => (true, 0., 15., 8.),
+            // Close enough for the field, leaving room for the movement
+            // solver to stop a metre short. The beam still works on the way.
+            "medico" if z.ability <= 1. => (true, 0., 7., 5.5),
+            "medico" => (true, 0., 15., 8.),
             "apicultor" => (false, 48., 15., 8.),
             "lavanda" if ability_ready => (true, 0., 7.8, 5.8),
             "lavanda" => (true, 0., 12.5, 7.),
@@ -153,30 +162,35 @@ impl Game {
                 let (heal, shield) = self.vanguard_rhythm_aid(actor)?;
                 (heal, shield, vanguard::RALLY_RADIUS, 6.5)
             }
+            _ if z.charge >= 100. => match support(&z.kind) {
+                Support::Dew => (true, 0., Support::Dew.radius(), 5.),
+                // Area protection is instantaneous. Only leave an existing
+                // lane for a teammate taking hits, not for a missing buff.
+                Support::Roots if self.recently_hurt(ally, 1.8) => {
+                    (true, 44., Support::Roots.radius(), 6.)
+                }
+                Support::Rally if self.recently_hurt(ally, 1.8) => {
+                    (false, 31., Support::Rally.radius(), 7.)
+                }
+                _ => return None,
+            },
             _ => return None,
         };
-        let friends = self
-            .team_targets(z.ally)
-            .into_iter()
-            .filter(|&t| self.visible_support_target(actor, t, reach + 4.))
-            .collect::<Vec<_>>();
-        let ally = friends
-            .iter()
-            .copied()
-            .filter(|&t| self.aid_priority(t, heal, shield) > 0.27)
-            .max_by(|&a, &b| {
-                let rate = |t| {
-                    self.aid_priority(t, heal, shield)
-                        / (1. + dist(z.pos, self.target_pos(t)) * 0.035)
-                };
-                rate(a).total_cmp(&rate(b))
-            })?;
+        // Keep the ally chosen by the tactical decision. Ranking again
+        // with a distance penalty can leave a critical partner out of reach
+        // when a slightly healthier one is already standing beside us.
+        if !self.visible_support_target(actor, ally, reach + 4.)
+            || self.aid_priority(ally, heal, shield) <= 0.27
+        {
+            return None;
+        }
         let focus = flat(self.target_pos(ally));
         let from = flat(z.pos);
         let gap = dist(from, focus);
         if (3.8..=reach).contains(&gap) {
             return None;
         }
+        let friends = self.team_targets(z.ally);
         let away = threat
             .map_or(from - focus, |p| focus - flat(p))
             .normalize_or_zero();
@@ -211,7 +225,9 @@ impl Game {
                     0.025,
                 )
                 || (gap > 1.4 && passes_near(focus, 1.4))
-                || friends.iter().any(|&t| dist(p, self.target_pos(t)) < 3.2)
+                || friends.iter().any(|&t| {
+                    t != actor && self.exposed_target(t) && dist(p, self.target_pos(t)) < 3.2
+                })
             {
                 continue;
             }
@@ -287,8 +303,8 @@ impl Game {
         damage: f32,
         from: Vec3,
     ) {
-        if Some(owner) == self.partner_id && !self.guest_phase() {
-            self.partner_device_damage(victim, damage);
+        if self.is_human_id(owner) {
+            self.partner_device_damage(owner, victim, damage);
         } else if owner == 0 {
             if let Target::Enemy(i) = victim {
                 self.hit(i, damage, false, "turret");
@@ -594,11 +610,14 @@ impl Game {
                         },
                     )
                 } else if self.is_partner(t) {
-                    self.partner_feedback(Event {
-                        kind: "heal".into(),
-                        value: heal,
-                        ..Default::default()
-                    });
+                    self.partner_feedback(
+                        t,
+                        Event {
+                            kind: "heal".into(),
+                            value: heal,
+                            ..Default::default()
+                        },
+                    );
                 }
             } else {
                 self.device_damage(d.owner, d.friendly, t, 17., d.center());
@@ -810,6 +829,80 @@ mod tests {
     }
 
     #[test]
+    fn duty_field_closes_the_gap_only_while_ready_and_heals_on_arrival() {
+        let mut g = team_arena();
+        let medic = add_bot(&mut g, "medico", false, Vec3::ZERO);
+        let patient = add_bot(&mut g, "marujo", false, Vec3::Z * 11.);
+        g.bot_mut(patient).hp *= 0.2;
+        let wounded = g.bot(patient).hp;
+        assert_eq!(
+            g.choose_focus(medic, None, false),
+            (Focus::Aid, Some(patient))
+        );
+        assert_eq!(g.bot_support_goal(medic, patient, None), None);
+        g.bot_mut(medic).ability = 0.;
+        let goal = g.bot_support_goal(medic, patient, None).unwrap();
+        assert!((3.8..6.).contains(&dist(goal, g.target_pos(patient))));
+        g.bot_mut(medic).pos = goal;
+        g.maybe_bot_power(medic);
+        assert!(g.bot(medic).ability > 1.);
+        assert!(g.fields.iter().any(|field| field.kind == "plantao"));
+        g.update_bot_fields(1. / 45.);
+        assert!(g.bot(patient).hp > wounded);
+    }
+
+    #[test]
+    fn a_nearby_minor_wound_does_not_cancel_the_field_for_the_critical_partner() {
+        let mut g = team_arena();
+        let medic = add_bot(&mut g, "medico", false, Vec3::ZERO);
+        let near = add_bot(&mut g, "marujo", false, Vec3::X * 5.);
+        let critical = add_bot(&mut g, "bomba", false, Vec3::Z * 10.);
+        g.bot_mut(medic).ability = 0.;
+        g.bot_mut(near).hp *= 0.36;
+        g.bot_mut(critical).hp *= 0.30;
+        let (focus, mate) = g.choose_focus(medic, None, false);
+        assert_eq!((focus, mate), (Focus::Aid, Some(critical)));
+        let goal = g.bot_support_goal(medic, mate.unwrap(), None).unwrap();
+        assert!(dist(goal, g.target_pos(critical)) < 7.);
+        assert!(dist(goal, g.target_pos(near)) > 3.);
+    }
+
+    #[test]
+    fn a_charged_guard_gets_close_enough_to_protect_the_wounded_partner() {
+        let mut g = team_arena();
+        let guard = add_bot(&mut g, "cartografo", false, Vec3::ZERO);
+        let patient = add_bot(&mut g, "marujo", false, Vec3::Z * 13.);
+        g.bot_mut(patient).hp *= 0.2;
+        g.bot_mut(patient).damage_at = g.time;
+        g.bot_mut(guard).charge = 100.;
+        assert_eq!(g.choose_focus(guard, None, false).0, Focus::Aid);
+        let goal = g.bot_support_goal(guard, patient, None).unwrap();
+        g.bot_mut(guard).pos = goal;
+        g.maybe_bot_support(guard);
+        assert_eq!(g.bot(patient).shield, 31.);
+        assert_eq!(g.bot(guard).charge, 0.);
+    }
+
+    #[test]
+    fn charged_dew_reaches_a_wounded_ally_from_outside_the_placement_radius() {
+        let mut g = team_arena();
+        let lily = add_bot(&mut g, "lirio", true, Vec3::ZERO);
+        let patient = add_bot(&mut g, "coco", true, Vec3::Z * 10.);
+        g.bot_mut(patient).hp *= 0.2;
+        assert_eq!(g.bot_support_goal(lily, patient, None), None);
+        g.bot_mut(lily).charge = 100.;
+        assert_eq!(
+            g.choose_focus(lily, None, false),
+            (Focus::Aid, Some(patient))
+        );
+        let goal = g.bot_support_goal(lily, patient, None).unwrap();
+        g.bot_mut(lily).pos = goal;
+        g.maybe_bot_support(lily);
+        assert!(g.defenses.iter().any(|d| d.kind == DefenseKind::Dew
+            && dist(d.pos, g.target_pos(patient)) <= Support::Dew.radius()));
+    }
+
+    #[test]
     fn rocker_positions_for_a_recovery_beat_before_shields_are_charged() {
         let mut g = team_arena();
         let rocker = add_bot(&mut g, "roqueiro", false, Vec3::ZERO);
@@ -817,13 +910,13 @@ mod tests {
         g.bot_mut(patient).hp *= 0.2;
         let before = g.bot(patient).hp;
         g.bot_mut(rocker).ability = 3.;
-        assert_eq!(g.bot_support_goal(rocker, None), None);
+        assert_eq!(g.bot_support_goal(rocker, patient, None), None);
         g.bot_mut(rocker).ability = 0.;
         assert_eq!(
             g.choose_focus(rocker, None, false),
             (Focus::Aid, Some(patient))
         );
-        let position = g.bot_support_goal(rocker, None).unwrap();
+        let position = g.bot_support_goal(rocker, patient, None).unwrap();
         assert!((3.8..=vanguard::RALLY_RADIUS).contains(&dist(position, g.target_pos(patient))));
         g.bot_mut(rocker).pos = position;
         g.maybe_bot_power(rocker);
@@ -848,16 +941,16 @@ mod tests {
         let other = add_bot(&mut g, "milho", true, Vec3::new(-4., 0., -5.));
         let rival = Vec3::Z * 14.;
         g.bot_mut(patient).hp *= 0.25;
-        let p = g.bot_support_goal(medic, Some(rival)).unwrap();
+        let p = g.bot_support_goal(medic, patient, Some(rival)).unwrap();
         assert!(dist(p, g.target_pos(patient)) >= 5.5);
         assert!(dist(p, g.target_pos(other)) >= 3.2);
         assert!(dist(p, rival) >= dist(g.target_pos(medic), rival) - 0.3);
         g.bot_mut(medic).pos = p;
-        assert_eq!(g.bot_support_goal(medic, Some(rival)), None);
+        assert_eq!(g.bot_support_goal(medic, patient, Some(rival)), None);
         // A healthy team does not cause the healer to crowd the tank again.
         g.bot_mut(patient).hp = g.bot(patient).hp_max;
         g.bot_mut(medic).pos = Vec3::ZERO;
-        assert_eq!(g.bot_support_goal(medic, None), None);
+        assert_eq!(g.bot_support_goal(medic, patient, None), None);
     }
 
     #[test]
@@ -866,7 +959,7 @@ mod tests {
         let medic = add_bot(&mut g, "hortela", true, Vec3::ZERO);
         let patient = add_bot(&mut g, "coco", true, Vec3::Z * 16.);
         g.bot_mut(patient).hp *= 0.20;
-        assert!(g.bot_support_goal(medic, None).is_some());
+        assert!(g.bot_support_goal(medic, patient, None).is_some());
         g.world.obstacles.push(Obstacle {
             x: 0.,
             z: 8.,
@@ -876,7 +969,7 @@ mod tests {
             base: 0.,
             shape: 0,
         });
-        assert_eq!(g.bot_support_goal(medic, None), None);
+        assert_eq!(g.bot_support_goal(medic, patient, None), None);
     }
 
     #[test]

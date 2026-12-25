@@ -2764,7 +2764,7 @@ mod tests {
     #[test]
     fn map_theme_reaches_the_first_active_seconds_of_each_escort_leg_and_first_wave() {
         for mode in [
-            "escolta", "defesa", "equipes", "dominio", "infinito", "colheita",
+            "escolta", "defesa", "equipes", "dominio", "infinito",
         ] {
             let mut game = Game::new(
                 broto_sim::Config {
@@ -2909,7 +2909,8 @@ mod tests {
     fn music_restarts_from_the_opening_after_restart_even_from_pause() {
         for closing in [false, true] {
             let mut game = audio_game(vec![]);
-            game.mode = "colheita".into();
+            game.mode = "equipes".into();
+            game.mission.goal_score = 40;
             game.mission.remaining = 70.;
             let mut m = Mixer::new(48000, 2);
             m.set_stage(Stage::Play);
@@ -3053,7 +3054,7 @@ mod tests {
     #[test]
     fn music_sustains_match_point_but_releases_regular_wave_accents() {
         for (mode, goal, lead) in [
-            ("equipes", 25, 22),
+            ("equipes", 40, 37),
             ("dominio", 150, 135),
             ("infinito", 0, 0),
             ("defesa", 0, 0),

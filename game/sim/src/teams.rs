@@ -128,11 +128,11 @@ impl Enemy {
     }
 }
 impl Game {
-    // A real LAN match uses the selected tactical level. In PvP both
-    // teams have a human and their AI receives identical tactics.
+    // Custom rosters and opposing humans give both squads identical
+    // combat stats and tactics. Legacy duos retain cooperative assistance.
     pub(crate) fn rival_level(&self, ally: bool) -> usize {
-        if self.teams && self.partner_id.is_some() {
-            if !ally || self.rival_players() {
+        if self.teams && (self.party_bots || self.partner_id.is_some()) {
+            if !ally || self.symmetric_bots() {
                 self.config.difficulty
             } else {
                 0
@@ -144,10 +144,15 @@ impl Game {
         }
     }
 
+    pub(crate) fn team_bot_hp(&self, hero: &Hero, ally: bool) -> f32 {
+        let scale = if ally && !self.symmetric_bots() { 1. } else { self.d.hp };
+        (hero.hp * 1.22 * scale).round()
+    }
+
     pub(crate) fn squad_member(&mut self, hero: &'static Hero, ally: bool, n: usize) -> Enemy {
         let plant = if ally { !self.undead } else { self.undead };
         let (range, damage, cadence) = class(&hero.id);
-        let hp = (hero.hp * 1.22 * if ally { 1. } else { self.d.hp }).round();
+        let hp = self.team_bot_hp(hero, ally);
         let d = EnemyDef {
             id: hero.id.clone(),
             name: hero.name.clone(),
@@ -190,9 +195,9 @@ impl Game {
     }
     pub(crate) fn init_teams(&mut self, guest: Option<&str>) {
         let m = &mut self.mission;
-        m.limit = if self.mode == "equipes" { 240. } else { 0. };
+        m.limit = if self.mode == "equipes" { 300. } else { 0. };
         m.remaining = m.limit;
-        m.goal_score = if self.mode == "equipes" { 25 } else { 150 };
+        m.goal_score = if self.mode == "equipes" { 40 } else { 150 };
         m.tick = 1.;
         if self.mode == "dominio" {
             m.zones = self
@@ -631,7 +636,7 @@ impl Game {
         // Both LAN players receive the same difficulty-dependent capture
         // weight. Exhibitions retain their original assist; on Hard a lone
         // player and a lone bot each take four seconds.
-        let level = if self.partner_id.is_some() {
+        let level = if self.party_bots || self.partner_id.is_some() {
             self.config.difficulty
         } else {
             self.solo_team_level.unwrap_or(0)
@@ -647,7 +652,7 @@ impl Game {
                     .zip(side)
                     .filter(|(in_zone, _)| **in_zone)
                     .map(|(_, z)| {
-                        if Some(z.id) == self.partner_id {
+                        if self.is_human_id(z.id) {
                             player_weight
                         } else {
                             1.
@@ -871,8 +876,8 @@ impl Game {
         let screened = |p: Vec3, foe: Vec3| {
             !line_of_sight(
                 &self.world.obstacles,
-                p + Vec3::Y * z.d.height * 0.68,
-                foe + Vec3::Y * 1.25,
+                p + (Self::observer_eye(&z) - z.pos),
+                foe + Vec3::Y * 1.6,
             )
         };
         let already_screened = observed.is_none()
@@ -1013,7 +1018,7 @@ impl Game {
                 && goal.is_some_and(|p| dist(p, z.pos) < 4.5);
             let contact = melee(&z.kind).is_some();
             let assist = match (focus, partner) {
-                (Focus::Aid, Some(_)) => self.bot_support_goal(target, threat),
+                (Focus::Aid, Some(mate)) => self.bot_support_goal(target, mate, threat),
                 (Focus::Screen, Some(mate))
                     if !guard
                         && !open_lane
@@ -1325,13 +1330,31 @@ impl Game {
         let from = self.team_muzzle(z, pos, aim);
         match foe {
             Target::Defense(id) => self.defense_clear(from, id),
+            _ if targeting::projectile_weapon(&z.kind) => {
+                let radius = targeting::projectile_spec(&z.kind).size;
+                visible_segment(&self.world.obstacles, from, aim, radius * 0.55)
+            }
             _ => visible_segment(&self.world.obstacles, from, aim, 0.025),
         }
+    }
+    pub(crate) fn team_firing_point(&self, z: &Enemy, pos: Vec3, foe: Target) -> Option<Vec3> {
+        if melee(&z.kind).is_some() {
+            let from = pos + (z.center() - z.pos);
+            let body = self.target_body(foe);
+            return self.melee_path_clear(from, foe, body).then_some(body);
+        }
+        let aim = self.team_aim(z, pos, foe);
+        if self.team_shot_clear(z, pos, foe, aim) {
+            return Some(aim);
+        }
+        // Keep the same lead. Only change elevation before committing to a shot.
+        let head = aim + (self.target_eye(foe)? - self.target_body(foe));
+        self.team_shot_clear(z, pos, foe, head).then_some(head)
     }
     // Preferred distance drives movement. Under fire a gunner can also
     // answer a *visible* attacker across the street, at its real falloff.
     // A sound or an impact alone never supplies a firing target.
-    fn firing_reach(&self, z: &Enemy, foe: Target) -> f32 {
+    pub(crate) fn firing_reach(&self, z: &Enemy, foe: Target) -> f32 {
         let normal = z.d.range;
         if normal < 12.
             || melee(&z.kind).is_some()
@@ -1364,8 +1387,8 @@ impl Game {
         if dist(z.pos, self.target_pos(foe)) > self.firing_reach(z, foe) {
             return false;
         }
-        let aim = self.team_aim(z, z.pos, foe);
-        self.team_shot_clear(z, z.pos, foe, aim) && !self.friendly_in_lane(z, z.pos, aim)
+        self.team_firing_point(z, z.pos, foe)
+            .is_some_and(|aim| !self.friendly_in_lane(z, z.pos, aim))
     }
     // A gunner can return fire until the muzzle passes behind the wall.
     // The destination is supposed to be out of sight of the pursuer.
@@ -1471,7 +1494,7 @@ impl Game {
     ) {
         let style = match z.kind.as_str() {
             "pimenta" => "fire",
-            "orquidea" => z.kind.as_str(),
+            "bambu" | "orquidea" => z.kind.as_str(),
             "maquinista" if z.form == 1 => "sniper",
             "maquinista" => "scatter",
             "arqueiro" => "arrow",
@@ -1791,20 +1814,19 @@ impl Game {
             } else {
                 self.bot(victim).d.radius
             };
-            let body = self.target_body(victim);
-            let offset = body - eye;
-            let gap = offset.length();
-            if gap < 0.01
-                || gap > reach
-                || offset.dot(dir) / gap < (HALF_ANGLE + (radius / gap).min(1.)).cos()
-                || !visible_segment(&self.world.obstacles, eye, body, 0.015)
-            {
+            let Some(point) = self.exposed_part(victim, |point| {
+                let offset = point - eye;
+                let gap = offset.length();
+                (0.01..=reach).contains(&gap)
+                    && offset.dot(dir) / gap >= (HALF_ANGLE + (radius / gap).min(1.)).cos()
+                    && visible_segment(&self.world.obstacles, eye, point, 0.015)
+            }) else {
                 continue;
-            }
+            };
             self.weapon_damage(
                 actor,
                 victim,
-                damage * ballistics::falloff("pimenta", gap),
+                damage * ballistics::falloff("pimenta", point.distance(eye)),
                 eye,
             );
         }
@@ -1823,8 +1845,8 @@ impl Game {
         {
             return;
         }
-        if self.is_partner(foe) && !self.guest_phase() {
-            self.harm_partner(damage, pos, false);
+        if self.is_partner(foe) {
+            self.harm_partner(foe, damage, pos, false);
             return;
         }
         match foe {
@@ -1836,7 +1858,7 @@ impl Game {
                 if self.sheltered(self.allies[i].pos, true) {
                     return;
                 }
-                let scale = if self.rival_players() {
+                let scale = if self.symmetric_bots() {
                     1.
                 } else {
                     self.d.damage.max(1.)
@@ -1992,9 +2014,19 @@ impl Game {
                     let vec = flat(threat - z.pos).normalize_or_zero();
                     let side = Vec3::new(vec.z, 0., -vec.x);
                     let dodge = (self.time * 1.28 + z.phase).sin();
-                    let travel = side * dodge.signum() * 1.25;
-                    if dodge.abs() > 0.35 && self.world.can_stand(z.pos + travel, z.d.radius) {
-                        delta += side * dodge * 0.7;
+                    // At firing distance the normal sway pauses on every
+                    // reversal. Under fire keep stepping, using the free
+                    // shoulder when a wall blocks the preferred side.
+                    let pressed = self.time - z.damage_at < 1. && gap <= stop;
+                    let step = side * dodge.signum();
+                    if pressed || dodge.abs() > 0.35 {
+                        let open = |dir| self.world.can_stand(z.pos + dir * 1.25, z.d.radius);
+                        if open(step) {
+                            let effort = if pressed { dodge.abs().max(0.6) } else { dodge.abs() };
+                            delta += step * effort * 0.7;
+                        } else if pressed && open(-step) {
+                            delta -= step * 0.48;
+                        }
                     }
                     if dist(z.pos, threat) < stop * 0.56 && !role_front(&z.kind) {
                         delta -= vec * 0.85;
@@ -2147,7 +2179,7 @@ impl Game {
                 * self.approach_pace(&z)
                 * boost
                 * (if z.slow > 0. { 0.49 } else { 1. })
-                * (if z.ally && !self.rival_players() {
+                * (if z.ally && !self.symmetric_bots() {
                     1.
                 } else {
                     self.d.speed
@@ -2168,26 +2200,27 @@ impl Game {
             dt,
         );
         let new_pos = self.bot(target).pos;
-        if self.sheltered(new_pos, z.ally) || self.artifacts_hold_fire(target) {
+        if z.wind > 0.
+            || z.cd > 0.
+            || self.sheltered(new_pos, z.ally)
+            || self.artifacts_hold_fire(target)
+        {
             return;
         }
         let aim = prop.map(|(who,_)| who).or(aim);
-        let last_aim = aim.map(|a| {
+        let last_aim = aim.and_then(|a| {
             if let Some((_, point)) = prop {
-                point
+                self.team_shot_clear(&z, new_pos, a, point).then_some(point)
             } else if aid.is_some() {
-                self.target_body(a)
+                Some(self.target_body(a))
             } else {
-                self.team_aim(&z, new_pos, a)
+                self.team_firing_point(&z, new_pos, a)
             }
         });
         let blocked = aim.zip(last_aim).is_some_and(|(foe, point)| {
-            z.cd <= 0.
-                && z.wind <= 0.
-                && self.target_friendly(foe) != z.ally
+            self.target_friendly(foe) != z.ally
                 && melee(&z.kind).is_none()
-                && (self.friendly_in_lane(&z, new_pos, point)
-                    || !self.team_shot_clear(&z, new_pos, foe, point))
+                && self.friendly_in_lane(&z, new_pos, point)
         });
         {
             let bot = self.bot_mut(target);
@@ -2453,6 +2486,41 @@ impl Game {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn battle_ends_at_forty_eliminations_or_five_minutes() {
+        let battle = || {
+            Game::new(
+                Config {
+                    mode: "equipes".into(),
+                    ..Default::default()
+                },
+                13,
+            )
+        };
+        let mut g = battle();
+        assert_eq!(g.mission.remaining, 300.);
+        for _ in 0..39 {
+            g.elimination(true);
+        }
+        assert!(g.over.is_none());
+        g.elimination(true);
+        assert!(g.over.unwrap().won);
+
+        let mut g = battle();
+        g.elimination(false);
+        g.mission.remaining = 0.01;
+        g.update_teams(0.01);
+        assert!(!g.over.unwrap().won);
+
+        let mut g = battle();
+        g.mission.remaining = 0.01;
+        g.update_teams(0.01);
+        assert!(g.mission.overtime && g.over.is_none());
+        g.elimination(true);
+        g.update_teams(0.01);
+        assert!(g.over.unwrap().won);
+    }
 
     #[test]
     fn team_tracers_distinguish_two_gunners_of_the_same_class() {
@@ -3786,6 +3854,147 @@ mod tests {
         z.ability = 10.;
         z.cd = 0.;
         g
+    }
+
+    #[test]
+    fn low_cover_cone_gunners_aim_at_the_exposed_part_and_deal_damage() {
+        let actor = Target::Enemy(0);
+        for kind in ["pimenta", "roqueiro"] {
+            let mut g = pressure_bot(kind, 10.);
+            let z = &mut g.enemies[0];
+            z.hero = data().fighters.iter().find(|h| h.id == kind).or(z.hero);
+            z.d.height = 1.94;
+            g.world.obstacles.push(Obstacle {
+                x: 0.,
+                z: 8.,
+                w: 2.,
+                d: 0.4,
+                base: 0.,
+                h: 1.35,
+                shape: 0,
+            });
+            let body = g.target_body(Target::Player);
+            assert!(!g.team_shot_clear(g.bot(actor), Vec3::ZERO, Target::Player, body));
+            g.move_bot(actor, 1. / 60.);
+            assert!(g.bot(actor).wind > 0., "{kind}");
+            assert_eq!(g.bot(actor).last_aim, g.eye());
+            let hp = g.player.hp;
+            g.fire_bot(actor);
+            assert!(g.player.hp < hp, "{kind} failed to hit the exposed head");
+        }
+    }
+
+    #[test]
+    fn low_cover_does_not_pin_a_gunner_returning_distant_fire() {
+        let mut g = pressure_bot("abacaxi", 26.);
+        g.world.walkable.clear();
+        g.world.obstacles.push(Obstacle {
+            x: 0.,
+            z: 2.,
+            w: 1.6,
+            d: 0.9,
+            base: 0.,
+            h: 1.48,
+            shape: 0,
+        });
+        let foe = Target::Player;
+        let z = &mut g.enemies[0];
+        z.d.height = 1.96;
+        z.awareness.incoming = Some((Vec3::Z * 18., g.time));
+        let z = &g.enemies[0];
+        assert!(g.sees(z, foe, COMBAT_VISION_RANGE));
+        assert!(z.d.range < 26. && g.firing_reach(z, foe) >= 26.);
+        assert!(g.team_firing_point(z, z.pos, foe).is_none());
+        let mut quiet = z.clone();
+        quiet.awareness.incoming = None;
+        assert!(g
+            .combat_spacing(&quiet, &quiet.awareness, Some(foe))
+            .is_none());
+        let mut memory = z.awareness.clone();
+        memory.has_visual = false;
+        assert!(g.combat_spacing(z, &memory, None).is_none());
+
+        // An earlier flank may still clear the bale, but the attacker has
+        // moved beyond the actual weapon limit from that destination.
+        let mut moving = z.clone();
+        let old = Vec3::new(6.5, 0., -4.);
+        moving.plan = Some(old);
+        moving.tactic = Tactic::Flank;
+        moving.tactic_until = g.time + 1.;
+        assert!(dist(old, g.player.pos) > g.firing_reach(z, foe));
+        assert!(g.team_firing_point(z, old, foe).is_some());
+        let (order, flank) = g
+            .combat_spacing(&moving, &moving.awareness, Some(foe))
+            .unwrap();
+        assert_eq!(order, Tactic::Flank);
+        assert!(g.world.walk_segment(z.pos, flank, z.d.radius, z.d.height));
+        assert!(dist(flank, g.player.pos) <= g.firing_reach(z, foe));
+        assert!(g.team_firing_point(z, flank, foe).is_some());
+
+        let actor = Target::Enemy(0);
+        g.decide_bot(actor);
+        assert_eq!(g.bot(actor).tactic, Tactic::Flank);
+        for tick in 0..85 {
+            g.time += 1. / 60.;
+            if tick % 9 == 8 {
+                g.decide_bot(actor);
+            }
+            g.move_bot(actor, 1. / 60.);
+            if g.bot(actor).wind > 0. {
+                break;
+            }
+        }
+        let z = g.bot(actor);
+        assert!(
+            z.pos.x.abs() > 0.8 && z.wind > 0.,
+            "{:?} at {:?}",
+            z.tactic,
+            z.pos
+        );
+        assert_eq!(z.shot_target, Some(foe));
+        assert!(g.team_engagement_lane(z, foe));
+        g.fire_bot(actor);
+        assert!(g.bot(actor).attack > 0.);
+    }
+
+    #[test]
+    fn low_cover_blocks_the_hammer_until_the_bot_reaches_a_clear_flank() {
+        let mut g = pressure_bot("ferreiro", 3.3);
+        let actor = Target::Enemy(0);
+        let foe = Target::Player;
+        let z = &mut g.enemies[0];
+        z.hero = data().fighters.iter().find(|h| h.id == z.kind);
+        z.d.height = 1.97;
+        g.world.walkable.clear();
+        g.world.obstacles.push(Obstacle {
+            x: 0.,
+            z: 1.65,
+            w: 1.4,
+            d: 0.4,
+            base: 0.,
+            h: 1.35,
+            shape: 0,
+        });
+        let hp = g.player.hp;
+        assert!(g.sees(g.bot(actor), foe, 5.));
+        g.move_bot(actor, 1. / 60.);
+        assert_eq!(g.bot(actor).wind, 0.);
+        g.fire_bot(actor);
+        assert_eq!(g.player.hp, hp);
+        g.decide_bot(actor);
+        let z = g.bot(actor);
+        assert_eq!(z.tactic, Tactic::Flank);
+        assert!(g.team_firing_point(z, z.plan.unwrap(), foe).is_some());
+        for _ in 0..100 {
+            g.time += 1. / 60.;
+            g.move_bot(actor, 1. / 60.);
+            if g.bot(actor).wind > 0. {
+                break;
+            }
+        }
+        assert!(g.bot(actor).pos.x.abs() > 0.7 && g.bot(actor).wind > 0.);
+        g.fire_bot(actor);
+        assert!(g.player.hp < hp);
     }
 
     #[test]
@@ -5149,6 +5358,29 @@ mod tests {
         assert_eq!(bot.target, None);
         assert_eq!(bot.tactic, Tactic::Retreat);
         assert_eq!(bot.plan, Some(goal));
+    }
+
+    #[test]
+    fn gunner_under_fire_uses_the_open_side_of_a_wall_between_dodges() {
+        let mut g = pressure_bot("abacaxi", 11.);
+        let actor = Target::Enemy(0);
+        g.world.obstacles.push(Obstacle {
+            x: 1.25,
+            z: 0.,
+            w: 0.5,
+            d: 2.,
+            base: 0.,
+            h: 3.,
+            shape: 0,
+        });
+        let now = g.time;
+        let z = g.bot_mut(actor);
+        z.phase = 0.1 - now * 1.28;
+        z.damage_at = now;
+        g.move_bot(actor, 1. / 45.);
+        let z = g.bot(actor);
+        assert!(z.velocity.x < 0. && z.wind > 0.);
+        assert_eq!(z.shot_target, Some(Target::Player));
     }
 
     #[test]

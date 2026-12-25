@@ -215,51 +215,63 @@ function maracujaActor(m,p) {
     },.07,1.6);
   }
 }
-function maracujaBud(m,p){
-  fpsStem(m,p,.074);
-  const cy=.04, radius=t=>.059+.076*Math.sin(PI*t)**.58;
-  function cut(t,a){
-    const patch=THREE.MathUtils.smoothstep(Math.cos(a*4+.72),.09,.73);
-    const length=THREE.MathUtils.smoothstep(t,.12,.26)*(1-THREE.MathUtils.smoothstep(t,.85,.98));
-    return patch*length;
+// Actors face +Z and the player looks down -Z. Keep the yellow fruit on
+// the plant's own right, mirroring X exactly once between cameras.
+function twinBuds(id) {
+  const root=new THREE.Group();
+  root.name='fps';
+  let muzzle;
+  for(const side of [-1,1]){
+    const m=new Model(),p=palettes[id];
+    const end=buds[id](m,p,side);
+    m.finish();
+    m.root.name=side<0?'pod-a':'pod-b';
+    const tip=new THREE.Object3D();
+    tip.name=side<0?'tip-a':'tip-b';
+    tip.position.set(...end);m.root.add(tip);
+    if(side<0)muzzle=tip;
+    plantFuel(m.root,id,p,end);
+    root.add(m.root);
   }
-  weaponSurface(m,56,72,(t,a)=>{
-    const r=radius(t)-.040*cut(t,a)+.0026*Math.sin(a*12+t*5)*Math.sin(PI*t);
-    return weaponPolar(a,r,cy,.135-.455*t);
-  },(t,a)=>{
-    const exposed=cut(t,a),edge=4*exposed*(1-exposed);
-    const freckle=Math.pow(.5+.5*Math.cos(a*27+t*12)*Math.sin(t*51-a*8),7);
-    const ripe=color('#bc6e29').lerp(color('#ffd252'),.32+.39*Math.sin(PI*t)+.13*Math.cos(a*4))
-      .lerp(color('#98565c'),.48*Math.pow(.5+.5*Math.cos(a+2),4)*(1-t));
-    return ripe.lerp(color('#fff1bf'),edge*.94).lerp(color('#ac6924'),exposed*.82)
-      .multiplyScalar(1-.26*freckle*(1-exposed));
-  },false,0);
-  for(let i=0;i<4;i++){
-    const angle=(2*PI*i-.72)/4;
-    for(let j=0;j<6;j++)for(const side of [-1,1]){
-      const t=.28+j*.099+.022*side,a=angle+side*.15+.028*Math.sin(j*4+i);
-      const r=radius(t)-.040*cut(t,a);
-      const center=weaponPolar(a,r+.002,cy,.135-.455*t);
-      // The black seed sits inside an amber, glistening juice sac.
-      weaponBerry(m,center,[.021,.017,.023],a,['#c97912','#ffd351','#8c4b18'],.035,true);
-      const seed=weaponPolar(a,r+.015,cy,.135-.455*t-.004);
-      weaponBerry(m,seed,[.010,.0045,.015],a,['#4a3230','#9d6338','#241f24']);
-    }
+  return {root,muzzle};
+}
+
+function budArm(m,side,green){
+  const c=green?['#22624a','#4a9645','#86b34c']:['#714687','#ab7eca','#dab0dd'];
+  const s=budSection;
+  budLoft(m,[s(.432,.053,.064,-.446,c[0],-side*.111),
+    s(.345,.058,.074,-.205,c[1],-side*.066),s(.248,.054,.062,-.064,c[1],-side*.023),
+    s(.175,.049,.05,-.014,c[2]),s(.090,.044,.048,.006,c[0])],
+    (a,t,z,paint)=>{
+      const rib=(.5+.5*Math.cos(a*7+.4*t))**4;
+      paint.multiplyScalar(.92+.18*rib+.038*Math.sin(36*a+t*3));
+      return {radius:1+.043*rib};
+    },60,9);
+}
+function maracujaBud(m,p,side){
+  budArm(m,side,true);
+  const s=budSection, violet=side>0;
+  const base=violet?'#9f63b7':'#f5b436', lit=violet?'#d39bd3':'#ffe471';
+  const shade=color(violet?'#602e72':'#ac511a');
+  // Rounded passionfruit with a speckled skin and small, cupped sepals.
+  budLoft(m,[s(.149,.039,.035,-.01,'#80a647'),s(.118,.085,.086,.008,base),
+    s(.061,.122,.13,.019,base),s(-.033,.14,.156,.029,base),
+    s(-.126,.13,.145,.037,lit),s(-.207,.09,.097,.042,base),
+    s(-.24,.042,.044,.042,'#99b24f')], (a,t,z,paint)=>{
+      const freckle=Math.pow(.5+.5*Math.cos(a*39+t*18)*Math.sin(t*78-a*13),7);
+      const lobe=.5+.5*Math.cos(6*a+t*.3);
+      paint.lerp(shade,.32*freckle+.105*lobe*lobe+.15*(1-t)**3)
+        .multiplyScalar(1+.052*Math.sin(a*12+t*.44));
+      return {radius:1+.013*lobe-.018*freckle};
+    },92,9);
+  for(let i=0;i<5;i++){
+    budBlade(m,i*PI*.4+.24,.02,[[.154,.032,.004],[.116,.098,.045],
+      [.078,.126,.041],[.026,.157,.024],[-.036,.174,.001]],
+      {base:'#6b9e39',edge:'#abd45b',root:'#25603c',vein:'#cade81',back:'#437a46',
+       texture:'leaf',compact:true,thick:.005,cup:.009});
   }
-  for(let i=0;i<10;i++){
-    const a=i*PI/5,root=weaponPolar(a,.074,cy,-.248),end=weaponPolar(a,.155,cy,-.388);
-    anchored(m,'weapon-petal',root,end,b=>{
-      weaponPetal(b,a,cy,-.248,-.389,.073,.155,.039,.039,['#e1c3da','#fff0d5','#aa7eb5']);
-      for(const k of [-1,1]){
-        const r0=.09,r1=.165,r2=.125,ang=a+k*.11;
-        weaponFiber(b,[weaponPolar(ang,r0,cy,-.280),weaponPolar(ang,r1,cy,-.371),
-          weaponPolar(ang,r1+.006,cy,-.398),weaponPolar(ang,r2,cy,-.432)],
-          [.007,.010,.006,.002],k>0?'#733aa2':'#b07ade');
-      }
-    });
-  }
-  socket(m,0,.04,-.433,.053,'#c2c668','#685181');
-  return [0,.04,-.479];
+  budThroat(m,0,.042,-.273,.053,'#618c4b','#e8dc92','#614033',6);
+  return [0,.042,-.273];
 }
 
 function palmFrond(m,p,a,b,width,arch=.22){
@@ -876,76 +888,11 @@ function cornHusk(m,a,length,width,tint){
   const start=[Math.sin(a)*.086,.032+Math.cos(a)*.086,.146],end=point(1,0);
   anchored(m,'corn-husk',start,end,b=>huskSurface(b,point,tint));
 }
-// A fluted stalk wrapped by the sheath, with a soft irregular joint.
-// One continuous mesh per part keeps the veins flush during recoil.
-function cornStalk(m, collar) {
-  const n=collar?36:42, sides=80;
-  const points=collar ? [[0,.032,.188],[0,.032,.158],[0,.032,.117],[0,.032,.084]]
-                       : [[.15,-.25,.235],[.113,-.138,.19],[.059,-.047,.161],[0,.032,.116]];
-  const line=new THREE.CatmullRomCurve3(points.map(p=>V(...p)));
-  const frames=line.computeFrenetFrames(n,false);
-  const radius=collar ? [.010,.060,.090,.112,.123,.135,.133,.123] : [.051,.056,.059,.060,.061,.056,.051,.050];
-  const positions=[],colors=[],indices=[];
-  const base=color(collar?'#266739':'#246139'), lit=color(collar?'#7cba36':'#65a83b');
-  for(let i=0;i<=n;i++){
-    const t=i/n, p=line.getPointAt(t);
-    const k=t*(radius.length-1), j=Math.min(radius.length-2,Math.floor(k));
-    const r=THREE.MathUtils.lerp(radius[j],radius[j+1],k-j);
-    for(let l=0;l<sides;l++){
-      const a=l*2*PI/sides, bend=a+(collar?.25:-.28)*t;
-      const vein=Math.pow(.5+.5*Math.cos(10*bend),5);
-      const rib=Math.pow(.5+.5*Math.cos(5*bend),2);
-      const seam=t-(collar?.72:.46)-.039*Math.cos(a+.40)-.018*Math.sin(3*a);
-      const ridge=Math.exp(-Math.pow(seam/(collar?.086:.042),2));
-      const lineShade=Math.exp(-Math.pow((seam+.083)/.046,2));
-      const lip=.5+.5*Math.sin(5*a-.91*t);
-      const channel=Math.pow(1-lip,7);
-      const fold=collar?channel*Math.sin(PI*t):.25*channel;
-      const rr=r*(.971+.041*rib+.023*vein+.089*ridge-.078*fold);
-      const q=p.clone().addScaledVector(frames.normals[i],rr*Math.cos(a))
-        .addScaledVector(frames.binormals[i],rr*Math.sin(a));
-      positions.push(...q.toArray());
-      const c=base.clone().lerp(lit,.12+.27*t+.09*rib+.09*vein+.04*Math.sin(a*21+t*2));
-      c.lerp(color('#c8e675'),(.42+.10*rib)*ridge+.13*vein+.08*lip);
-      c.multiplyScalar((.89+.09*Math.sin(PI*t)-.34*lineShade-.32*fold)*(collar && t>.8?1.16-.31*t:1));
-      colors.push(c.r,c.g,c.b);
-      if(i<n) {
-        const k=i*sides+l,h=i*sides+(l+1)%sides;
-        indices.push(k,h,k+sides,h,h+sides,k+sides);
-      }
-    }
-  }
-  for(const end of [0,n]){
-    const center=positions.length/3, first=end*sides;
-    positions.push(...line.getPointAt(end/n).toArray());
-    colors.push(base.r,base.g,base.b);
-    for(let l=0;l<sides;l++){
-      const a=first+l,b=first+(l+1)%sides;
-      if(end===0)indices.push(center,b,a);else indices.push(center,a,b);
-    }
-  }
-  const g=new THREE.BufferGeometry();
-  g.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));
-  g.setAttribute('color',new THREE.Float32BufferAttribute(colors,3));
-  g.setAttribute('uv',new THREE.Float32BufferAttribute(new Float32Array(2*positions.length/3),2));
-  g.setIndex(indices); g.computeVertexNormals(); g.userData.surface=1;
-  m.add(g,'#ffffff',V(0,0,0),V(1,1,1),quat(),'skin'); g.dispose();
-}
 function popcornBud(m,p){
-  anchored(m,'weapon-stock',[0,0,0],[0,0,.2],b=>cornStalk(b,false));
   growth(m,[[0,.032,.117],[0,.032,-.072],[0,.032,-.27]],
     [.097,.112,.095],'#c77b24','matte',0,true);
   cobKernels(m);
-  cornStalk(m,true);
-  // The fixed calyx grows in the gaps between the four moving husks.
-  // Keep the side tips narrow and put the broadest sepal on the open top.
-  for(const [angle,width,z] of [[0,.064,.012],[-1.775,.021,.041],[1.775,.021,.059],[PI,.024,.066]]){
-    budBlade(m,angle,.032,[[.186,.022,.002],[.184,.056,width*.34],[.169,.095,width*.68],
-      [.145,.137,width*.92],[.113,.156,width],[.113+(z-.113)*.46,.164,width*.67],[z,.171,.0003]],{
-      base:angle===0?'#6aa736':'#459542',edge:'#b3dc63',vein:'#e4ee93',root:'#285436',back:'#347a40',
-      fixed:true,texture:'husk',thick:.0028,relief:.0048,cup:-.009,surface:1
-    });
-  }
+  fpsStem(m,p);
   for(const s of [-1,1]){
     cornHusk(m,s*1.12,s<0?.328:.284,.56,s<0?'#378642':'#58a63d');
     cornHusk(m,s*2.45,s<0?.39:.364,.61,'#398844');

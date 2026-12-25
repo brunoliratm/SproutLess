@@ -704,7 +704,7 @@ fn probe_archetypes(map: &str, hero: &str, seed: u64) {
         "sucata",
         "faroleiro",
     ] {
-        let mut g = Game::new(config(map, hero, "colheita"), seed);
+        let mut g = Game::new(config(map, hero, "infinito"), seed);
         g.enemies.clear();
         g.bullets.clear();
         g.fields.clear();

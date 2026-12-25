@@ -10,8 +10,10 @@ fn duel(plant: &str, zombie: &str, gap: f32) -> Game {
         plant: "pitaya".into(),
         ..Default::default()
     };
-    let mut g = (1..=1024)
-        .map(|seed| Game::new(cfg.clone(), seed))
+    // Consecutive small seeds sample only a few of the opening team plans.
+    // Spread them out so both support styles can appear in these duels.
+    let mut g = (1u32..=1024)
+        .map(|seed| Game::new(cfg.clone(), seed.wrapping_mul(0x9e37_79b9).into()))
         .find(|g| {
             g.allies.iter().any(|z| z.kind == plant) && g.enemies.iter().any(|z| z.kind == zombie)
         })

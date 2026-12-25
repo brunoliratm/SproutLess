@@ -128,7 +128,7 @@ fn accented(kind: Kind, id: &str, name: &str) -> bool {
             "apicultor" => matches!(name, "hive-chamber" | "hive-lid"),
             "medico" => matches!(name, "injector-left" | "injector-right" | "body"),
             "cartografo" => matches!(name, "compass-needle" | "body"),
-            "ninja" => name == "escultura",
+            "ninja" => matches!(name, "escultura" | "knife-left"),
             _ => false,
         },
         Kind::Zombie => match id {

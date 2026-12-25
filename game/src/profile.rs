@@ -169,6 +169,17 @@ pub fn world(config: &Config) -> &'static Map {
 pub fn undead(c: &Config) -> bool {
     side_choice(c) && c.side == "zombie"
 }
+/// Team bots are always on Hard. Keep the chosen wave level in the profile.
+pub fn match_config(selected: &Config) -> Config {
+    let mut c = selected.clone();
+    if mode(&c).teams {
+        c.difficulty = 2;
+    }
+    if !side_choice(&c) {
+        c.side = "plant".into();
+    }
+    c
+}
 pub fn side_choice(c: &Config) -> bool {
     mode(c).teams || c.mode == "treino"
 }
@@ -210,8 +221,10 @@ impl Profile {
         #[cfg(not(target_arch = "wasm32"))]
         {
             let catalog = data();
-            self.plants.retain(|id| catalog.plants.iter().any(|h| &h.id == id));
-            self.per_mode.retain(|id| catalog.modes.iter().any(|m| &m.id == id));
+            self.plants
+                .retain(|id| catalog.plants.iter().any(|h| &h.id == id));
+            self.per_mode
+                .retain(|id| catalog.modes.iter().any(|m| &m.id == id));
             self.best.retain(|key, _| {
                 let mut parts = key.split('/');
                 matches!((parts.next(), parts.next()), (Some(mode), Some(map)) if catalog.supports(mode, map))
@@ -253,12 +266,15 @@ impl Profile {
     }
     pub fn best(&self) -> Best {
         self.best
-            .get(&key(&self.config))
+            .get(&key(&match_config(&self.config)))
             .cloned()
             .unwrap_or_default()
     }
     pub fn medals(&self) -> Vec<Medal> {
-        let winnable = data().modes.iter().filter(|m| !matches!(m.id.as_str(), "treino" | "infinito"));
+        let winnable = data()
+            .modes
+            .iter()
+            .filter(|m| !matches!(m.id.as_str(), "treino" | "infinito"));
         [
             (
                 "sprout",
@@ -360,9 +376,12 @@ impl Profile {
                 if cfg!(target_arch = "wasm32") {
                     "Vença nos três modos"
                 } else {
-                    "Vença nos cinco modos com final"
+                    "Vença nos quatro modos com final"
                 },
-                winnable.clone().filter(|m| self.per_mode.contains(&m.id)).count() as u32,
+                winnable
+                    .clone()
+                    .filter(|m| self.per_mode.contains(&m.id))
+                    .count() as u32,
                 winnable.count() as u32,
             ),
             ("trophy", "Mão verde", "Vença no Difícil", self.hard, 1),
@@ -579,7 +598,7 @@ mod tests {
         p.per_mode.extend(data().modes.iter().map(|m| m.id.clone()));
         p.validate();
         let medals = p.medals();
-        for (id, total) in [("leaf", 17), ("flag", 5)] {
+        for (id, total) in [("leaf", 17), ("flag", 4)] {
             let medal = medals.iter().find(|m| m.id == id).unwrap();
             assert_eq!((medal.value, medal.total), (total, total));
         }

@@ -43,8 +43,8 @@ fn across(e: &Event, id: u64, pos: Vec3, kind: &str, rival: bool, hidden: bool) 
             // Entry/exit cues mark the ends of stealth. Do not broadcast
             // movement or a Surge from an invisible rival's current location.
             "step" | "jump" | "dash" | "surge" if rival && hidden => return None,
-            "step" | "jump" | "dash" | "power" | "swipe" | "shell" | "pressure"
-            | "dig" | "emerge" | "surge" | "danger" => {
+            "step" | "jump" | "dash" | "power" | "swipe" | "shell" | "pressure" | "dig"
+            | "emerge" | "surge" | "danger" => {
                 if e.name == "step" {
                     event.name = "npc_step".into();
                 }
@@ -86,51 +86,137 @@ impl Game {
     }
     pub(super) fn relay_frame(&mut self, start: usize) {
         let hidden = self.hidden();
-        let Some(p) = self.partner.as_mut() else {
-            return;
-        };
-        let id = self.partner_id.unwrap();
-        let rival = matches!(p.slot, Target::Enemy(_));
-        let from = if start <= self.events.len() { start } else { 0 };
-        p.events.extend(
-            self.events[from..]
-                .iter()
-                .filter_map(|e| across(e, id, self.player.pos, &self.hero.id, rival, hidden)),
-        );
-        self.events.append(&mut p.to_host);
-        // Limit stale flashes if a machine stops reading snapshots.
-        if p.events.len() > 384 {
-            p.events.drain(..p.events.len() - 384);
+        let end = self.events.len();
+        let from = if start <= end { start } else { 0 };
+        for (i, p) in self.guests.iter_mut().enumerate() {
+            let Some(p) = p else { continue };
+            if p.defender.is_some() {
+                // Only the host watches this game now. Keep world effects
+                // from the bot, discard its private first-person feedback.
+                self.events.append(&mut p.to_host);
+                p.events.clear();
+                continue;
+            }
+            let id = self.guest_ids[i].unwrap();
+            let rival = matches!(p.slot, Target::Enemy(_));
+            p.events.extend(
+                self.events[from..end]
+                    .iter()
+                    .filter_map(|e| across(e, id, self.player.pos, &self.hero.id, rival, hidden)),
+            );
+            // Events forwarded by a guest already went to all other guests.
+            self.events.append(&mut p.to_host);
+            if p.events.len() > 384 {
+                p.events.drain(..p.events.len() - 384);
+            }
         }
     }
 
     pub(in crate::lan) fn with_guest<R>(&mut self, run: impl FnOnce(&mut Self) -> R) -> R {
+        self.with_member(0, run)
+    }
+
+    pub(in crate::lan) fn with_member<R>(
+        &mut self,
+        index: usize,
+        run: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        self.with_view(Some(index), run)
+    }
+
+    // A delayed hit can occur in a different guest's action. Always return
+    // to the host before changing controller, then resume the interrupted view.
+    pub(in crate::lan) fn with_view<R>(
+        &mut self,
+        index: Option<usize>,
+        run: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        let previous = self.active_guest;
+        if index == previous {
+            return run(self);
+        }
         let local = std::mem::take(&mut self.events);
-        self.switch_view();
+        if let Some(i) = previous {
+            self.switch_view(i);
+        }
+        if let Some(i) = index {
+            self.switch_view(i);
+        }
         let output = run(self);
         let mut generated = std::mem::replace(&mut self.events, local);
-        let hidden = self.hidden();
-        let p = self.partner.as_mut().unwrap();
-        let id = self.partner_id.unwrap();
-        let rival = matches!(p.slot, Target::Enemy(_));
-        p.to_host.extend(
-            generated
-                .iter()
-                .filter_map(|e| across(e, id, self.player.pos, &self.hero.id, rival, hidden)),
-        );
-        p.events.append(&mut generated);
-        self.switch_view();
+        if let Some(sender) = index {
+            let hidden = self.hidden();
+            let p = self.guests[sender].as_ref().unwrap();
+            let id = self.guest_ids[sender].unwrap();
+            let rival = matches!(p.slot, Target::Enemy(_));
+            let pos = self.player.pos;
+            let kind = &self.hero.id;
+            for (i, recipient) in self.guests.iter_mut().enumerate() {
+                let Some(recipient) = recipient else { continue };
+                if i == sender {
+                    recipient.to_host.extend(
+                        generated
+                            .iter()
+                            .filter_map(|e| across(e, id, pos, kind, rival, hidden)),
+                    );
+                } else {
+                    let other = self.guest_ids[i].unwrap();
+                    let enemy = matches!(recipient.slot, Target::Enemy(_)) != rival;
+                    // Translate through host IDs. Privacy and team-specific
+                    // sounds are evaluated only once, for the actual recipient.
+                    recipient.events.extend(generated.iter().filter_map(|e| {
+                        let remote = across(e, id, pos, kind, enemy, hidden)?;
+                        across(&remote, other, pos, kind, false, false)
+                    }));
+                }
+            }
+            self.guests[sender]
+                .as_mut()
+                .unwrap()
+                .events
+                .append(&mut generated);
+            self.switch_view(sender);
+        } else if let Some(i) = previous {
+            // The host was hit during a guest action. Queue private host
+            // feedback outside that guest's first-person event stream.
+            let hidden = self.hidden();
+            for (j, p) in self.guests.iter_mut().enumerate() {
+                let Some(p) = p else { continue };
+                let id = self.guest_ids[j].unwrap();
+                let rival = matches!(p.slot, Target::Enemy(_));
+                p.events.extend(
+                    generated.iter().filter_map(|e| {
+                        across(e, id, self.player.pos, &self.hero.id, rival, hidden)
+                    }),
+                );
+            }
+            self.guests[i]
+                .as_mut()
+                .unwrap()
+                .to_host
+                .append(&mut generated);
+        }
+        if let Some(i) = previous {
+            self.switch_view(i);
+        }
         output
     }
 
-    /// Produce a frame in the recipient's perspective. Reading a frame never
-    /// consumes the host's own audiovisual cues or advances gameplay.
     pub fn partner_snapshot(&mut self) -> Result<Vec<u8>, String> {
-        if self.partner.is_none() {
-            return Err("A sala não tem um segundo jogador.".into());
+        self.guest_snapshot(0)
+    }
+
+    /// Produce a frame in the recipient's perspective. Reading a frame never
+    /// consumes another player's audiovisual cues or advances gameplay.
+    pub fn guest_snapshot(&mut self, index: usize) -> Result<Vec<u8>, String> {
+        if self.guest_id(index).is_none() || self.guests[index].is_none() {
+            return Err("A vaga não tem um convidado.".into());
         }
-        self.switch_view();
-        swap(&mut self.events, &mut self.partner.as_mut().unwrap().events);
+        self.switch_view(index);
+        swap(
+            &mut self.events,
+            &mut self.guests[index].as_mut().unwrap().events,
+        );
         let previous = self.mission.close;
         if self.mode == "escolta" {
             self.mission.close = self.player_at_cart();
@@ -140,8 +226,11 @@ impl Game {
         if snapshot.is_ok() {
             self.events.clear();
         }
-        swap(&mut self.events, &mut self.partner.as_mut().unwrap().events);
-        self.switch_view();
+        swap(
+            &mut self.events,
+            &mut self.guests[index].as_mut().unwrap().events,
+        );
+        self.switch_view(index);
         snapshot
     }
 }

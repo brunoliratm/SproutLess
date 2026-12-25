@@ -7,11 +7,6 @@ use super::*;
 const LEFT: &str = "shot-nozzle-left";
 const RIGHT: &str = "shot-nozzle-right";
 const CENTER: &str = "shot-nozzle-center";
-const INJECTOR_LEFT: &str = "npc-injector-left";
-const INJECTOR_RIGHT: &str = "npc-injector-right";
-const COMPASS: &str = "npc-compass-barrel";
-pub(super) const INJECTOR_BORE: Vec3 = Vec3::new(0., 0.07, 0.10);
-
 #[derive(Clone, Copy)]
 struct Outlet {
     parent: usize,
@@ -26,10 +21,6 @@ struct Outlet {
 }
 
 pub(super) fn prepare_world_emitters(model: &mut Model) {
-    if matches!(model.rig.kind, Kind::Zombie) {
-        prepare_held_emitters(model);
-        return;
-    }
     if !matches!(model.rig.kind, Kind::Plant) {
         return;
     }
@@ -121,115 +112,6 @@ pub(super) fn prepare_world_emitters(model: &mut Model) {
         });
         model.parts.push(outlet_mesh(node, mouth));
     }
-}
-
-fn prepare_held_emitters(model: &mut Model) {
-    let (mounts, axis, radius, length, tint, rim): (&[(&str, Vec3)], _, _, _, _, _) =
-        match model.id.as_str() {
-            // On playable medics the guides flank the original syringe.
-            "medico" => (
-                &[
-                    (INJECTOR_LEFT, Vec3::new(-0.056, 0.040, 0.574)),
-                    (INJECTOR_RIGHT, Vec3::new(0.060, 0.040, 0.574)),
-                ],
-                INJECTOR_BORE,
-                0.026,
-                0.19,
-                0x618e8d,
-                0x63f4c6,
-            ),
-            // The compass's bronze housing forms the breech of the guide.
-            "cartografo" => (
-                &[(COMPASS, Vec3::new(-0.018, -0.220, 0.425))],
-                Vec3::Z,
-                0.038,
-                0.15,
-                0xa7854d,
-                0xffd267,
-            ),
-            _ => return,
-        };
-    let parent = model
-        .rig
-        .nodes
-        .iter()
-        .position(|n| n.name == "rightFore")
-        .unwrap();
-    for &(name, tip) in mounts {
-        let node = model.rig.nodes.len();
-        model.rig.nodes.push(Node {
-            name: name.into(),
-            parent: parent as i32,
-            position: tip,
-            data: NodeData {
-                tip: axis,
-                ..Default::default()
-            },
-        });
-        // Hollow, machined cylinders attach behind the emission point. A
-        // recessed dark ring makes the physical bore readable in silhouette.
-        let profile = [
-            (1.12, -1., tint),
-            (1.12, -0.80, tint),
-            (0.91, -0.23, tint),
-            (1., -0.10, rim),
-            (0.89, 0., rim),
-            (0.58, 0., 0x263d45),
-            (0.58, -0.22, 0x263d45),
-        ];
-        const SIDES: usize = 20;
-        let mut vertices = Vec::with_capacity(profile.len() * SIDES);
-        let mut indices = Vec::new();
-        let point = |row: usize, side: usize| {
-            let a = 2. * PI * side as f32 / SIDES as f32;
-            let (r, z, _) = profile[row];
-            Vec3::new(a.cos() * r * radius, a.sin() * r * radius, z * length)
-        };
-        for (row, &(_, _, color)) in profile.iter().enumerate() {
-            let c = linear(color);
-            for k in 0..SIDES {
-                let p = point(row, k);
-                let radial = point(row, (k + 1) % SIDES) - point(row, (k + SIDES - 1) % SIDES);
-                let axial =
-                    point((row + 1).min(profile.len() - 1), k) - point(row.saturating_sub(1), k);
-                let n = radial.cross(axial).normalize_or(Vec3::Z);
-                vertices.push([p.x, p.y, p.z, n.x, n.y, n.z, c.x, c.y, c.z, 0., 0., 0.]);
-                if row + 1 < profile.len() {
-                    let a = (row * SIDES + k) as u32;
-                    let b = (row * SIDES + (k + 1) % SIDES) as u32;
-                    indices.extend([
-                        a,
-                        b,
-                        a + SIDES as u32,
-                        b,
-                        b + SIDES as u32,
-                        a + SIDES as u32,
-                    ]);
-                }
-            }
-        }
-        model.parts.push(Part {
-            vertices,
-            indices,
-            surface: 5,
-            node,
-            surge_root: None,
-            surge_accent: true,
-        });
-    }
-}
-
-pub(super) fn held_emitter_pose(node: &Node, state: &State) -> Option<Mat4> {
-    if !matches!(node.name.as_str(), INJECTOR_LEFT | INJECTOR_RIGHT | COMPASS) {
-        return None;
-    }
-    // The existing horde sculptures have no extra hardware. Show the
-    // attachments only when the character uses its playable ranged action.
-    Some(matrix(
-        node.position,
-        Quat::from_rotation_arc(Vec3::Z, node.data.tip.normalize()),
-        Vec3::splat(if state.ranged { 1. } else { 0.0001 }),
-    ))
 }
 
 fn linear(rgb: u32) -> Vec3 {
@@ -413,13 +295,14 @@ impl Model {
                         both(point("rotor", local))
                     }
                     "hortela" => throat(0., 0.037, -0.477),
-                    "cebola" => throat(0., 0.038, -0.472),
+                    "cebola" | "maracuja" => {
+                        [point("tip-a", Vec3::ZERO), point("tip-b", Vec3::ZERO)]
+                    }
                     "milho" => throat(
                         triple * 0.0511,
                         if triple == 0. { 0.096 } else { 0.0105 },
                         -0.45,
                     ),
-                    "maracuja" => throat(0., 0.04, -0.478),
                     "coco" => throat(0., 0.025, -0.385),
                     "lavanda" => throat(0., 0.04, -0.475),
                     "bananeira" => throat(triple * 0.07221, 0.075, -0.461),
@@ -466,12 +349,20 @@ impl Model {
                 }
             }
             Kind::Zombie => match self.id.as_str() {
-                // The fitted oral cavities on the desktop sculptures are
-                // shallower than the original cartoon mouths.
-                "cuspidor" => both(point("expression-bite", Vec3::new(0., 0., 0.022))),
+                "medico" | "cartografo" if !state.ranged => both(Vec3::ZERO),
+                "cuspidor" | "mergulhador" | "geada" | "apicultor" | "medico" | "cartografo"
+                | "bomba" => {
+                    let weapon = self.grip.as_ref().expect("held weapon");
+                    let frame = globals[weapon.mount];
+                    let muzzle = self.rig.nodes[weapon.mount].data.tip;
+                    if self.id == "medico" {
+                        [-0.058, 0.058].map(|x| frame.transform_point3(muzzle + Vec3::X * x))
+                    } else {
+                        both(frame.transform_point3(muzzle))
+                    }
+                }
                 "morcego" => both(point("expression-bite", Vec3::new(0., 0., 0.014))),
-                "mergulhador" => both(right(-0.003, -0.16, 0.874)),
-                "geada" | "matriarca" => both(right(-0.004, 0.54, 0.224)),
+                "matriarca" => both(right(-0.004, 0.54, 0.224)),
                 "almirante" if state.form >= 1.5 => [-1., 1.].map(|side| {
                     attached(
                         "form-2",
@@ -481,7 +372,6 @@ impl Model {
                     )
                 }),
                 "almirante" => both(right(-0.018, -0.28, 0.642)),
-                "apicultor" => both(right(-0.018, -0.17, 0.523)),
                 "maquinista" if state.form >= 0.5 => both(attached(
                     "form-1",
                     "rightFore",
@@ -499,10 +389,6 @@ impl Model {
                 // The IK solver owns the real arrow tip even after folding
                 // away the held mesh on release.
                 "arqueiro" => both(archer_muzzle.expect("archer arrow tip")),
-                "medico" if state.ranged => {
-                    [INJECTOR_LEFT, INJECTOR_RIGHT].map(|name| point(name, Vec3::ZERO))
-                }
-                "cartografo" if state.ranged => both(point(COMPASS, Vec3::ZERO)),
                 "ilusionista" => both(right(-0.018, 0.28, 0.174)),
                 "faroleiro" if state.form >= 1.5 => both(attached(
                     "form-2",
@@ -520,9 +406,6 @@ impl Model {
                 }),
                 "faroleiro" => both(right(-0.018, -0.28, 0.584)),
                 "roqueiro" => both(point("npc-guitar", Vec3::ZERO)),
-                // The barrel is centred on its own node, so its release
-                // point follows the hand even when the held mesh folds away.
-                "bomba" => both(point("held-keg", Vec3::ZERO)),
                 _ => both(Vec3::ZERO),
             },
         }
@@ -532,6 +415,34 @@ impl Model {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn twin_fruits_keep_the_same_hand_as_the_world_stems() {
+        for id in ["cebola", "maracuja"] {
+            let actor = actor(id);
+            let gun = weapon(id).unwrap();
+            for side in [-1., 1.] {
+                let s = State {
+                    attack_side: side,
+                    ..State::default()
+                };
+                let rest = gun.pose(0., &s);
+                let idx = usize::from(side > 0.);
+                let firing = State {
+                    kick: 1.,
+                    attack: 1.,
+                    ..s
+                };
+                let world = actor.pose(0., &firing);
+                let local = gun.pose(0., &firing);
+                assert_eq!(local.muzzle, local.emitters[idx]);
+                assert_eq!(world.muzzle, world.emitters[idx]);
+                assert!(local.muzzle.x * world.muzzle.x < 0., "{id} {side}");
+                assert!(local.emitters[idx].distance(rest.emitters[idx]) > 0.012);
+                assert!(local.emitters[1 - idx].distance(rest.emitters[1 - idx]) < 0.001);
+            }
+        }
+    }
 
     fn surface_distance(model: &Model, pose: &Pose, socket: Vec3) -> f32 {
         model
@@ -728,7 +639,7 @@ mod tests {
                     );
                     // The arrow is visible only when nocked, and the tip
                     // retains its launch position while the mesh folds away.
-                    if id != "bomba" && (id != "arqueiro" || state.windup > 0.39) {
+                    if id != "arqueiro" || state.windup > 0.39 {
                         let distance = surface_distance(&model, &pose, socket);
                         assert!(
                             distance < 0.075,
@@ -853,20 +764,25 @@ mod tests {
     }
 
     #[test]
-    fn thrown_barrel_origin_is_its_grip_center() {
+    fn launcher_keeps_its_muzzle_and_separate_payload_through_release() {
         let model = actor("bomba");
         let keg = model
             .rig
             .nodes
             .iter()
-            .find(|node| node.name == "held-keg")
+            .position(|node| node.name == "held-keg")
             .expect("separate carried barrel");
-        let hand = keg.parent as usize;
-        assert_eq!(model.rig.nodes[hand].name, "rightFore");
-        let hand_part = model
+        let mount = model.rig.nodes[keg].parent as usize;
+        assert_eq!(model.rig.nodes[mount].name, "npc-weapon");
+        let receiver = model
             .parts
             .iter()
-            .position(|part| part.node == hand)
+            .position(|part| model.rig.nodes[part.node].name == "npc-receiver")
+            .unwrap();
+        let barrel = model
+            .parts
+            .iter()
+            .position(|part| model.rig.nodes[part.node].parent == keg as i32)
             .unwrap();
         for state in [
             State::default(),
@@ -883,8 +799,13 @@ mod tests {
             },
         ] {
             let pose = model.pose(0.9, &state);
-            let grip = pose.matrices[hand_part].transform_point3(keg.position);
-            assert!(pose.emitters[0].distance(grip) < 0.001);
+            let aperture =
+                pose.matrices[receiver].transform_point3(model.rig.nodes[mount].data.tip);
+            assert!(pose.muzzle.distance(aperture) < 0.001);
+            assert_eq!(
+                pose.matrices[barrel].x_axis.length() < 0.001,
+                state.attack > 0.
+            );
             assert_eq!(pose.emitters[0], pose.emitters[1]);
         }
     }
@@ -1082,7 +1003,7 @@ mod tests {
                 };
                 let pose = model.pose(0.9, &state);
                 assert_eq!(pose.muzzle, pose.emitters[usize::from(attack_side > 0.)]);
-                if model.id == "medico" {
+                if matches!(model.id.as_str(), "medico" | "cebola" | "maracuja") {
                     assert!(pose.emitters[0].distance(pose.emitters[1]) > 0.075);
                 } else {
                     assert_eq!(pose.emitters[0], pose.emitters[1]);

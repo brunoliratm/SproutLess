@@ -112,16 +112,23 @@ function cubic(a,b,c,d,t) {
   return a*u*u*u+3*b*u*u*t+3*c*u*t*t+d*t*t*t;
 }
 
+const lilyWrist=[.043,-.051,.095];
 function stem(m,color,light,end,pitaya=false) {
-  const points=[local([.22,-.25,.43]),local([.12,-.135,.25]),[-.006,-.075,.015],[0,.065,0],end];
+  const points=pitaya
+    ?[local([.22,-.25,.43]),local([.12,-.135,.25]),[-.006,-.075,.015],[0,.065,0],end]
+    :[local(lilyWrist),[.007,-.023,.007],[0,.085,0],[0,.265,0],end];
   const curve=new THREE.CatmullRomCurve3(points.map(V)),n=52,sides=60,frames=curve.computeFrenetFrames(n,false);
-  const radii=[.052,.058,.051,.064,.039],positions=[],indices=[],colors=[];
+  const radii=pitaya?[.046,.054,.046,.043,.033]:[.052,.058,.051,.064,.039];
+  const positions=[],indices=[],colors=[];
   const front=V([0,0,1]),foldColor=pitaya?0xb9ca64:0x8cad66;
   const shade=pitaya?0x1e4f3a:0x284c42,edge=pitaya?0x8f9d45:0x9f706c;
   function sample(t){
-    const i=Math.round(t*n),p=curve.getPointAt(t),k=t*(radii.length-1),j=Math.floor(k);
+    const p=curve.getPointAt(t),k=t*(radii.length-1),j=Math.floor(k);
     const r=THREE.MathUtils.lerp(radii[j],radii[Math.min(j+1,radii.length-1)],k-j);
-    const normal=frames.normals[i],binormal=frames.binormals[i];
+    // A sheath between stem rings must also follow the bend between them.
+    const i=Math.floor(t*n),f=t*n-i;
+    const direction=v=>v[i].clone().lerp(v[Math.min(i+1,n)],f).normalize();
+    const normal=direction(frames.normals),binormal=direction(frames.binormals);
     const view=Math.atan2(binormal.dot(front),normal.dot(front));
     return {p,r,normal,binormal,view};
   }
@@ -166,10 +173,12 @@ function stem(m,color,light,end,pitaya=false) {
   g.setAttribute('color',new THREE.Float32BufferAttribute(colors,3));
   g.setIndex(indices);g.computeVertexNormals();m.add(g);
 
+  // The cactus has a ridged petiole. Its bracts start on the pink skin.
+  if(pitaya)return;
   // The blade grows from overlapping, tapered sheaths which wrap the actual
   // petiole instead of looking like separate rings or glued-on leaves.
   for(const side of [-1,1]){
-    const start=pitaya?.26:.37,end=side===1?.96:.90;
+    const start=.37,end=side===1?.96:.90;
     ribbon(m,(t,w,h)=>{
       const v=THREE.MathUtils.lerp(start,end,t),{p,r,normal,binormal,view}=sample(v);
       const a=view+side*(.64+.44*t)+w*.61*Math.sin(PI*t)**.56;
@@ -199,22 +208,36 @@ function bract(m,a,b,width,color,edge) {
 }
 
 function pitaya(m) {
-  stem(m,0x376b46,0xc0d266,[0,.205,0],true);
+  stem(m,0x326048,0x9fc659,[0,.205,0],true);
   // The triangular cactus receptacle is red with pressed scales and deep
   // magenta ribs. Behind the two cut pulp blades it remains one shell.
-  ribbon(m,(t,w,h)=>{
-    const a=Math.atan2(h,w),s=.02+.101*Math.sin(PI*t)**.61;
-    const lobe=1+.09*Math.cos(a*5+.24*t);
-    return [w*s*lobe,.018+.259*t,.008+h*s*.80*lobe];
-  },(t,w,h)=>{
+  const shell=(t,a,offset=0)=>{
+    const r=.055-.020*t+.076*Math.sin(PI*t)**.72-.026*(1-t)**12;
+    const s=r*(1+.08*Math.cos(a*5+.24*t))+offset;
+    return [Math.cos(a)*s,.018+.259*t,.008+Math.sin(a)*s*(.87-.07*t)];
+  };
+  ribbon(m,(t,w,h)=>shell(t,Math.atan2(h,w)),(t,w,h)=>{
     const a=Math.atan2(h,w),ridge=Math.pow(.5+.5*Math.cos(a*5+.24*t),5);
+    const collar=mix(0x345f38,0x9dc446,.28+.52*ridge);
     return mix(0x9b245d,0xf679ae,.23+.33*Math.sin(PI*t)+.16*ridge)
-      .lerp(new THREE.Color(0x79354f),.24*(1-ridge)**3);
+      .lerp(new THREE.Color(0x79354f),.24*(1-ridge)**3)
+      .lerp(collar,1-THREE.MathUtils.smoothstep(t-.062*ridge,.03,.145));
   },false,44,48);
-  for(const side of [-1,1]){
-    bract(m,[side*.034,.027,.042],[side*.118,.164,.051],.032,0x418d52,0xa0d46a);
-    bract(m,[side*.071,.099,.025],[side*.125,.238,.025],.032,0x377548,0xb8db78);
-    bract(m,[side*.016,.113,.079],[side*.057,.265,.042],.027,0x4c9c52,0xa7d66a);
+  // Alternating scales grow along the same ridges as the flesh. The tips
+  // curve out before the claws separate, leaving the pulp unobstructed.
+  for(let row=0;row<2;row++)for(let i=0;i<5;i++){
+    const a=(i+row*.5)*2*PI/5+.34;
+    ribbon(m,(t,w,h)=>{
+      const span=Math.sin(PI*t)**.64;
+      const s=row===0?.018+.55*t:.39+.55*t;
+      const arc=a+.14*t+w*(.44*span+.003);
+      const lift=.008*span+.029*t**4+.004*h*span-.005*(1-t)**7;
+      return shell(s,arc,lift);
+    },(t,w,h)=>{
+      const green=mix(0x39894a,0xc8df62,.67*t+.29*Math.abs(w)**4+.18*h);
+      const pink=mix(0xb0296d,0xff8bba,.19+.5*t+.22*h);
+      return pink.lerp(green,THREE.MathUtils.smoothstep(t+.05*w*w,.20,.73));
+    },false,21,20);
   }
 
   for(const side of [-1,1]){
@@ -242,50 +265,69 @@ function pitaya(m) {
         m.ball((i+j)%3===0?0x523143:0x342132,p,[.0045,.0068,.0029]);
       }
     }
-    bract(m,[side*.064,.19,.028],[side*.156,.358,.035],.024,0x43894e,0x95d05a);
   }
   return [0,.645,0];
 }
 
+// The palm turns with the blade, while the trailing petiole hinges inside
+// this rounded socket. Author its length along camera +Z as for the hammer.
+function lilyArm(root) {
+  const arm=new THREE.Group(),m=new Sculpture();
+  arm.name='lily-arm';
+  arm.position.set(...lilyWrist);
+  arm.userData.tip=[0,0,.45];
+  m.tube((x,y,z)=>{
+    const angle=Math.atan2(axis.y*y+normal.y*z,x);
+    return mix(0x215344,0x72b96b,.45+.32*Math.cos(5*angle));
+  },
+    [[0,0,0],[0,0,.14],[.012,.014,.29],arm.userData.tip].map(local),[.046,.055,.064,.074]);
+  // Overlapping sepals clasp the wrist, with a pink lip like the blade.
+  for(let i=0;i<6;i++){
+    const a=i*PI/3;
+    ribbon(m,(t,w,h)=>{
+      const span=Math.sin(PI*t)**.68,angle=a+.23*t+.63*w*span;
+      const r=.043+.009*t+span*(.018+.007*h+.005*w*w);
+      return local([r*Math.cos(angle),r*Math.sin(angle),-.022+.158*t]);
+    },(t,w,h)=>mix(0x287056,0xb3db75,.16+.35*t+.25*h)
+      .lerp(new THREE.Color(0xe58ea0),clamp((t-.64)*4)),false,16,16);
+  }
+  m.finish(arm);
+  root.add(arm);
+}
+
 function vitoria(m) {
-  stem(m,0x28634d,0x9ed888,[0,.465,-.003]);
+  stem(m,0x28634d,0x9ed888,[0,.424,0]);
+  m.ball(0x41875b,local(lilyWrist),[.059,.059,.059]);
   for(const s of [-1,1]){
     bract(m,[s*.02,.26,.012],[s*.085,.432,.019],.033,0x38884e,0xb3d27b);
     bract(m,[s*.015,.38,.025],[s*.115,.476,.020],.028,0x659c4e,0xf6a2be);
   }
-  // Crescent in the plane of the paddle. The cupped pink edge follows the
-  // circular blade, while its slit and radiating veins echo a giant lily pad.
+  // Sculpt the lily's radiating veins into the surface, so the highlights
+  // stay continuous when the player turns the pink edge towards the camera.
+  const vein=(u,w)=>{
+    const spread=.28+.72*(1+w)/2;
+    const rib=(u-.5)/(.092*spread);
+    return Math.exp(-((rib-Math.round(rib))**2/.019))*clamp(5-Math.abs(rib))*(1-w*w);
+  };
   const leaf=(u,w,h)=>{
-    const a=(u-.5)*PI,c=Math.max(.002,Math.cos(a));
-    const x=Math.sin(a)*(.215+.008*w);
+    const a=(u-.5)*PI,c=Math.cos(a);
+    const x=Math.sin(a)*(.215+.008*w*c);
     const y=.338+c*(.188+.113*w);
     const curled=Math.pow(Math.abs(w),6)*(1+.14*Math.cos(a*17));
-    const d=.006+.017*w*w+.016*Math.abs(Math.sin(a))+.013*h*Math.sqrt(c)+.018*curled*c;
+    const d=.006+.017*w*w*c+.016*Math.sin(a)**2+.013*h*Math.sqrt(c)+.018*curled*c
+      +.0035*vein(u,w)*h;
     return [x,y,d];
   };
   ribbon(m,leaf,(u,w,h)=>{
     const sin=Math.sin(u*PI),stripe=.5+.5*Math.cos((u-.5)*PI*19+w*4);
     const green=mix(0x256d50,0x9bd26d,.26+.25*sin+.17*stripe+.19*h);
+    green.lerp(new THREE.Color(0xc0e27e),.74*vein(u,w));
     const rim=mix(0xb34876,0xf2b5a1,.42+.30*h);
     return green.lerp(rim,clamp((Math.abs(w)-.69)*5.5));
-  },true,64,40);
-  // Raised pale vascular ribs branch outward from the petiole.
-  function face(u,w) {const p=leaf(u,w,Math.sqrt(1-w*w));p[2]+=.0015;return p;}
-  for(let i=-4;i<=4;i++){
-    const target=i*.091;
-    m.tube(0xafd27c,Array.from({length:10},(_,j)=>{
-      const t=j/9;return face(.5+target*t**.84,-.89+1.75*t);
-    }),[.0037,.0025,.0008],false,14);
-    if(i===0) continue;
-    for(const s of [-1,1]){
-      const w=.05+.16*s;
-      m.tube(0x8fbf6f,[face(.5+target*.48,w-.25),face(.5+target*.74+s*.021,w+.12),
-        face(.5+target*.88+s*.039,.68)],[.0014,.001,.0005],false,8);
-    }
-  }
+  },true,128,48);
   m.tube((x,y,z)=>mix(0x3a8553,0x95c66e,clamp((y-.37)*9)),[[0,.383,.006],[0,.413,.019],[0,.449,.028]],[.023,.027,.011],false,20);
   for(const [u,w,r] of [[.23,.37,.012],[.34,.13,.010],[.57,.48,.014],[.73,.50,.009],[.64,-.08,.008],[.45,.67,.007]]){
-    const p=face(u,w);p[2]+=.006;
+    const p=leaf(u,w,Math.sqrt(1-w*w));p[2]+=.28*r;
     m.ball((x,y,z)=>{
       const shine=Math.exp(-(((x-p[0]+r*.29)/(r*.34))**2+((y-p[1]-r*.27)/(r*.30))**2));
       return mix(0x65c4b0,0xe3fff2,.18+.72*shine);
@@ -492,7 +534,7 @@ function ferreiro(m) {
 }
 
 function ninja(m) {
-  const wrap=0x302640, cloth=0x302d51, violet=0xc969d4, metal=0x566776;
+  const wrap=0x302640, violet=0xc969d4, metal=0x566776;
   m.rod(wrap,[0,-.154,0],[0,.140,0],.038,.037,16);
   for(let i=0;i<7;i++){
     const y=-.12+i*.035;
@@ -529,15 +571,20 @@ function ninja(m) {
     m.tube(0x7896a6,[[s*.002,.192,s*.017],[-.018,.320,s*.017],
       [-.015,.468,s*.017],[.030,.612,s*.014]], [.0022,.0031,.0022,.001],false,24);
   }
-  // A glove and fitted sleeve wrap the same handle as the blade.
-  const wrist=[.079,-.084,.022], elbow=local([.22,-.28,.43]);
-  const toward=V(elbow).sub(V(wrist)).normalize();
-  const cuff=V(wrist).addScaledVector(toward,.069);
-  const sleeve=V(wrist).addScaledVector(toward,.109);
-  m.tube(cloth,[cuff.toArray(),sleeve.toArray(),elbow],[.061,.068,.079],false,25);
-  m.rod(violet,cuff.toArray(),sleeve.toArray(),.063,.067,16);
-  m.tube(wrap,[wrist,cuff.toArray()],[.045,.056],false,12);
-  m.ball(wrap,[.053,-.020,.024],[.054,.074,.048]);
+  // One closed glove from the knuckles through the heel of the palm.
+  // The cuff swings around the padded wrist instead of orbiting the blade.
+  const rings=[ // y, centre x/z, radii across/deep
+    [-.136,.078,.022,0,0],[-.127,.078,.022,.031,.031],
+    [-.110,.078,.022,.046,.046],[-.086,.078,.022,.054,.053],
+    [-.062,.070,.021,.055,.052],[-.039,.060,.018,.054,.047],
+    [-.010,.055,.014,.052,.047],[.026,.055,.012,.051,.047],
+    [.048,.053,.011,.045,.043],[.061,.048,.009,.034,.029],
+    [.071,.045,.009,.016,.015],[.074,.045,.009,0,0]
+  ];
+  ribbon(m,(t,u,v)=>{
+    const [y,x,z,w,h]=rings[Math.round(t*(rings.length-1))];
+    return [x+w*u,y,z+h*v];
+  },(t,u,v)=>mix(wrap,0x51415f,.34+.16*v+.10*u),false,rings.length-1,20);
   for(let i=0;i<4;i++){
     const y=.046-i*.028;
     m.tube(wrap,[[.075,y,.014],[.045,y,.041],[.010,y,.052],[-.026,y,.040],[-.039,y-.008,.012]],
@@ -549,6 +596,31 @@ function ninja(m) {
   return [.151,.787,0];
 }
 
+// The pivot is authored in blade space. Only the sleeve extends along +Z,
+// so wrist rotation never swings the end of the arm into the picture.
+function knifeSleeve(parent,side){
+  const joint=new THREE.Group(),m=new Sculpture(),at=z=>local([0,0,z]);
+  joint.name='knife-arm';
+  joint.position.copy(V([side*.078,-.086,.022]).applyMatrix4(frame));
+  joint.userData.tip=[0,0,.48];
+  m.tube(0x302d51,[at(.048),at(.13),at(.48)],[.061,.069,.090],false,12);
+  m.rod(0x302640,at(-.012),at(.081),.050,.064,20);
+  m.rod(0x51415f,at(.029),at(.056),.059,.064,20);
+  m.rod(0xc969d4,at(.054),at(.083),.066,.067,20);
+  m.rod(0x8e589e,at(.083),at(.089),.067,.066,20);
+  m.finish(joint);
+  parent.add(joint);
+}
+
+// The exporter stores positions and pivots. Bake the reflection and reverse
+// the winding so the left glove and bevels keep their outward normals.
+function leftHand(geometry) {
+  geometry.scale(-1,1,1);
+  const index=geometry.index.array;
+  for(let i=0;i<index.length;i+=3)[index[i],index[i+1]]=[index[i+1],index[i]];
+  return geometry;
+}
+
 const sculptors={pitaya,vitoria,marujo,ferreiro,ninja};
 export function makeMelee(id) {
   if(!Object.hasOwn(sculptors,id)) return undefined;
@@ -556,7 +628,21 @@ export function makeMelee(id) {
   root.userData.weaponPose=[.36,-.33,-.77,.2,0,.04];
   const m=new Sculpture(),tip=sculptors[id](m);
   m.finish(root);
+  if(id==='ninja'||id==='pitaya'){
+    const left=new THREE.Group();left.name=id+'-left';
+    for(const mesh of root.children){
+      const mirror=new THREE.Mesh(leftHand(mesh.geometry.clone()),mesh.material);
+      if(id==='ninja')mirror.name='knife-left';
+      left.add(mirror);
+    }
+    root.add(left);
+    if(id==='ninja'){
+      knifeSleeve(root,1);
+      knifeSleeve(left,-1);
+    }
+  }
   if(id==='ferreiro')hammerSleeve(root);
+  if(id==='vitoria')lilyArm(root);
   const muzzle=new THREE.Object3D();muzzle.name='muzzle';
   muzzle.position.copy(V(tip).applyMatrix4(frame));root.add(muzzle);
   return {root,muzzle};

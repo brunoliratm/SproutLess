@@ -87,7 +87,7 @@ impl Game {
         // melee defenders available when the team lacks a good marksman.
         let eligible = |a: &&Enemy| {
             a.valid()
-                && Some(a.id) != self.partner_id
+                && !self.is_human_id(a.id)
                 && (a.frozen <= 0. || self.at_zone(a.pos, a.d.height, zones[home].pos))
         };
         let guard = team.iter().filter(eligible).max_by_key(|a| {
@@ -153,6 +153,23 @@ impl Game {
     }
 
     pub(crate) fn team_route(&self, z: &Enemy, focus: Focus) -> Vec3 {
+        // If a patrol has drifted out of support range, bias the next
+        // waypoint toward the nearest active lane. A lateral offset keeps
+        // the two patrols from choosing the very same door.
+        if self.mode == "equipes" {
+            let team = if z.ally { &self.allies } else { &self.enemies };
+            let mate = team
+                .iter()
+                .filter(|a| {
+                    a.id != z.id && a.valid() && !a.hidden() && !self.sheltered(a.pos, a.ally)
+                })
+                .min_by(|a, b| dist(z.pos, a.pos).total_cmp(&dist(z.pos, b.pos)));
+            if let Some(a) = mate.filter(|a| dist(z.pos, a.pos) > 12.) {
+                let axis = flat(z.pos - a.pos).normalize_or_zero();
+                let side = Vec3::Y.cross(axis) * if z.squad % 2 == 0 { 1. } else { -1. };
+                return a.pos + axis * 4. + side * 5.;
+            }
+        }
         let forward = self.exit_direction(z.ally);
         let side = if z.pos.z.abs() > 3. {
             z.pos.z.signum()
@@ -252,7 +269,7 @@ impl Game {
         }
         if !swing && gap > 3.8 && !retreating && !z.hidden() && health > 0.35 {
             let helping = match z.kind.as_str() {
-                "hortela" => Some((true, 0.)),
+                "hortela" | "medico" => Some((true, 0.)),
                 "apicultor" => Some((false, 48.)),
                 "lavanda" if z.ability <= 1. => Some((true, 0.)),
                 "vitoria" if z.ability <= 1. => Some((false, 65.)),
@@ -274,6 +291,12 @@ impl Game {
                 let under_fire = self.recently_hurt(t, 1.8);
                 let engaged = under_fire || t != Target::Player && self.bot(t).awareness.has_visual;
                 if engaged {
+                    // Cover a visible teammate under fire from a clear lane.
+                    // Close the gap only if it costs no shot or close duel.
+                    let regroup = self.mode == "equipes"
+                        && (threat.is_none() || clear && gap > z.d.range * 0.55)
+                        && under_fire
+                        && dist(z.pos, self.target_pos(t)) > 12.;
                     let need = if under_fire {
                         1.15 + (1. - hp / max.max(1.))
                     } else {
@@ -282,12 +305,14 @@ impl Game {
                     // Intercept for an ally under fire. When someone is
                     // already closing along our lane, approach from a side.
                     let intercept = contact && under_fire && dist(z.pos, self.target_pos(t)) < 11.;
-                    score(
-                        Focus::Screen,
-                        w.cover,
-                        need * if intercept { 2.65 } else { 1. },
-                        Some(t),
-                    );
+                    let urgency = if intercept {
+                        2.65
+                    } else if regroup {
+                        2.
+                    } else {
+                        1.
+                    };
+                    score(Focus::Screen, w.cover, need * urgency, Some(t));
                     if !clear
                         && !occupied
                         && threat.is_some_and(|p| {
@@ -372,7 +397,7 @@ impl Game {
         // A clear shot beats an equally useful target behind a teammate.
         // Preserve the higher priority of a visible threat to an ally.
         let cooperative_assist = self.partner_id.is_some()
-            && !self.rival_players()
+            && !self.symmetric_bots()
             && self.config.difficulty > 0;
         let assist = z.ally
             && self.mode == "equipes"
@@ -467,23 +492,33 @@ impl Game {
     ) -> Option<Vec3> {
         let mate = flat(self.target_pos(partner));
         let gap = dist(z.pos, mate);
-        if (4.2..=9.).contains(&gap) && threat.is_none_or(|p| dist(z.pos, p) < z.d.range) {
+        // A nearby guard whose shot is obstructed still needs a different angle.
+        if (4.2..=9.).contains(&gap) && threat.is_none() {
             return None;
         }
         let forward = threat
             .map_or(mate - z.pos, |p| flat(p) - mate)
             .normalize_or_zero();
         let side = Vec3::Y.cross(forward) * if z.squad % 2 == 0 { 1. } else { -1. };
-        let lead = if melee(&z.kind).is_some() { 2.5 } else { -3. };
+        // Stay behind the patient if the weapon can cover that distance.
+        // Short guns need the forward shoulder against a distant threat.
+        let contact = melee(&z.kind).is_some();
+        let lead = if contact {
+            2.5
+        } else {
+            threat.map_or(-3., |p| (dist(mate, p) - z.d.range * 0.78).clamp(-3., 3.))
+        };
         let mates = if z.ally { &self.allies } else { &self.enemies };
-        [4.3, -4.3, 6.2, -6.2]
+        [5.2, -5.2, 7., -7.]
             .into_iter()
             .map(|s| mate + side * s + forward * lead)
             .filter(|&p| {
-                self.world
-                    .can_stand_height(p, z.d.radius + 0.07, z.d.height)
+                dist(z.pos, p) < 17.
+                    && threat.is_none_or(|q| contact || dist(p, q) <= z.d.range)
+                    && self
+                        .world
+                        .can_stand_height(p, z.d.radius + 0.07, z.d.height)
                     && !self.hazard_at(p, z.d.radius, z.ally)
-                    && dist(z.pos, p) < 14.
                     && mates
                         .iter()
                         .all(|a| a.id == z.id || !a.valid() || dist(a.pos, p) > 3.3)

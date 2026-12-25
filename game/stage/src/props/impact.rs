@@ -245,34 +245,55 @@ impl DrawList {
 }
 
 impl DrawList {
+    fn bite(&mut self, game: &Game, e: &Effect, f: f32, reduced: bool) {
+        let radius = e.radius.clamp(0.34, 0.74);
+        let size = radius + 0.055;
+        let toward = -e.a;
+        let frame = Quat::from_rotation_y(toward.x.atan2(toward.z));
+        let opening = if reduced {
+            0.
+        } else {
+            ((f - 0.72) / 0.28).max(0.).powi(2)
+        };
+        // The two leaves hinge at the flanks. The tips reach the near
+        // surface first, then the rows of cilia mesh across the chest.
+        // Pull the thicker outer margin clear as it rotates into the body.
+        let center = e.pos + e.a * (e.radius.min(radius) - 0.24 * size * opening);
+        let depth = if e.radius < 0.1 { 0.10 } else { 1. };
+        for sign in [-1., 1.] {
+            let origin = center + Vec3::Y * (size * 0.36 * opening * sign);
+            let turn = frame
+                * Quat::from_rotation_x(-0.34 * sign * opening)
+                * Quat::from_rotation_z(if sign < 0. { TAU * 0.5 } else { 0. });
+            let scale = v(size, size, size * depth);
+            // Keep each continuous blade on the incident side of nearby
+            // cover. Scale about the original hit, including the hinge.
+            let mut clear = 1_f32;
+            for x in [-1., -0.5, 0., 0.5, 1.] {
+                let (sin, cos) = (x * trap::SPAN).sin_cos();
+                let tip = origin + turn * (scale * v(sin, 0.56, cos));
+                let ray = tip - e.pos;
+                let end = clipped_end(game, e.pos, tip);
+                clear = clear.min(end.distance(e.pos) / ray.length().max(0.001));
+            }
+            self.add(
+                TRAP_LEAF,
+                e.pos.lerp(origin, clear),
+                scale * clear,
+                Vec3::ONE,
+                turn,
+                0.96 * (f * 1.65).min(1.),
+            );
+        }
+    }
+
     pub(super) fn close_attack(&mut self, game: &Game, e: &Effect, f: f32, reduced: bool) {
         let u = 1. - f;
         let right = e.a.cross(Vec3::Y).normalize_or(Vec3::X);
         let up = Vec3::Y;
         let white = e.color.lerp(Vec3::ONE, 0.73);
         if e.kind == "bite" {
-            // Two short toothed crescents close around the actual victim.
-            let gap = if reduced {
-                0.13
-            } else {
-                0.059 + 0.38 * f.powi(3)
-            };
-            for sign in [1., -1.] {
-                let point = |x: f32| {
-                    let offset = right * x * 0.48 + up * sign * (gap + 0.085) * (1. - 0.80 * x * x);
-                    clipped_end(game, e.pos, e.pos + offset)
-                };
-                for i in -4..4 {
-                    let x = i as f32 / 4.;
-                    let a = point(x);
-                    let b = point(x + 0.25);
-                    self.shot_line(a, b, 0.036, e.color, f * 0.86);
-                    if i % 2 == 0 {
-                        let tooth = a.lerp(b, 0.6);
-                        self.shot_line(tooth, tooth - up * sign * 0.095, 0.024, white, f);
-                    }
-                }
-            }
+            self.bite(game, e, f, reduced);
         } else if e.kind == "clash" {
             // Contact marks belong to hits, never to empty swings.
             let heavy = matches!(e.style.as_str(), "ferreiro" | "bruto" | "mineiro");
@@ -346,5 +367,81 @@ impl DrawList {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bite_effect_only_replaces_the_hidden_local_mouth() {
+        let mut game = Game::new(broto_sim::Config::default(), 15);
+        game.world.obstacles.clear();
+        let mut props = Props::new();
+        let hits = [0, 23].map(|id| Event {
+            kind: "bite".into(),
+            a: Vec3::X,
+            pos: v(1., 1., 0.),
+            r: 0.48,
+            actor: Some(id),
+            ..Default::default()
+        });
+        let jaws = |draw: Vec<Instance>| {
+            draw.into_iter()
+                .filter(|item| item.mesh == TRAP_LEAF)
+                .collect::<Vec<_>>()
+        };
+        // Both hits are visible, but the external camera already sees the bodies.
+        assert!(jaws(props.frame(&game, 0., &hits, game.eye(), false)).is_empty());
+        let view = EffectView {
+            first_person: true,
+            low_detail: true,
+            reduced_motion: false,
+        };
+        let open = jaws(props.frame_in_view(&game, 0.07, &[], game.eye(), view));
+        let shut = jaws(props.frame_in_view(&game, 0., &[], game.eye(), view));
+        assert_eq!((open.len(), shut.len()), (2, 2));
+        assert_ne!(open[0].transform, shut[0].transform);
+        assert!(jaws(props.frame(&game, 0., &[], game.eye(), true)).is_empty());
+    }
+
+    #[test]
+    fn bite_wraps_the_flank_and_closes_without_crossing_the_body() {
+        let mut game = Game::new(broto_sim::Config::default(), 15);
+        game.world.obstacles.clear();
+        let mut props = Props::new();
+        let center = v(2.2, 1., 0.);
+        let radius = 0.48;
+        let event = Event {
+            kind: "bite".into(),
+            a: Vec3::X,
+            pos: center - Vec3::X * radius,
+            b: center,
+            r: radius,
+            ..Default::default()
+        };
+        props.event(&game, &event, game.eye());
+        let gap = |life, reduced| {
+            let mut draw = DrawList(Vec::new());
+            draw.close_attack(&game, &props.effects[0], life, reduced);
+            let mut height = 0_f32;
+            let mut wrapped = false;
+            assert_eq!(draw.0.len(), 2);
+            for item in draw.0 {
+                assert_eq!(item.mesh, TRAP_LEAF);
+                let mesh = &props.meshes[item.mesh];
+                for vertex in &mesh.vertices {
+                    let p = item.transform.transform_point3(Vec3::from_slice(vertex)) - center;
+                    assert!(p.is_finite() && p.x.hypot(p.z) >= radius, "{p:?}");
+                    wrapped |= p.x > 0.;
+                    height = height.max(p.y.abs());
+                }
+            }
+            assert!(wrapped);
+            height
+        };
+        assert!(gap(1., false) > gap(0.66, false) + 0.2);
+        assert_eq!(gap(1., true), gap(0.66, true));
     }
 }

@@ -3,6 +3,7 @@
 // authored in the tactical plan, so it shares the shot and movement geometry.
 import * as T from 'three';
 import {Kit} from './details.mjs';
+import {soloNatural,tufo} from './folhagem.mjs';
 
 const {PI,sin,cos}=Math;
 const rock=new T.IcosahedronGeometry(1,0);
@@ -31,7 +32,9 @@ function ground(asset,plan,p){
         colors.push(...dark.clone().lerp(light,f).toArray());
     }
     terrain.setAttribute('color',new T.Float32BufferAttribute(colors,3));
-    asset.add(terrain,new T.Matrix4(),new T.MeshStandardMaterial(),{casts:false});
+    const motion={casts:false};
+    if(soloNatural(plan.id))motion.soil=1;
+    asset.add(terrain,new T.Matrix4(),new T.MeshStandardMaterial(),motion);
 }
 
 // Parallel strips sharing the same joins as the rails. At tight bends the
@@ -115,8 +118,8 @@ function lanes(k,plan,p){
             k.ground(x,z,.05,k.rand(.16,.84),p[3],a0,.012);
             if(i%5===0)k.ground(x+.08,z+.05,.03,.24,p[2],a0,.014);
         }else if(i%3===0){
-            for(let j=-1;j<2;j++)k.part(spike,[x+j*.06,.068,z],[.045,k.rand(.14,.27),.038],
-                j?p[6]:p[1],[.15,a0,j*.47],'ground');
+            for(let j=-1;j<2;j++)k.part(tufo,[x+j*.08,0,z],[.54,k.rand(.43,.70),.52],
+                j?p[6]:p[1],[.04,a0+j,j*-.12],'ground');
         }else if(plan.id==='fungos'&&i%5===0){
             k.rod([x,0,z],[x,.145,z],.031,p[2]);
             k.ball([x,.16,z],[.1,.056,.1],i%2?p[4]:p[7],[0,0,0],'light');
@@ -160,8 +163,8 @@ function embankments(k,plan,p){
                         k.part(rock,pos(k.rand(-.23,.23)*len,v,o.h*.48),[.39,o.h*.61,.39],
                             k.choose([p[3],p[5],p[1]]),[0,k.rand(),0]);
                     }
-                    if(i%3!==1)for(let j=-1;j<=1;j++)k.part(spike,pos(0,edge+j*.058,o.h+.078),
-                        [.064,k.rand(.19,.32),.06],j?p[6]:p[7],[.12,j*1.01,j*.61],'ground');
+                    if(i%3!==1)for(let j=-1;j<=1;j++)k.part(tufo,pos(0,edge+j*.078,o.h),
+                        [.54,k.rand(.5,.76),.61],j?p[6]:p[7],[.06,j*1.01,j*.12],'ground');
                 }
             }
         }

@@ -24,15 +24,38 @@ impl Bounds {
     }
 }
 
+// Append just the useful occluders to the same index buffer. Each boundary
+// maps a block in the full mesh to its (possibly empty) depth-only range.
+// The original prefix stays intact for colour, silhouettes and shadows.
+fn append_occluders(raw: &mut broto_stage::Mesh) -> Vec<usize> {
+    const MIN_AREA: f32 = 0.05;
+    let end = raw.indices.len();
+    let mut offsets = Vec::with_capacity(end.div_ceil(BLOCK) + 1);
+    for start in (0..end).step_by(BLOCK) {
+        offsets.push(raw.indices.len());
+        for i in (start..(start + BLOCK).min(end)).step_by(3) {
+            let triangle = [raw.indices[i], raw.indices[i + 1], raw.indices[i + 2]];
+            let [a, b, c] = triangle.map(|j| Vec3::from_slice(&raw.vertices[j as usize]));
+            if (b - a).cross(c - a).length_squared() >= 4. * MIN_AREA * MIN_AREA {
+                raw.indices.extend(triangle);
+            }
+        }
+    }
+    offsets.push(raw.indices.len());
+    offsets
+}
+
 pub(super) struct LevelPart {
     mesh: Mesh,
     blocks: Vec<Bounds>,
     runs: Vec<(usize, usize)>,
     count: usize,
+    depth_offsets: Vec<usize>,
+    depth_runs: Vec<(usize, usize)>,
 }
 
 impl LevelPart {
-    pub(super) fn upload(g: &Device, raw: &broto_stage::Mesh) -> Self {
+    pub(super) fn upload(g: &Device, raw: &mut broto_stage::Mesh) -> Self {
         let blocks = raw
             .indices
             .chunks(BLOCK)
@@ -50,9 +73,17 @@ impl LevelPart {
                 }
             })
             .collect();
+        let count = raw.indices.len();
+        let depth_offsets = if cfg!(target_arch = "wasm32") {
+            Vec::new()
+        } else {
+            append_occluders(raw)
+        };
         Self {
             mesh: Mesh::upload(g, &raw.vertices, &raw.indices, false),
-            count: raw.indices.len(),
+            count,
+            depth_offsets,
+            depth_runs: Vec::new(),
             blocks,
             runs: Vec::new(),
         }
@@ -60,11 +91,10 @@ impl LevelPart {
 
     // Occluders outside the camera can still cast shadows into the scene.
     pub(super) fn draw(&self) {
-        self.mesh.draw();
+        self.mesh.draw_ranges(&[(0, self.count)]);
     }
 
-    // Cull once per camera, then replay the same contiguous ranges in
-    // the depth and colour passes. Reuse their storage on the next frame.
+    // Cull once per camera. Both passes reuse their storage on the next frame.
     pub(super) fn select(&mut self, m: Mat4) {
         self.runs.clear();
         let planes = clip_planes(m);
@@ -80,20 +110,54 @@ impl LevelPart {
         if start < self.count {
             self.runs.push((start, self.count));
         }
+        if !self.depth_offsets.is_empty() {
+            self.depth_runs.clear();
+            for &(start, end) in &self.runs {
+                let a = self.depth_offsets[start / BLOCK];
+                let b = self.depth_offsets[end.div_ceil(BLOCK)];
+                if a < b {
+                    self.depth_runs.push((a, b));
+                }
+            }
+        }
     }
 
-    pub(super) fn draw_visible(&self, shader: &Shader, pose: Mat4) {
-        if self.runs.is_empty() {
+    pub(super) fn draw_visible(&self, shader: &Shader, pose: Mat4, depth_only: bool) {
+        let runs = if depth_only {
+            &self.depth_runs
+        } else {
+            &self.runs
+        };
+        if runs.is_empty() {
             return;
         }
         shader.mat("model", pose);
-        self.mesh.draw_ranges(&self.runs);
+        self.mesh.draw_ranges(runs);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn depth_ranges_preserve_shadows_and_skip_small_triangles() {
+        let mut vertices = vec![[0.; 12]; 4];
+        vertices[1][0] = 1.;
+        vertices[2][1] = 0.099;
+        vertices[3][1] = 0.101;
+        let mut indices = [0, 1, 2].repeat(BLOCK / 3);
+        indices.extend([0, 1, 3, 2, 1, 0, 3, 1, 0]);
+        let count = indices.len();
+        let mut raw = broto_stage::Mesh {
+            vertices,
+            indices: indices.clone(),
+        };
+        let offsets = append_occluders(&mut raw);
+        assert_eq!(offsets, [count, count, count + 6]);
+        assert_eq!(&raw.indices[..count], &indices);
+        assert_eq!(&raw.indices[count..], &[0, 1, 3, 3, 1, 0]);
+    }
 
     #[test]
     fn keep_blocks_that_straddle_the_near_plane_or_an_edge() {

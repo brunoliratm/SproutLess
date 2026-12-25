@@ -1,4 +1,4 @@
-//! Run in two debug processes via tools/check-lan.py. Only the invitation
+//! Run in two to four debug processes via tools/check-lan.py. Only the invitation
 //! and the barriers use the temporary directory. The game uses real TCP.
 use super::*;
 use crate::menu::{LanAct, LanView};
@@ -10,46 +10,45 @@ use std::{
 };
 const MODES: [&str; 4] = ["defesa", "equipes", "dominio", "escolta"];
 
-fn button(a: &mut App, act: Act) -> Result<(), String> {
-    a.menu.age = 1.;
-    a.frame(1280, 720, 0.016);
-    let r = a
-        .menu
-        .hits
-        .iter()
-        .find(|h| h.action == act)
-        .ok_or_else(|| {
-            format!(
-                "Sem {act:?} na tela {:?} ({:?})",
-                a.menu.page, a.menu.lan.view
-            )
-        })?
-        .rect;
-    let f = a.paint.frame;
-    click(
-        a,
-        MouseButton::Left,
-        ((r.x + r.w * 0.5 - f.x) * 1280. / f.w) as i32,
-        ((r.y + r.h * 0.5 - f.y) * 720. / f.h) as i32,
-    );
-    Ok(())
-}
-
 pub fn run(a: &mut App, g: &Device) -> Result<(), String> {
     let args: Vec<_> = std::env::args().skip(2).collect();
     let [who, mode, side, out, exchange] = args.as_slice() else {
         return Err("Use tools/check-lan.py".into());
     };
     let host = who == "host";
-    let ally = side == "ally";
-    let guest_hero = match (ally, mode.as_str()) {
-        (true, _) => "milho",
-        (false, "equipes") => "medico",
-        (false, "dominio") => "cartografo",
-        (false, "escolta") => "ninja",
+    let total = std::env::var("BROTO_TEST_PLAYERS")
+        .ok()
+        .and_then(|n| n.parse::<usize>().ok())
+        .unwrap_or(2);
+    if !(2..=4).contains(&total) || mode == "defesa" && total > 2 {
+        return Err("Tamanho da sala inválido".into());
+    }
+    let participants = &["host", "guest", "guest2", "guest3"][..total];
+    let ally = side == "ally" || who == "guest2";
+    let guest_hero = match (who.as_str(), ally, mode.as_str()) {
+        ("guest2", _, _) => "maracuja",
+        ("guest3", true, _) => "cebola",
+        ("guest3", false, _) => "cuspidor",
+        (_, true, _) => "milho",
+        (_, false, "equipes") => "medico",
+        (_, false, "dominio") => "cartografo",
+        (_, false, "escolta") => "ninja",
         _ => return Err("Convidado inválido.".into()),
     };
     let dir = Path::new(exchange);
+    let alternate = match mode.as_str() {
+        "equipes" if total == 2 && ally => "defesa",
+        "equipes" => "dominio",
+        _ => "equipes",
+    };
+    let pick_mode = |a: &mut App, id: &str| {
+        let index = broto_sim::data()
+            .modes
+            .iter()
+            .position(|m| m.id == id)
+            .ok_or("Modo inexistente")?;
+        button(a, Act::Pick(index))
+    };
     let index = MODES
         .iter()
         .position(|m| m == mode)
@@ -72,7 +71,10 @@ pub fn run(a: &mut App, g: &Device) -> Result<(), String> {
         Ok(())
     };
     let shot = |a: &mut App, tag: &str| -> Result<(), String> {
-        a.menu.age = 1.;
+        // Complete the drawer and camera transitions without advancing a match.
+        if !a.playing() {
+            a.menu.update(0.46, &a.profile.settings);
+        }
         a.frame(1280, 720, 1. / 60.);
         ensure(
             unsafe { g.get_error() } == glow::NO_ERROR,
@@ -86,27 +88,68 @@ pub fn run(a: &mut App, g: &Device) -> Result<(), String> {
         )
         .map_err(|e| e.to_string())
     };
-    button(a, Act::Go(Page::Lan))?;
+    button(a, Act::Go(Page::Setup))?;
     if host {
-        shot(a, "rede")?;
-        button(a, Act::Lan(LanAct::Create))?;
-        button(a, Act::Lan(LanAct::Pick(index)))?;
+        let choice = broto_sim::data()
+            .modes
+            .iter()
+            .position(|m| m.id == *mode)
+            .unwrap();
+        button(a, Act::Modes)?;
+        button(a, Act::Pick(choice))?;
         shot(a, "modos")?;
-        button(a, Act::Lan(LanAct::Tab(Tab::Character)))?;
-        button(a, Act::Lan(LanAct::Pick(0)))?;
-        button(a, Act::Lan(LanAct::Tab(Tab::Arena)))?;
-        button(a, Act::Lan(LanAct::Pick(index)))?;
+        button(a, Act::Tab(Tab::Mode))?;
+        button(a, Act::Tab(Tab::Character))?;
+        button(a, Act::Pick(0))?;
+        button(a, Act::Tab(Tab::Arena))?;
+        let map = broto_sim::data()
+            .maps
+            .iter()
+            .position(|m| crate::profile::map_available(&a.profile.config, m))
+            .unwrap();
+        button(a, Act::Pick(map))?;
         shot(a, "mapas")?;
+        button(a, Act::Tab(Tab::Mode))?;
+        shot(a, "rede")?;
         ensure(a.menu.lan.config.mode == *mode, "a escolha do modo")?;
+        let plus = Act::Lan(if mode == "defesa" {
+            LanAct::Slot(0, 0)
+        } else {
+            LanAct::InviteMenu(true)
+        });
+        button(a, plus)?;
+        shot(a, "escolha")?;
         ensure(
-            a.menu
-                .hits
-                .iter()
-                .any(|h| h.action == Act::Lan(LanAct::Host)),
-            "o comando de abrir sala",
+            a.menu.lan.invite_choice.is_some()
+                && a.menu.hits.iter().any(|h| h.action == Act::Lan(LanAct::Invite(true)))
+                && a.menu.hits.iter().any(|h| h.action == Act::Lan(LanAct::EditBot)),
+            "as duas opções de convite",
         )?;
+        ensure(
+            a.menu.lan.act(LanAct::Invite(true)) == crate::menu::LanCmd::Host,
+            "o convite",
+        )?;
+        a.menu.open(Page::Lan);
         a.network.local_test_room(&mut a.menu.lan)?;
         a.menu.lan_focus();
+        shot(a, "convite")?;
+        let code = a.menu.lan.code.clone();
+        let address = a.menu.lan.address.clone();
+        ensure(a.menu.lan.invite_open && !a.menu.hits.iter().any(|h| h.action == Act::Start), "código no modal")?;
+        if a.menu.lan.config.mode != "defesa" {
+            key(a, Key::Tab, true);
+            key(a, Key::Tab, false);
+            ensure(a.menu.focus == Some(Act::Lan(LanAct::Invite(true))), "Tab alcança o lado do convite")?;
+        }
+        key(a, Key::Escape, true);
+        key(a, Key::Escape, false);
+        ensure(!a.menu.lan.has_invitation() && a.network.connected(), "fechar sem encerrar a sala")?;
+        button(a, Act::Tab(Tab::Character))?;
+        button(a, Act::Tab(Tab::Mode))?;
+        button(a, plus)?;
+        button(a, Act::Lan(LanAct::Invite(true)))?;
+        ensure(a.menu.lan.invite_open && a.menu.lan.code == code && a.menu.lan.address == address, "o mesmo convite")?;
+        button(a, Act::Back)?;
         shot(a, "sala")?;
         fs::write(
             dir.join("nova"),
@@ -114,8 +157,60 @@ pub fn run(a: &mut App, g: &Device) -> Result<(), String> {
         )
         .map_err(|e| e.to_string())?;
         fs::rename(dir.join("nova"), dir.join("convite")).map_err(|e| e.to_string())?;
-        wait(a, &|a| a.menu.lan.view == LanView::Ready)?;
+        wait(a, &|a| {
+            a.menu.lan.view == LanView::Ready && a.menu.lan.guests.len() == total - 1
+        })?;
+        ensure(
+            a.menu.lan.guests.iter().all(Option::is_some),
+            "todo convidado confirmado",
+        )?;
         shot(a, "pronto")?;
+        wait(a, &|_| {
+            participants[1..]
+                .iter()
+                .all(|role| dir.join(format!("{role}-ready")).exists())
+        })?;
+        let seats = a.menu.lan.seats.clone();
+        let code = a.menu.lan.code.clone();
+        button(a, Act::Modes)?;
+        pick_mode(
+            a,
+            if total > 2 || !ally {
+                "defesa"
+            } else {
+                "treino"
+            },
+        )?;
+        shot(a, "limite")?;
+        ensure(
+            !a.menu.hits.iter().any(|h| h.action == Act::Tab(Tab::Mode))
+                && a.menu.lan.seats == seats
+                && a.menu.lan.config.mode == *mode,
+            "limite de grupo sem desconectar nem trocar o modo",
+        )?;
+        button(a, Act::Back)?;
+        button(a, Act::Modes)?;
+        pick_mode(a, alternate)?;
+        button(a, Act::Tab(Tab::Mode))?;
+        ensure(
+            a.menu.lan.config.mode == alternate
+                && a.menu.lan.seats == seats
+                && a.menu.lan.code == code,
+            "a nova regra mantém a sala",
+        )?;
+        shot(a, "troca")?;
+        wait(a, &|_| {
+            participants[1..]
+                .iter()
+                .all(|role| dir.join(format!("{role}-changed")).exists())
+        })?;
+        button(a, Act::Modes)?;
+        pick_mode(a, mode)?;
+        button(a, Act::Tab(Tab::Mode))?;
+        ensure(
+            a.menu.lan.seats == seats && a.menu.lan.config.mode == *mode,
+            "volta ao modo de origem",
+        )?;
         button(a, Act::Lan(LanAct::Start))?;
     } else {
         button(a, Act::Lan(LanAct::Join))?;
@@ -149,6 +244,34 @@ pub fn run(a: &mut App, g: &Device) -> Result<(), String> {
         button(a, Act::Lan(LanAct::Pick(hero)))?;
         shot(a, "equipe")?;
         button(a, Act::Lan(LanAct::Ready))?;
+        wait(a, &|a| {
+            let room = &a.menu.lan;
+            room.guests.len() == total - 1 && room.guests.iter().all(Option::is_some)
+        })?;
+        let room = &a.menu.lan;
+        ensure(
+            room.guest_index
+                .and_then(|i| room.guests.get(i)?.as_ref())
+                .is_some_and(|c| {
+                    c.side == room.config.side && crate::profile::hero(c).id == guest_hero
+                }),
+            "a confirmação do personagem e do time na sala",
+        )?;
+        shot(a, "confirmado")?;
+        ensure(
+            !a.menu.hits.iter().any(|h| h.action == Act::Modes),
+            "modo controlado pelo anfitrião",
+        )?;
+        fs::write(dir.join(format!("{who}-ready")), "ok").map_err(|e| e.to_string())?;
+        wait(a, &|a| a.menu.lan.config.mode == alternate)?;
+        ensure(
+            a.menu.lan.view == LanView::Waiting
+                && crate::profile::hero(&a.menu.lan.config).id == guest_hero
+                && a.menu.lan.guests.len() == total - 1,
+            "o grupo e o personagem após a troca",
+        )?;
+        shot(a, "troca")?;
+        fs::write(dir.join(format!("{who}-changed")), "ok").map_err(|e| e.to_string())?;
     }
     wait(a, &|a| a.playing())?;
     let first = a.game.as_ref().unwrap().player.pos;
@@ -174,15 +297,33 @@ pub fn run(a: &mut App, g: &Device) -> Result<(), String> {
     a.controls.mouse(MouseButton::Left, false);
     let v = a.game.as_ref().unwrap();
     let hero = if host { "abacaxi" } else { guest_hero };
-    let squad = if ally { &v.allies } else { &v.enemies };
-    let other = squad
+    let peers = v
+        .allies
         .iter()
-        .find(|z| Some(z.id) == v.partner_id())
-        .ok_or("Parceiro ausente")?;
+        .chain(&v.enemies)
+        .filter(|z| v.is_human_id(z.id))
+        .count();
+    ensure(peers + 1 == total, "os outros jogadores visíveis")?;
+    if v.teams {
+        ensure(
+            v.config.difficulty == 2 && v.allies.len() == 3 && v.enemies.len() == 4,
+            "times completos com bots no Difícil",
+        )?;
+        let same_team = if side == "ally" {
+            total
+        } else if host || ally {
+            (total + 1) / 2
+        } else {
+            total / 2
+        };
+        ensure(
+            v.allies.iter().filter(|z| v.is_human_id(z.id)).count() + 1 == same_team,
+            "o lado escolhido por cada jogador",
+        )?;
+    }
     println!(
-        "{mode} {side} {who} {} + {} | {:.1} m | {} tiros",
+        "{mode} {side} {who} {} + {peers} | {:.1} m | {} tiros",
         v.hero.id,
-        other.kind,
         first.distance(v.player.pos),
         v.stats.shots
     );
@@ -194,11 +335,27 @@ pub fn run(a: &mut App, g: &Device) -> Result<(), String> {
         "os comandos de cada PC",
     )?;
     fs::write(dir.join(who), "ok").map_err(|e| e.to_string())?;
-    let peer = if host { "guest" } else { "host" };
-    wait(a, &|_| dir.join(peer).exists())?;
+    wait(a, &|_| {
+        participants.iter().all(|role| dir.join(role).exists())
+    })?;
+    if mode == "defesa" {
+        if host {
+            let id = a.game.as_ref().unwrap().allies[0].id;
+            wait(a, &|a| a.game.as_ref().is_some_and(|g| g.garden_bot()))?;
+            ensure(a.playing() && a.game.as_ref().unwrap().allies[0].id == id
+                && a.menu.toast == "Seu parceiro saiu. Um bot assumiu a planta.",
+                "a defesa continua com a mesma planta e avisa o anfitrião")?;
+            shot(a, "substituicao")?;
+        } else {
+            a.act(Act::Back);
+            a.act(Act::Leave);
+            a.act(Act::Accept);
+            ensure(!a.network.connected(), "saída do convidado pelo menu")?;
+        }
+    }
     if mode == "equipes" {
-        // Use the actual timer and result flow after both clients have moved
-        // and fired. Both views must credit exactly one match, even when
+        // Use the actual timer and result flow after all clients have moved
+        // and fired. Each view must credit exactly one match, even when
         // they are on opposite teams.
         let before = a.profile.xp;
         let solo = a.profile.games;
@@ -226,7 +383,11 @@ pub fn run(a: &mut App, g: &Device) -> Result<(), String> {
             "a experiência em rede sem alterar os recordes individuais",
         )?;
         fs::write(dir.join(format!("fim-{who}")), "ok").map_err(|e| e.to_string())?;
-        wait(a, &|_| dir.join(format!("fim-{peer}")).exists())?;
+        wait(a, &|_| {
+            participants
+                .iter()
+                .all(|role| dir.join(format!("fim-{role}")).exists())
+        })?;
     }
     Ok(())
 }

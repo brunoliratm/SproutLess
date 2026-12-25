@@ -1,9 +1,9 @@
 use crate::{
     paint::*,
     profile::Settings,
-    scene::{PortraitForm, Scene},
+    scene::{Camera, PortraitForm, Scene},
 };
-use broto_sim::{ballistics, space, DefenseKind, Event, Game, Mission};
+use broto_sim::{ballistics, space, DefenseKind, Event, Game};
 use glam::{Vec2, Vec3};
 use std::f32::consts::{PI, TAU};
 
@@ -211,6 +211,7 @@ pub struct Hud {
     seed_until: f32,
     alarm_until: f32,
     hurt_dir: Option<Vec3>,
+    bite: Option<(Vec3, f32)>,
     shot: f32,
     cast: f32,
     kill: f32,
@@ -321,25 +322,6 @@ fn bow_tension(p: &mut Paint, center: Vec2, draw: f32) {
     }
 }
 
-fn harvest_load(m: &Mission) -> u32 {
-    m.delivered.saturating_sub(m.captured * 5).min(5)
-}
-
-fn harvest_signal(m: &Mission) -> (Color, f32) {
-    if m.harvest_sealing() {
-        let color = if m.blocked {
-            RED
-        } else if m.close {
-            LIME
-        } else {
-            GOLD
-        };
-        (color, m.harvest_progress())
-    } else {
-        (GOLD, harvest_load(m) as f32 / 5.)
-    }
-}
-
 /// Negative effects live with the health readout, clear of sights, reload
 /// and the ability preview. Multiple causes share space without rotation.
 fn adverse_effects(p: &mut Paint, g: &Game, left: f32, bottom: f32) {
@@ -431,7 +413,11 @@ impl Hud {
         self.damage.retain(|d| g.time - d.time < 0.73);
         for e in events {
             match e.kind.as_str() {
-                "shot" => self.shot = g.time,
+                "shot" => {
+                    self.shot = g.time;
+                    self.bite = None;
+                }
+                "bite" if e.actor == Some(0) => self.bite = Some((e.b, g.time)),
                 "cast" => self.cast = g.time,
                 "seed" => self.seed_until = g.time + 3.,
                 "planted" => self.seed_until = 0.,
@@ -535,7 +521,6 @@ impl Hud {
         let bottom = v.bottom() - 25.;
         let mut allies_top = top;
         let alarm = self.under_attack(g);
-        let harvest = (g.mode == "colheita").then(|| harvest_signal(m));
         // Team modes already announce the goal once and keep a central scoreboard.
         let (width, panel_h) = if g.teams {
             (0., 0.)
@@ -549,26 +534,8 @@ impl Hud {
             let width = 306f32
                 .max(p.width(&status, 16., false) + 38.)
                 .max(p.width(&label, 23., true) + 39.);
-            let width = if harvest.is_some() {
-                width.clamp(360., 510.)
-            } else {
-                width
-            };
-            let d = r(
-                left,
-                top,
-                width,
-                if g.mode == "defesa" || harvest.is_some() {
-                    88.
-                } else {
-                    70.
-                },
-            );
-            let accent = if alarm {
-                RED
-            } else {
-                harvest.map_or(GOLD, |(color, _)| color)
-            };
+            let d = r(left, top, width, if g.mode == "defesa" { 88. } else { 70. });
+            let accent = if alarm { RED } else { GOLD };
             p.slant(d, 5., DEEP.a(0.85));
             p.slant(r(d.x, d.y, 5., d.h), 5., accent);
             p.fit_title(
@@ -577,11 +544,7 @@ impl Hud {
                 top + 21.,
                 23.,
                 width - 39.,
-                if alarm || harvest.is_some() && m.harvest_sealing() && m.blocked {
-                    RED
-                } else {
-                    CREAM
-                },
+                if alarm { RED } else { CREAM },
             );
             p.body(
                 &status,
@@ -604,15 +567,6 @@ impl Hud {
                     g.core.hp / g.core.hp_max,
                     if alarm { RED } else { LIME },
                 );
-            } else if let Some((color, fraction)) = harvest {
-                let track = r(left + 19., top + 69., width - 43., 8.);
-                bar(p, track, fraction, color);
-                if !m.harvest_sealing() {
-                    for i in 1..5 {
-                        let x = track.x + track.w * i as f32 / 5.;
-                        p.block(r(x - 1., track.y - 1., 2., track.h + 2.), DEEP);
-                    }
-                }
             }
             (width, d.h)
         };
@@ -849,8 +803,6 @@ impl Hud {
             let x = a.x.clamp(clamp.x, clamp.end());
             let safe_top = if x < left + width + 32. && g.mode == "defesa" {
                 top + if seed_panel { 310. } else { 169. }
-            } else if x < left + width + 32. && harvest.is_some() {
-                top + panel_h + 64.
             } else if g.teams && t == 0. && (x - 640.).abs() < 200. {
                 // Keep objective markers clear of the LAN countdown.
                 286.
@@ -860,9 +812,7 @@ impl Hud {
                 clamp.y
             };
             let y = a.y.clamp(safe_top, clamp.bottom());
-            if harvest.is_some() && (x - 640.).abs() < 94. && (y - 360.).abs() < 83. {
-                a.y = 270.;
-            } else if (x - 640.).abs() < 43. && (y - 360.).abs() < 45. {
+            if (x - 640.).abs() < 43. && (y - 360.).abs() < 45. {
                 a.y = 302.
             } else {
                 a.y = y
@@ -904,16 +854,6 @@ impl Hud {
                     if alarm { RED } else { LIME },
                     g.core.hp / g.core.hp_max,
                 ),
-                "colheita" if !m.close && space::dist(pl.pos, g.core.pos) > 3.25 => {
-                    let (color, fraction) = harvest_signal(m);
-                    marker(
-                        p,
-                        g.core.pos + Vec3::Y * 2.1,
-                        &m.harvest_letter().to_string(),
-                        color,
-                        fraction,
-                    );
-                }
                 "escolta" if !m.close => marker(
                     p,
                     m.cart.pos + Vec3::Y * 2.4,
@@ -1218,8 +1158,12 @@ impl Hud {
                 self.weapon_fx(p, g, s, scene, scope);
             }
             if pl.reload <= 0. {
-                let center = p.point(scene.reticle);
-                self.aim(p, g, s, scope, center);
+                if g.hero.id == "dioneia" {
+                    self.bite_reticle(p, g, s.reduced, pov);
+                } else {
+                    let center = p.point(scene.reticle);
+                    self.aim(p, g, s, scope, center);
+                }
             }
         }
         let notice = m.prep <= 0. && self.expires > t && !self.message.is_empty();
@@ -1698,17 +1642,26 @@ impl Hud {
             caption(p, &text, 640. + left, y, 18., lilac);
         }
     }
-    fn bite_reticle(&self, p: &mut Paint, g: &Game, reduced: bool) {
-        let center = Vec2::new(640., 360.);
+    fn bite_reticle(&self, p: &mut Paint, g: &Game, reduced: bool, pov: Camera) {
+        let sight = Vec2::new(640., 360.);
         let a = &g.player;
         let t = a.swing.phase();
         let smooth = |v: f32| {
             let x = v.clamp(0., 1.);
             x * x * (3. - 2. * x)
         };
-        let snap = smooth((t - 0.62) / 0.38) * (1. - smooth((t - 1.13) / 0.69));
-        let wind = smooth(t * 1.75) * (1. - smooth((t - 0.55) / 0.41));
-        let focus = g.bite_focus();
+        let snap = smooth((t - 0.72) / 0.28) * (1. - smooth((t - 1.13) / 0.50));
+        let wind = smooth(t / 0.58) * (1. - smooth((t - 0.72) / 0.28));
+        // A defeated victim can vanish on the contact frame. Use the
+        // confirmed bite for the squeeze, never the next enemy in reach.
+        let caught = self
+            .bite
+            .filter(|&(_, at)| (0.0..0.16).contains(&(g.time - at)));
+        let focus = if (1.0..1.4).contains(&t) {
+            caught.map(|(point, _)| point)
+        } else {
+            g.bite_focus()
+        };
         let ready = focus.is_some();
         let color = if a.hit > 0. {
             if a.hit_kill {
@@ -1716,6 +1669,8 @@ impl Hud {
             } else {
                 GOLD
             }
+        } else if caught.is_some() {
+            GOLD
         } else if ready {
             LIME
         } else {
@@ -1724,18 +1679,32 @@ impl Hud {
         // A pair of dark-edged jaws. Their spacing also indicates reach
         // on displays where the lime and cream are hard to distinguish.
         let rest = if ready { 10.5 } else { 14. };
+        // Keep the aiming dot fixed. Only the jaws reach toward the body.
+        // Limit travel so a flank beyond the frustum still reads on screen.
+        let reach = if reduced {
+            0.
+        } else {
+            smooth(t / 0.86) * (1. - smooth((t - 1.05) / 0.34))
+        };
+        let projected = focus.and_then(|pos| {
+            let (uv, depth) = pov.project(pos);
+            (depth > 0.).then_some(p.point(uv))
+        });
+        let offset = projected.map_or(Vec2::ZERO, |pos| (pos - sight).clamp_length_max(128.));
+        let center = sight + offset * reach;
         let gap = if reduced {
             rest - 2. * snap
         } else {
-            rest + 4. * wind - (rest - 5.) * snap
+            let stop = if caught.is_some() { 13. } else { 5. };
+            rest + (if ready { 29. } else { 6. }) * wind + (stop - rest) * snap
         };
-        let half = if ready { 26. } else { 28. };
+        let half = if ready { 26. + 22. * reach } else { 28. };
         // A fang points to the actual candidate even outside a narrow FOV.
         if let Some(pos) = focus {
             let delta = pos - a.pos;
             let side = delta.x * a.yaw.cos() + delta.z * a.yaw.sin();
             let lateral = side / delta.x.hypot(delta.z).max(0.01);
-            if lateral.abs() > 0.18 {
+            if lateral.abs() > 0.18 && (reach < 0.2 || offset.length() >= 127.) {
                 let dir = Vec2::X * lateral.signum();
                 chevrons(
                     p,
@@ -1747,8 +1716,18 @@ impl Hud {
                 );
             }
         }
+        // When the real leaves are on screen, let them take over from
+        // the aiming cue. Keep the dot and off-screen indicator legible.
+        let opacity = p.alpha;
+        if let (Some((_, at)), Some(body)) = (caught, projected) {
+            if p.frame.grow(-30.).contains(body) {
+                p.alpha *= smooth((g.time - at - 0.10) / 0.06);
+            }
+        }
         for sign in [-1., 1.] {
-            let jaw = |x: f32| center + Vec2::new(x, sign * (gap - 4. * (x / half).powi(2)));
+            let jaw = |x: f32| {
+                center + Vec2::new(x, sign * (gap - gap.min(9.) * 0.6 * (x / half).powi(2)))
+            };
             // Dioneia has no viewmodel. Extra outer fangs mark the active
             // Surge without covering the centre or changing the reach cue.
             if a.surge.active() {
@@ -1789,15 +1768,12 @@ impl Hud {
                 }
             }
         }
-        p.disc(center.x, center.y, 2.85, DEEP);
-        p.disc(center.x, center.y, 1.55, color);
+        p.alpha = opacity;
+        p.disc(sight.x, sight.y, 2.85, DEEP);
+        p.disc(sight.x, sight.y, 1.55, color);
     }
 
     fn aim(&self, p: &mut Paint, g: &Game, s: &Settings, scope: bool, center: Vec2) {
-        if g.hero.id == "dioneia" {
-            self.bite_reticle(p, g, s.reduced);
-            return;
-        }
         let a = &g.player;
         let spread = ballistics::spread(g.hero, a);
         let gap = if scope {
@@ -1937,8 +1913,6 @@ impl Hud {
     }
     fn radar(&self, p: &mut Paint, g: &Game, at: Vec2, large: bool) {
         let a = &g.player;
-        let m = &g.mission;
-        let harvest = (g.mode == "colheita").then(|| harvest_signal(m));
         if large {
             p.block(p.frame, DEEP.a(0.77));
         }
@@ -2102,24 +2076,6 @@ impl Hud {
                 18.,
             )
         }
-        if let Some((color, _)) = harvest {
-            if m.harvest_sealing() {
-                let q = plot(g.core.pos);
-                let area = 3.25 * scale;
-                if large || q.distance(at) + area < radius {
-                    p.disc(q.x, q.y, area, color.a(0.13));
-                    p.ring(q.x, q.y, area, 1.5, 1., color.a(0.70));
-                }
-            } else if !m.harvest_ready() {
-                // Only show nearby loose seeds while another pickup helps fill
-                // this basket. The letter badge remains the delivery target.
-                for seed in &g.drops {
-                    if large || plot(seed.pos).distance(at) < radius - 4. {
-                        dot(p, seed.pos, "", GOLD, if large { 3. } else { 1.9 });
-                    }
-                }
-            }
-        }
         let lanes = g.defense_lanes();
         let lane_point = |[x, z]: [f32; 2]| Vec3::new(x, 0., z);
         if large {
@@ -2201,38 +2157,6 @@ impl Hud {
             }
         }
         let point = plot(a.pos);
-        if let Some((color, fraction)) = harvest {
-            let rad = if large { 13. } else { 9. };
-            let d = plot(g.core.pos) - at;
-            let q = at
-                + if large {
-                    d
-                } else {
-                    d.clamp_length_max(radius - rad - 3.)
-                };
-            // Lift the label clear of the player's arrow when the two overlap.
-            let badge = if q.distance(point) < rad + 10. {
-                p.disc(q.x, q.y, 4., color);
-                let dir = (q - point).try_normalize().unwrap_or(-Vec2::Y);
-                let badge = q + dir * (rad + 16.);
-                p.line(q, badge, 1.5, color.a(0.85));
-                badge
-            } else {
-                q
-            };
-            p.disc(badge.x, badge.y, rad + 1., DEEP);
-            p.ring(badge.x, badge.y, rad, 2., 1., color.a(0.55));
-            if fraction > 0. {
-                p.ring(badge.x, badge.y, rad, 2.5, fraction, color);
-            }
-            p.center(
-                &m.harvest_letter().to_string(),
-                badge.x,
-                badge.y,
-                if large { 18. } else { 13. },
-                color,
-            );
-        }
         let dir = if large {
             Vec2::new(a.yaw.sin(), -a.yaw.cos())
         } else {
@@ -2251,8 +2175,6 @@ impl Hud {
             p.mid(
                 if g.mode == "defesa" {
                     "Setas laranja indicam por onde vêm os inimigos    ·    Vasos livres em amarelo"
-                } else if harvest.is_some() {
-                    "Você em branco    ·    Cesto A/B/C    ·    Sementes douradas    ·    Rivais em vermelho"
                 } else {
                     "Você em branco    ·    Aliados em azul    ·    Rivais em vermelho"
                 },

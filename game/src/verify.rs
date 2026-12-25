@@ -63,14 +63,68 @@ fn click(a: &mut App, b: MouseButton, x: i32, y: i32) {
         (1280, 720),
     );
 }
+fn button(a: &mut App, act: Act) -> Result<(), String> {
+    a.menu.age = 1.;
+    a.frame(1280, 720, 0.016);
+    let r = a
+        .menu
+        .hits
+        .iter()
+        .find(|h| h.action == act)
+        .ok_or_else(|| {
+            format!(
+                "Sem {act:?} na tela {:?} ({:?})",
+                a.menu.page, a.menu.lan.view
+            )
+        })?
+        .rect;
+    let f = a.paint.frame;
+    click(
+        a,
+        MouseButton::Left,
+        ((r.x + r.w * 0.5 - f.x) * 1280. / f.w) as i32,
+        ((r.y + r.h * 0.5 - f.y) * 720. / f.h) as i32,
+    );
+    Ok(())
+}
+
 fn select_mode(a: &mut App, id: &str) -> Result<(), String> {
     let index = broto_sim::data()
         .modes
         .iter()
         .position(|m| m.id == id)
         .ok_or_else(|| format!("Modo ausente no catálogo: {id}"))?;
+    let button = a
+        .menu
+        .hits
+        .iter()
+        .find(|h| h.action == Act::Modes)
+        .ok_or_else(|| format!("Seletor de modo ausente: {id}"))?
+        .rect;
+    click(a, MouseButton::Left, button.cx() as i32, button.cy() as i32);
+    a.frame(1280, 720, 0.05);
+    let previous = a.profile.config.mode.clone();
     pick_card(a, index, id)?;
-    ensure(a.profile.config.mode == id, &format!("seleção de {id} por clique"))
+    a.frame(1280, 720, 0.05);
+    ensure(
+        a.profile.config.mode == previous
+            && a.menu.mode_preview.is_some_and(|m| m.index == index)
+            && a.menu.backdrop(&a.profile).figures.is_empty()
+            && !a.menu.hits.iter().any(|h| h.action == Act::Start),
+        "a leitura do modo antes de confirmar, sem personagens da sala",
+    )?;
+    let ok = a
+        .menu
+        .hits
+        .iter()
+        .find(|h| h.action == Act::Tab(Tab::Mode))
+        .ok_or("Selecionar modo ausente")?
+        .rect;
+    click(a, MouseButton::Left, ok.cx() as i32, ok.cy() as i32);
+    ensure(
+        a.menu.mode_preview.is_none() && a.profile.config.mode == id,
+        &format!("seleção de {id} por clique"),
+    )
 }
 
 fn pick_card(a: &mut App, index: usize, id: &str) -> Result<(), String> {
@@ -81,7 +135,12 @@ fn pick_card(a: &mut App, index: usize, id: &str) -> Result<(), String> {
         .find(|h| h.action == Act::Pick(index))
         .ok_or_else(|| format!("Cartão sem área de clique: {id}"))?
         .rect;
-    click(a, MouseButton::Left, rect.cx().round() as i32, rect.cy().round() as i32);
+    click(
+        a,
+        MouseButton::Left,
+        rect.cx().round() as i32,
+        rect.cy().round() as i32,
+    );
     Ok(())
 }
 
@@ -132,25 +191,296 @@ pub fn run(a: &mut App, g: &Device, save: bool) -> Result<(), String> {
         a.menu.age = 1.;
     }
     shot(a, "inicio")?;
-    a.act(Act::Go(Page::Lan));
-    shot(a, "rede")?;
-    let backdrop = a.menu.backdrop(&a.profile);
-    ensure(
-        backdrop.figures.iter().map(|f| f.id).eq(["abacaxi", "marujo"]),
-        "os dois modelos 3D da rede local",
-    )?;
-    for (x, view) in [(375, crate::menu::LanView::Create), (888, crate::menu::LanView::Join)] {
-        click(a, MouseButton::Left, x, 377);
-        ensure(a.menu.lan.view == view, "o clique no personagem da sala")?;
-        a.act(Act::Back);
-        shot(a, "rede")?;
+    ensure(!a.menu.hits.iter().any(|h| h.action == Act::Release), "sem aviso quando a versão está em dia")?;
+    #[cfg(debug_assertions)]
+    if save {
+        a.menu.new_version = Some("v1.5.10".into());
+        shot(a, "atualizacao")?;
+        ensure(a.menu.hits.iter().any(|h| h.action == Act::Release)
+            && a.menu.focus == Some(Act::Go(Page::Setup)), "o aviso não toma o foco de Jogar")?;
+        key(a, Key::Right, true);
+        key(a, Key::Right, false);
+        ensure(a.menu.focus == Some(Act::Release), "o aviso pelo teclado")?;
+        key(a, Key::Left, true);
+        key(a, Key::Left, false);
+        a.menu.new_version = None;
+        ensure(a.menu.focus == Some(Act::Go(Page::Setup)), "o retorno para Jogar")?;
     }
-    a.act(Act::Back);
-    ensure(a.menu.page == Page::Home, "a volta ao menu da rede local")?;
-    shot(a, "inicio")?;
+    use crate::menu::{LanAct, LanView};
+    ensure(
+        !a.menu.hits.iter().any(|h| h.action == Act::Go(Page::Lan)),
+        "uma só entrada para jogar",
+    )?;
     key(a, Key::Return, true);
     key(a, Key::Return, false);
     ensure(a.menu.page == Page::Setup, "a navegação por teclado")?;
+    shot(a, "modo")?;
+    let original = a.profile.config.clone();
+    select_mode(a, "equipes")?;
+    shot(a, "sala")?;
+    ensure(
+        a.menu
+            .hits
+            .iter()
+            .filter(|h| matches!(h.action, Act::Lan(LanAct::Slot(..))))
+            .count()
+            == 3
+            && !a
+                .menu
+                .hits
+                .iter()
+                .any(|h| matches!(h.action, Act::Difficulty(_))),
+        "três vagas aliadas sem seletor de dificuldade",
+    )?;
+    a.act(Act::Lineup(true));
+    shot(a, "rivais")?;
+    ensure(
+        a.menu
+            .hits
+            .iter()
+            .filter(|h| matches!(h.action, Act::Lan(LanAct::Slot(1, _))))
+            .count()
+            == 4,
+        "quatro vagas rivais",
+    )?;
+    a.act(Act::Lineup(false));
+    a.frame(1280, 720, 0.05);
+    let slot = a
+        .menu
+        .hits
+        .iter()
+        .find(|h| h.action == Act::Lan(LanAct::Slot(0, 0)))
+        .unwrap()
+        .rect;
+    click(a, MouseButton::Left, slot.cx() as i32, slot.cy() as i32);
+    shot(a, "convidar")?;
+    ensure(
+        a.menu.lan.invite_choice == Some((0, 0))
+            && !a.menu.hits.iter().any(|h| h.action == Act::Start),
+        "convite em primeiro plano",
+    )?;
+    a.act(Act::Start);
+    ensure(!a.playing(), "o convite bloqueia o início da partida")?;
+    click(a, MouseButton::Left, 1095, 665);
+    ensure(!a.playing() && !a.menu.lan.has_invitation(), "clique fora fecha sem iniciar")?;
+    button(a, Act::Lan(LanAct::Slot(0, 0)))?;
+    a.frame(1280, 720, 0.05);
+    for action in [Act::Lan(LanAct::EditBot), Act::Lan(LanAct::Invite(true))] {
+        key(a, Key::Tab, true);
+        key(a, Key::Tab, false);
+        ensure(a.menu.focus == Some(action), "Tab percorre o menu da vaga")?;
+    }
+    key(a, Key::Escape, true);
+    key(a, Key::Escape, false);
+    ensure(!a.menu.lan.has_invitation() && a.menu.page == Page::Setup, "fechar o convite")?;
+    button(a, Act::Lan(LanAct::Slot(0, 0)))?;
+    button(a, Act::Lan(LanAct::EditBot))?;
+    shot(a, "bot")?;
+    ensure(a.menu.lan.is_editing(), "escolha de bot aliado")?;
+    button(a, Act::Lan(LanAct::Bot(Some(1))))?;
+    shot(a, "time")?;
+    button(a, Act::Lan(LanAct::Slot(0, 0)))?;
+    shot(a, "remover-bot")?;
+    button(a, Act::Lan(LanAct::EditBot))?;
+    ensure(a.menu.focus == Some(Act::Lan(LanAct::Bot(Some(1)))), "trocar mantém o bot atual em foco")?;
+    button(a, Act::Lan(LanAct::Bot(Some(2))))?;
+    ensure(a.menu.lan.bots[0][0] == broto_sim::data().plants[2].id, "trocar o bot na vaga")?;
+    button(a, Act::Lan(LanAct::Slot(0, 0)))?;
+    button(a, Act::Lan(LanAct::Bot(None)))?;
+    shot(a, "vaga-livre")?;
+    ensure(
+        a.menu.lan.bots[0][0].is_empty()
+            && a.menu.backdrop(&a.profile).figures.len() == 1,
+        "remover o aliado libera a vaga",
+    )?;
+    button(a, Act::Lan(LanAct::Slot(0, 0)))?;
+    button(a, Act::Lan(LanAct::EditBot))?;
+    button(a, Act::Lan(LanAct::Bot(Some(1))))?;
+    ensure(!a.menu.lan.bots[0][0].is_empty(), "o bot escolhido")?;
+    for (side, picks) in [(0, &[7, 10][..]), (1, &[8, 4, 0, 10][..])] {
+        a.act(Act::Lineup(side == 1));
+        for (i, &choice) in picks.iter().enumerate() {
+            let slot = i + usize::from(side == 0);
+            a.act(Act::Lan(LanAct::Slot(side, slot)));
+            a.act(Act::Lan(LanAct::EditBot));
+            a.act(Act::Lan(LanAct::Bot(Some(choice))));
+        }
+        shot(
+            a,
+            if side == 0 {
+                "sala-cheia"
+            } else {
+                "sala-rival"
+            },
+        )?;
+        ensure(
+            a.menu.backdrop(&a.profile).figures.len() == 4,
+            "quatro personagens no mesmo cenário",
+        )?;
+    }
+    a.act(Act::Lineup(false));
+    let lineup = a.menu.lan.active_bots();
+    let chosen = a.profile.config.clone();
+    let reduced = a.profile.settings.reduced;
+    a.profile.settings.reduced = true;
+    a.act(Act::Modes);
+    a.frame(1280, 720, 0.05);
+    ensure(
+        a.menu
+            .mode_preview
+            .is_some_and(|v| v.paused && v.elapsed == 0.),
+        "mídia pausada com movimento reduzido",
+    )?;
+    key(a, Key::Tab, true);
+    key(a, Key::Tab, false);
+    ensure(
+        a.menu.tab == Tab::Mode && a.menu.mode_preview.is_some(),
+        "Tab permanece na seleção de modos",
+    )?;
+    key(a, Key::Return, true);
+    key(a, Key::Return, false);
+    ensure(
+        a.menu.mode_preview.is_some() && a.menu.focus == Some(Act::Tab(Tab::Mode)),
+        "Enter permite ler antes de selecionar",
+    )?;
+    a.act(Act::Back);
+    a.profile.settings.reduced = reduced;
+    a.act(Act::Modes);
+    let initial = a.menu.mode_preview.unwrap().index;
+    a.act(Act::Random);
+    let draft = a.menu.mode_preview.unwrap();
+    ensure(draft.index != initial, "sorteio troca somente a prévia")?;
+    a.act(Act::Start);
+    ensure(
+        a.menu.page == Page::Setup && a.game.is_none(),
+        "não iniciar na leitura",
+    )?;
+    if !draft.paused {
+        a.act(Act::ToggleClip);
+    }
+    shot(a, "modos-pausa")?;
+    ensure(
+        a.menu
+            .mode_preview
+            .is_some_and(|v| v.elapsed == draft.elapsed),
+        "pausa do vídeo",
+    )?;
+    a.act(Act::ToggleClip);
+    a.menu.focus = Some(Act::Pick(initial));
+    shot(a, "modos")?;
+    ensure(
+        a.menu
+            .mode_preview
+            .is_some_and(|v| v.index == draft.index && v.elapsed > draft.elapsed),
+        "foco não troca o vídeo",
+    )?;
+    key(a, Key::Escape, true);
+    key(a, Key::Escape, false);
+    ensure(
+        a.menu.mode_preview.is_none()
+            && a.profile.config.mode == chosen.mode
+            && a.profile.config.map == chosen.map
+            && a.menu.lan.active_bots() == lineup,
+        "cancelar troca de modo preserva a sala",
+    )?;
+    #[cfg(debug_assertions)]
+    if save {
+        a.act(Act::Modes);
+        for (i, mode) in broto_sim::data().modes.iter().enumerate() {
+            a.act(Act::Pick(i));
+            a.menu.focus = Some(Act::Pick(i));
+            a.menu.mode_preview.as_mut().unwrap().elapsed = 1.8;
+            shot(a, &format!("modos-{}", mode.id))?;
+        }
+        a.act(Act::Back);
+    }
+    // Browsing a solo mode and a co-op mode must not discard either lineup.
+    for id in ["infinito", "defesa", "equipes"] {
+        a.frame(1280, 720, 0.05);
+        select_mode(a, id)?;
+        a.frame(1280, 720, 0.05);
+        a.mouse_down(
+            glam::Vec2::new(1095. / 1280., 665. / 720.),
+            MouseButton::Left,
+            2,
+        );
+        a.mouse_up(MouseButton::Left);
+        ensure(
+            a.menu.page == Page::Setup && a.menu.lan.active_bots() == lineup,
+            "duplo clique não inicia e as equipes continuam configuradas",
+        )?;
+    }
+    // The co-op seat is independent of both 4v4 drafts, even offline.
+    a.frame(1280, 720, 0.05);
+    select_mode(a, "defesa")?;
+    button(a, Act::Lan(LanAct::Slot(0, 0)))?;
+    shot(a, "convite-guardioes")?;
+    button(a, Act::Lan(LanAct::EditBot))?;
+    button(a, Act::Lan(LanAct::Bot(Some(6))))?;
+    shot(a, "dupla-guardioes")?;
+    ensure(
+        !a.network.connected() && a.menu.backdrop(&a.profile).figures.len() == 2,
+        "a dupla de Guardiões não depende da rede",
+    )?;
+    button(a, Act::Start)?;
+    ensure(
+        a.playing() && !a.menu.online && a.game.as_ref().is_some_and(|g|
+            g.garden_bot() && g.allies[0].hero.as_ref().is_some_and(|h| h.id == broto_sim::data().plants[6].id)
+        ),
+        "o parceiro escolhido entrou na defesa",
+    )?;
+    shot(a, "defesa-com-bot")?;
+    a.act(Act::Back);
+    a.act(Act::Leave);
+    a.act(Act::Accept);
+    button(a, Act::Lan(LanAct::Slot(0, 0)))?;
+    button(a, Act::Lan(LanAct::Bot(None)))?;
+    a.frame(1280, 720, 0.05);
+    ensure(
+        a.menu.lan.garden_bot.is_none() && a.menu.lan.active_bots() == lineup
+            && a.menu.backdrop(&a.profile).figures.len() == 1,
+        "remover o parceiro em Guardiões preserva os times",
+    )?;
+    select_mode(a, "equipes")?;
+    for (tab, tag) in [
+        (Tab::Character, "selecionar-personagem"),
+        (Tab::Arena, "selecionar-mapa"),
+    ] {
+        a.act(Act::Tab(tab));
+        shot(a, tag)?;
+        ensure(
+            !a.menu.hits.iter().any(|h| h.action == Act::Start)
+                && a.menu.pick(glam::Vec2::new(1095., 665.)).map(|h| h.action)
+                    == Some(Act::Tab(Tab::Mode)),
+            "Selecionar ocupa o lugar de Iniciar",
+        )?;
+        a.act(Act::Start);
+        ensure(
+            !a.playing(),
+            "nenhum atalho inicia a partida durante a escolha",
+        )?;
+        click(a, MouseButton::Left, 1095, 665);
+        a.frame(1280, 720, 0.05);
+        ensure(
+            a.menu.page == Page::Setup
+                && a.menu.tab == Tab::Mode
+                && a.menu.lan.active_bots() == lineup
+                && a.menu.backdrop(&a.profile).figures.len() == 4
+                && a.menu.hits.iter().any(|h| h.action == Act::Start),
+            "Selecionar volta à equipe completa antes de iniciar",
+        )?;
+    }
+    a.menu.lan.bots = Default::default();
+    a.act(Act::Lan(LanAct::Join));
+    shot(a, "rede")?;
+    ensure(
+        a.menu.page == Page::Lan && a.menu.lan.view == LanView::Join,
+        "entrar na sala",
+    )?;
+    a.act(Act::Back);
+    ensure(a.menu.page == Page::Setup, "voltar à sala")?;
+    a.profile.config = original;
+    a.menu.lan.sync(&a.profile.config);
     shot(a, "modo")?;
     #[cfg(debug_assertions)]
     if save {
@@ -239,6 +569,7 @@ pub fn run(a: &mut App, g: &Device, save: bool) -> Result<(), String> {
             shot(a, id)?;
         }
         a.act(Act::Back);
+        a.act(Act::Back);
         for (page, id) in [
             (Page::Book, "livro"),
             (Page::Options, "opcoes"),
@@ -248,7 +579,11 @@ pub fn run(a: &mut App, g: &Device, save: bool) -> Result<(), String> {
             a.act(Act::Go(page));
             shot(a, id)?;
             if page == Page::Book {
-                let corn = broto_sim::data().plants.iter().position(|h| h.id == "milho").unwrap();
+                let corn = broto_sim::data()
+                    .plants
+                    .iter()
+                    .position(|h| h.id == "milho")
+                    .unwrap();
                 a.act(Act::Pick(corn));
                 shot(a, "milho-espera")?;
                 shot(a, "milho-disparo")?;
@@ -522,31 +857,6 @@ pub fn run(a: &mut App, g: &Device, save: bool) -> Result<(), String> {
     a.act(Act::Leave);
     a.act(Act::Accept);
     if save {
-        a.profile.config.mode = "colheita".into();
-        a.act(Act::Start);
-        let game = a.game.as_mut().unwrap();
-        game.enemies.clear();
-        game.mission.spawn_in = 5.;
-        game.mission.delivered = 2;
-        let pos = game.core.pos;
-        game.player.pos = pos + broto_sim::Vec3::X * (-pos.x.signum() * 4.);
-        game.player.yaw = pos.x.signum() * std::f32::consts::FRAC_PI_2;
-        game.player.pitch = -0.18;
-        shot(a, "colheita")?;
-        let game = a.game.as_mut().unwrap();
-        game.player.pos.x = pos.x - pos.x.signum() * 2.45;
-        game.mission.carry = 3;
-        game.mission.zones[0].progress = 0.41;
-        shot(a, "colheita-protecao")?;
-        ensure(
-            a.game
-                .as_ref()
-                .is_some_and(|g| g.mission.harvest_sealing() && g.mission.close),
-            "entrega no cesto",
-        )?;
-        a.act(Act::Back);
-        a.act(Act::Leave);
-        a.act(Act::Accept);
         for (id, world, mode) in [
             ("melancia", "farol", "treino"),
             ("medico", "ruinas", "treino"),
@@ -602,13 +912,16 @@ pub fn run(a: &mut App, g: &Device, save: bool) -> Result<(), String> {
             }
             if matches!(
                 id,
-                "mergulhador" | "milho" | "lirio" | "orquidea" | "roqueiro"
-                    | "medico" | "cartografo" | "ninja"
+                "mergulhador"
+                    | "milho"
+                    | "lirio"
+                    | "orquidea"
+                    | "roqueiro"
+                    | "medico"
+                    | "cartografo"
+                    | "ninja"
             ) {
-                ensure(
-                    game.player.power_cd > 0.,
-                    &format!("ativação de {id}"),
-                )?;
+                ensure(game.player.power_cd > 0., &format!("ativação de {id}"))?;
             }
             if id == "roqueiro" {
                 key(a, Key::Z, false);
@@ -740,21 +1053,36 @@ pub fn languages(a: &mut App, g: &Device) -> Result<(), String> {
         crate::capture::save(g, 1280, 720, format!("{out}/idioma-{lang:?}-{scene}.png"))
             .map_err(|e| e.to_string())
     };
-    ensure(a.profile.settings.language == Portuguese, "o idioma inicial")?;
+    ensure(
+        a.profile.settings.language == Portuguese,
+        "o idioma inicial",
+    )?;
     a.act(Act::Go(Page::Options));
     show(a, "menu")?;
     for lang in [English, Spanish] {
         click(a, MouseButton::Left, 330, 498);
-        ensure(a.profile.settings.language == lang, "a seta direita do idioma")?;
+        ensure(
+            a.profile.settings.language == lang,
+            "a seta direita do idioma",
+        )?;
         show(a, "menu")?;
         key(a, Key::Left, true);
         key(a, Key::Left, false);
-        ensure(a.profile.settings.language == lang.cycle(-1), "a seta esquerda do teclado")?;
+        ensure(
+            a.profile.settings.language == lang.cycle(-1),
+            "a seta esquerda do teclado",
+        )?;
         key(a, Key::Right, true);
         key(a, Key::Right, false);
-        ensure(a.profile.settings.language == lang, "a seta direita do teclado")?;
+        ensure(
+            a.profile.settings.language == lang,
+            "a seta direita do teclado",
+        )?;
         a.act(Act::Restore);
-        ensure(a.profile.settings.language == lang, "o idioma após restaurar os controles")?;
+        ensure(
+            a.profile.settings.language == lang,
+            "o idioma após restaurar os controles",
+        )?;
         for (tab, name) in [(1, "som"), (2, "teclas")] {
             a.act(Act::Option(tab));
             show(a, name)?;
@@ -762,7 +1090,14 @@ pub fn languages(a: &mut App, g: &Device) -> Result<(), String> {
         a.act(Act::Option(0));
         a.act(Act::Back);
         show(a, "inicio")?;
-        for (page, name) in [(Page::Career, "carreira"), (Page::Guide, "guia"), (Page::Book, "livro")] {
+        a.menu.new_version = Some("v1.5.10".into());
+        show(a, "atualizacao")?;
+        a.menu.new_version = None;
+        for (page, name) in [
+            (Page::Career, "carreira"),
+            (Page::Guide, "guia"),
+            (Page::Book, "livro"),
+        ] {
             a.act(Act::Go(page));
             show(a, name)?;
             a.act(Act::Back);
@@ -771,11 +1106,26 @@ pub fn languages(a: &mut App, g: &Device) -> Result<(), String> {
         a.profile.config.map = "neve".into();
         a.profile.config.plant = "milho".into();
         a.act(Act::Go(Page::Setup));
-        for (tab, name) in [(Tab::Mode, "modo"), (Tab::Arena, "mapas"), (Tab::Character, "elenco")] {
+        for (tab, name) in [
+            (Tab::Mode, "modo"),
+            (Tab::Arena, "mapas"),
+            (Tab::Character, "elenco"),
+        ] {
             a.act(Act::Tab(tab));
             show(a, name)?;
+            if tab == Tab::Mode {
+                a.act(Act::Modes);
+                show(a, "modos")?;
+                a.act(Act::Back);
+            }
         }
-        a.act(Act::Start);
+        click(a, MouseButton::Left, 1095, 665);
+        ensure(
+            a.menu.page == Page::Setup && a.menu.tab == Tab::Mode,
+            "a seleção do personagem no idioma ativo",
+        )?;
+        show(a, "equipe")?;
+        click(a, MouseButton::Left, 1095, 665);
         ensure(a.playing(), "a entrada na Escolta")?;
         show(a, "carga")?;
         key(a, Key::Escape, true);
@@ -785,10 +1135,16 @@ pub fn languages(a: &mut App, g: &Device) -> Result<(), String> {
         ensure(a.menu.page == Page::Options, "as opções da pausa")?;
         show(a, "opcoes-pausa")?;
         click(a, MouseButton::Left, 82, 498);
-        ensure(a.profile.settings.language == lang.cycle(-1), "a seta esquerda do idioma")?;
+        ensure(
+            a.profile.settings.language == lang.cycle(-1),
+            "a seta esquerda do idioma",
+        )?;
         click(a, MouseButton::Left, 330, 498);
         a.act(Act::Back);
-        ensure(a.game.is_some() && a.menu.page == Page::Paused, "a partida preservada")?;
+        ensure(
+            a.game.is_some() && a.menu.page == Page::Paused,
+            "a partida preservada",
+        )?;
         a.act(Act::Leave);
         a.act(Act::Accept);
         a.act(Act::Back);
@@ -796,7 +1152,10 @@ pub fn languages(a: &mut App, g: &Device) -> Result<(), String> {
         show(a, "retorno")?;
     }
     click(a, MouseButton::Left, 330, 498);
-    ensure(a.profile.settings.language == Portuguese, "o retorno ao português")
+    ensure(
+        a.profile.settings.language == Portuguese,
+        "o retorno ao português",
+    )
 }
 
 #[cfg(debug_assertions)]

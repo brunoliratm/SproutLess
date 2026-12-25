@@ -57,6 +57,7 @@ const tests = noLock ? ['denied','missing','legacy','silent','throws'].map(reaso
   wanted.length ? cases.filter(c=>wanted.includes(c[0])) : extended ? cases : [cases[http?1:0]];
 assert(tests.length);
 const storage = 'sproutless-previa-v1';
+const {version}=JSON.parse(await readFile(new URL('../../package.json',import.meta.url)));
 const catalogueText=`${plants.length+fighters.length} personagens · ${modes.length} modos · ${maps.length} mapas`;
 
 // Reject a package polluted by chunks from the complete edition. This also
@@ -69,7 +70,7 @@ const expectedChunks = new Set([
   ...data.zombies.map(z=>`cast-zombie-${z.id}-bin-gz.js`),
   ...layouts.map(id=>`stage-${id}-gz.js`),
   ...layouts.map(id=>`stage-ambient-${id}-rg-gz.js`),
-  'assets-cover-bin.js','game-wasm.js',
+  'stage-sala-gz.js','assets-cover-bin.js','game-wasm.js',
 ]);
 const generated=/^(?:cast-(?:plant|weapon|undead|zombie)-[a-z0-9-]+-bin-gz|stage-[a-z0-9-]+-gz|assets-cover-bin|game-wasm)\.js$/;
 assert.deepEqual(new Set((await readdir(join(root,'dados'))).filter(name=>generated.test(name))),expectedChunks);
@@ -77,16 +78,16 @@ const prefix = http ? 'http' : 'web';
 const serve = createServer(async (req,res) => {
   let file=req.url.split('?')[0];
   if(exit){
-    if(file==='/sproutless/')return res.writeHead(200,{'Content-Type':'text/html; charset=utf-8'})
+    if(file==='/SproutLess/')return res.writeHead(200,{'Content-Type':'text/html; charset=utf-8'})
       .end('<title>Sproutless</title><a href="./jogar/">Jogar prévia</a>');
-    if(!file.startsWith('/sproutless/jogar/'))return res.writeHead(404).end();
-    file=file==='/sproutless/jogar/'?'/index.html':file.slice('/sproutless/jogar'.length);
+    if(!file.startsWith('/SproutLess/jogar/'))return res.writeHead(404).end();
+    file=file==='/SproutLess/jogar/'?'/index.html':file.slice('/SproutLess/jogar'.length);
   }
   if(!/^\/(index\.html|dados\/[a-z0-9._-]+)$/.test(file)) return res.writeHead(404).end();
   const src = join(root,file);
   const size = (await stat(src).catch(()=>null))?.size;
   if(!size) return res.writeHead(404).end();
-  const type={'.js':'text/javascript','.html':'text/html','.png':'image/png','.ttf':'font/ttf'};
+  const type={'.js':'text/javascript','.html':'text/html','.png':'image/png','.webm':'video/webm','.jpg':'image/jpeg','.ttf':'font/ttf'};
   res.writeHead(200,{'Content-Type':type[extname(src)]||'application/octet-stream','Content-Length':size});
   createReadStream(src).pipe(res);
 });
@@ -144,7 +145,7 @@ function unavailable(reason) {
 // Exercise the real menu and WASM under a project subdirectory. The
 // presentation must also work as the destination of a direct game link.
 async function checkExit(origin) {
-  const site=origin+'/sproutless/', play=site+'jogar/';
+  const site=origin+'/SproutLess/', play=site+'jogar/';
   await browserSession(async page=>{
     page.setDefaultTimeout(30000);
     const ready=async()=>{
@@ -220,7 +221,13 @@ async function check([mode,map,actor,reason],origin) {
     await page.setViewportSize(reason?{width:800,height:511}:extended && !['defesa','escolta'].includes(mode) ? {width:832,height:520} : {width:1152,height:720});
     const warnings=[],files=new Set();
     page.on('console',m=>{if(m.type()==='warning' && /INVALID_|GL_ERROR|uninitialized texture|feedback loop|incomplete framebuffer/i.test(m.text())) warnings.push(m.text());});
-    page.on('request',r=>files.add(r.url().split('/').at(-1)));
+    const versioned=new Set();
+    page.on('request',r=>{
+      const url=new URL(r.url());
+      const file=url.pathname.split('/').at(-1);
+      files.add(file);
+      if(url.searchParams.get('v')?.length===12)versioned.add(file);
+    });
     await page.addInitScript(instrument,{storage,config,reducedGPU:small});
     if(reason)await page.addInitScript(unavailable,reason);
     const shot=what=>page.screenshot({path:join(scratch,prefix+'-'+mode+'-'+map+'-'+actor+'-'+what+'.png')});
@@ -237,10 +244,11 @@ async function check([mode,map,actor,reason],origin) {
     try {
       await page.goto(origin?origin+'/index.html':index.href);
       assert.equal(await page.title(),'Sproutless — Prévia para navegador');
-      assert.equal(await page.locator('#edition').textContent(),'Prévia limitada');
+      assert.equal(await page.locator('#edition').textContent(),'Prévia limitada · Solo · '+version);
+      assert.match(await page.locator('#controls').textContent(),/WASD.*atirar.*P para pausar/);
       const full=await page.locator('#full').textContent();
       assert(full.includes([data.plants.length+data.fighters.length,'personagens,',data.modes.length,'modos e',data.maps.length,'mapas'].join(' ')));
-      assert.match(full,/versão completa no PC/);
+      assert.match(full,/versão completa no PC.*rede local.*4 pessoas.*2 em Guardiões/);
       assert.equal(await page.locator('#catalogue').textContent(),catalogueText);
       if(mode==='defesa' && await page.locator('#splash').isVisible()) await shot('inicio');
       await ready();
@@ -253,7 +261,82 @@ async function check([mode,map,actor,reason],origin) {
       await page.keyboard.press('Enter');
       await frames(4);
       await ready();
+      assert(files.has('stage-sala-gz.js'), 'Sala 3D não carregada');
       if(mode==='defesa')await shot('setup');
+      assert(![...files].some(f=>f.startsWith('modo-')), 'Vídeos antes de abrir os modos');
+      if(mode==='defesa' && !reason) {
+        const click=async(x,y)=>{await page.mouse.click(x*0.9,36+y*0.9);await frames();};
+        const video=page.locator('#mode-video');
+        await click(155,241);
+        await page.waitForFunction(()=>document.querySelector('#mode-video').currentTime>0);
+        assert.match(await video.getAttribute('src'),/defesa\.webm$/);
+        const box=await video.boundingBox();
+        assert(Math.abs(box.x-464*0.9)<2 && Math.abs(box.y-(36+82*0.9))<2 && Math.abs(box.width-768*0.9)<2);
+        await click(510,661);
+        assert(await video.evaluate(v=>v.paused));
+        await click(182,178);
+        assert.match(await video.getAttribute('src'),/equipes\.webm$/);
+        await page.mouse.move(180*0.9,36+355*0.9);
+        await frames();
+        assert.match(await video.getAttribute('src'),/equipes\.webm$/);
+        await click(510,661);
+        await page.waitForFunction(()=>document.querySelector('#mode-video').currentTime>0.1);
+        await shot('modos');
+        await page.keyboard.press('Escape');
+        await frames();
+        assert(await video.isHidden() && !(await video.getAttribute('src')));
+        await video.evaluate(v=>{
+          v.play=()=>{
+            delete v.play;
+            return Promise.reject(new DOMException('Autoplay blocked','NotAllowedError'));
+          };
+        });
+        await click(155,241);
+        assert.match(await video.getAttribute('src'),/defesa\.webm$/);
+        await frames();
+        assert(await video.evaluate(v=>v.paused && v.poster.endsWith('.jpg')));
+        await click(510,661);
+        await page.waitForFunction(()=>document.querySelector('#mode-video').currentTime>0.1);
+        await click(1095,665);
+        assert(await video.isHidden());
+        await page.mouse.down({clickCount:2});
+        await page.mouse.up({clickCount:2});
+        await frames();
+        assert(!files.has('assets-cover-bin.js'), 'Duplo clique em Selecionar iniciou uma partida');
+        await page.mouse.move(1105*0.9,36+665*0.9); // Point at Start, not a character seat.
+        await frames();
+      }
+      if(origin && extended && actor==='bambu') {
+        // The left seat opens under the fourth attack portrait. The cursor
+        // hasn't moved yet, so opening it must not request a different hero.
+        const orchid='cast-plant-orquidea-bin-gz.js';
+        await page.mouse.click(374*0.65,26+200*0.65);
+        await frames(5);
+        assert(!files.has(orchid));
+        await page.evaluate(()=>{
+          const proto=wasm_bindgen.Sproutless.prototype, key=proto.key;
+          window.surgeKeys=[];
+          proto.key=function(...args){
+            if(args[0]==='KeyC') window.surgeKeys.push(args[1]);
+            return key.apply(this,args);
+          };
+        });
+        // Release while the model is loading and verify both edges reach Rust.
+        await page.route(url=>url.pathname.endsWith('/'+orchid),async route=>{
+          await page.keyboard.up('c');
+          await route.fallback();
+        });
+        await page.keyboard.down('c');
+        await page.mouse.move(389*0.65,26+200*0.65);
+        await frames(6);
+        assert(files.has(orchid));
+        assert.deepEqual(await page.evaluate(()=>window.surgeKeys),[true,false]);
+        await page.mouse.move(1050*0.65,26+490*0.65);
+        await frames(9);
+        await shot('bot-surto');
+        await page.keyboard.press('Escape');
+        await frames(5);
+      }
       if(reason){
         await page.mouse.click(684,446);
         await page.waitForFunction(()=>window.stats.grids.length>1 || document.querySelector('#capture')?.offsetWidth);
@@ -265,6 +348,9 @@ async function check([mode,map,actor,reason],origin) {
       await page.waitForFunction(()=>window.stats.grids.length>1 && document.querySelector('#splash').hidden);
       await frames(6);
       assert(files.has('assets-cover-bin.js'));
+      if(http)for(const file of ['motor.js','jogo.js','assets-cover-bin.js','game-wasm.js']){
+        assert(versioned.has(file),'Arquivo sem revisão no cache HTTP: '+file);
+      }
       if(reason==='throws'){
         assert.equal(await page.locator('#game').getAttribute('data-aim'),'menu');
         await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
@@ -373,19 +459,27 @@ async function check([mode,map,actor,reason],origin) {
           await click(330,498);
           await page.waitForFunction(t=>document.documentElement.lang===t,tag);
           assert.equal(await page.title(),'Sproutless — '+title);
-          assert.equal(await page.locator('#edition').textContent(),tag==='en'?'Limited preview':'Vista previa limitada');
-          assert.match(await page.locator('#full').textContent(),tag==='en'?/full game on PC/:/versión completa para PC/);
+          const edition=tag==='en'?'Limited preview · Solo':'Vista previa limitada · Un jugador';
+          assert.equal(await page.locator('#edition').textContent(),edition+' · '+version);
+          assert.match(await page.locator('#controls').textContent(),tag==='en'?/WASD.*fire.*P to pause/:/WASD.*disparar.*P para pausar/);
+          assert.match(await page.locator('#full').textContent(),tag==='en'?/full game on PC.*4 players.*2 in Guardians/:/versión completa para PC.*4 personas.*2 en Guardianes/);
         }
         await page.waitForFunction(key=>JSON.parse(localStorage.getItem(key))?.settings?.language==='es',storage);
         await shot('idioma');
         await click(78,46);
         await click(160,534);
         await click(761,425);
-        await click(985,44);
+        await click(160,322);
         // The arena preview can upload the lighting grid before Start.
         const n=await page.evaluate(()=>window.stats.grids.length);
         await click(120,156);
+        await click(1095,665); // Select returns to the room.
+        assert.equal(await page.locator('#game').getAttribute('data-aim'),'menu');
+        await click(160,405);
         await click(1095,665);
+        assert.equal(await page.locator('#game').getAttribute('data-aim'),'menu');
+        await shot('equipe');
+        await click(1095,665); // Start is only available there.
         await page.waitForFunction(({first,key})=>!!document.pointerLockElement &&
           window.stats.grids.length>first && document.querySelector('#splash').hidden &&
           JSON.parse(localStorage.getItem(key))?.config?.map==='vila',{first:n,key:storage});

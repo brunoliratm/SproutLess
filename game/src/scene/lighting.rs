@@ -50,6 +50,10 @@ fn baked(id: &str) -> &'static [u8] {
 }
 
 pub(super) fn volume(g: &Device, id: &str) -> Texture {
+    // The open party clearing needs only the unoccluded sky sample.
+    if id == "sala" {
+        return Texture::volume(g, [2, 1, 1], &[255; 4], false);
+    }
     let size = ambient_size(id);
     #[cfg(not(target_arch = "wasm32"))]
     let pixels = decode_volume(baked(id), size, 2);
@@ -197,7 +201,8 @@ impl Scene {
             .trim_start_matches("arena-")
             .trim_start_matches("longa-")
         {
-            "deserto" => (vec3(0.94, 0.87, 1.28), vec3(0.78, 0.50, 0.32), 67.),
+            "sala" => (vec3(0.88, 0.95, 1.09), vec3(0.38, 0.19, 0.22), 41.),
+        "deserto" => (vec3(0.94, 0.87, 1.28), vec3(0.78, 0.50, 0.32), 67.),
             "neve" => (vec3(0.77, 0.90, 1.13), vec3(0.42, 0.61, 0.86), 68.),
             "neon" => (vec3(0.98, 1.10, 1.19), vec3(0.08, 0.08, 0.28), 56.),
             "farol" => (vec3(0.75, 0.96, 1.25), vec3(0.33, 0.57, 0.69), 60.),

@@ -1,10 +1,12 @@
-//! Two players, one simulation. The client sends controls only. Lobby
+//! Up to four players, one simulation. Each client sends controls only. Lobby
 //! traffic, input and compressed game frames share the ordered connection.
+mod host;
 #[cfg(test)]
 mod tests;
 mod transport;
 use crate::menu::{LanCmd, LanView, Lobby};
 use broto_sim::{Config, Game, Input};
+use host::Host;
 use serde::{Deserialize, Serialize};
 use std::time::{Duration, Instant};
 use transport::{Joining, Peer, Room};
@@ -16,7 +18,17 @@ const MISMATCH: &str = "A outra cópia do jogo enviou dados incompatíveis.";
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 enum Message {
-    Offer(Config),
+    Offer {
+        host: Config,
+        ally: bool,
+    },
+    Roster {
+        host: Config,
+        guests: Vec<Option<Config>>,
+        seats: Vec<(usize, usize)>,
+        index: usize,
+        bots: [Vec<String>; 2],
+    },
     Ready(Config),
     Start {
         seed: u64,
@@ -41,12 +53,12 @@ enum Message {
 pub(crate) enum Network {
     #[default]
     Offline,
-    Listening(Room),
+    Hosting(Box<Host>),
     Joining(Joining),
     Linked(Box<Session>),
 }
 
-// The host advances only once both windows have drawn the current beat.
+// The host advances only once all windows have drawn the current beat.
 // Keep this out of Game: a pre-match clock must not consume match time.
 #[derive(Clone, Copy, PartialEq)]
 enum Opening {
@@ -72,14 +84,13 @@ impl Opening {
 }
 
 pub(crate) struct Session {
-    host: bool,
+    slot: usize,
     peer: Peer,
     last_read: Instant,
     last_send: Instant,
     opening: Opening,
     drawn: bool,
     guest_shown: bool,
-    beat_time: f32,
     start: Option<(u64, u64)>,
     // Separate one-shot controls from held controls across render frames.
     keys: Input,
@@ -102,17 +113,35 @@ impl Network {
         }
     }
     fn listen(&mut self, l: &mut Lobby, room: Room) {
+        if l.config.mode != "defesa" {
+            l.config.difficulty = 2;
+        }
         l.address = room.address().to_string();
         l.code = room.code();
         l.friend = None;
+        l.guests.clear();
+        l.seats.clear();
+        l.guest_index = None;
         l.view = LanView::Hosting;
-        *self = Self::Listening(room);
+        *self = Self::Hosting(Box::new(Host::new(room)));
     }
     #[cfg(debug_assertions)]
     pub fn local_test_room(&mut self, l: &mut Lobby) -> Result<(), String> {
         self.listen(l, Room::host_at(std::net::Ipv4Addr::LOCALHOST, 0)?);
         Ok(())
     }
+    pub fn change_mode(
+        &mut self,
+        l: &mut Lobby,
+        target: &broto_sim::Mode,
+        wave_level: usize,
+    ) -> bool {
+        let Self::Hosting(host) = self else {
+            return false;
+        };
+        host.change_mode(l, target, wave_level)
+    }
+
     pub fn command(
         &mut self,
         cmd: LanCmd,
@@ -129,30 +158,30 @@ impl Network {
             }
             LanCmd::Connect if l.view == LanView::Join => {
                 *self = Self::Joining(Joining::new(&l.address, &l.code)?);
+                l.friend = None;
+                l.guests.clear();
+                l.seats.clear();
+                l.guest_index = None;
                 l.view = LanView::Connecting;
             }
             LanCmd::Ready if l.view == LanView::Pick => {
                 let s = self.session()?;
-                if s.host || !l.friend.as_ref().is_some_and(|h| h.same_room(&l.config)) {
+                if !l.friend.as_ref().is_some_and(|h| h.same_room(&l.config)) {
                     return Err(MISMATCH.into());
                 }
                 s.send(Message::Ready(l.config.clone()))?;
                 l.view = LanView::Waiting;
             }
             LanCmd::Start if l.view == LanView::Ready => {
-                let s = self.session()?;
-                if !s.host {
+                let Self::Hosting(host) = self else {
                     return Err(MISMATCH.into());
+                };
+                // A join or departure may have arrived since the last UI frame.
+                host.lobby(l)?;
+                if l.view != LanView::Ready {
+                    return Ok(None);
                 }
-                let remote = l.friend.clone().ok_or("O amigo ainda não está pronto.")?;
-                let mut g = Game::new_lan(l.config.clone(), remote, seed)?;
-                g.prepare_navigation();
-                s.send(Message::Start {
-                    seed,
-                    partner: g.partner_id().unwrap(),
-                })?;
-                s.send_frame(&mut g)?;
-                return Ok(Some(g));
+                return host.start(l, seed).map(Some);
             }
             LanCmd::None => {}
             _ => return Err("Não foi possível abrir essa partida.".into()),
@@ -163,18 +192,13 @@ impl Network {
     pub fn lobby(&mut self, l: &mut Lobby, preferred: &Config) -> Result<Option<Game>, String> {
         match self {
             Self::Offline => return Ok(None),
-            Self::Listening(room) => {
-                if let Some(peer) = room.poll()? {
-                    let mut s = Session::new(peer, true);
-                    s.send(Message::Offer(l.config.clone()))?;
-                    *self = Self::Linked(Box::new(s));
-                } else {
-                    return Ok(None);
-                }
+            Self::Hosting(host) => {
+                host.lobby(l)?;
+                return Ok(None);
             }
             Self::Joining(connection) => {
                 if let Some(peer) = connection.poll()? {
-                    *self = Self::Linked(Box::new(Session::new(peer, false)));
+                    *self = Self::Linked(Box::new(Session::new(peer)));
                 } else {
                     return Ok(None);
                 }
@@ -184,7 +208,7 @@ impl Network {
         let s = self.session()?;
         for bytes in s.receive()? {
             if let Some(frame) = bytes.strip_prefix(&[SNAPSHOT]) {
-                if s.host || l.view != LanView::Waiting {
+                if l.view != LanView::Waiting {
                     return Err(MISMATCH.into());
                 }
                 let (seed, id) = s.start.take().ok_or(MISMATCH)?;
@@ -194,23 +218,68 @@ impl Network {
             }
             match read(&bytes)? {
                 Message::Keep => {}
-                Message::Offer(config)
-                    if !s.host && l.view == LanView::Connecting && config.valid_for_lan() =>
+                Message::Offer { host, ally }
+                    if l.view == LanView::Connecting
+                        && host.valid_for_lan()
+                        && (host.mode == "defesa" || host.difficulty == 2) =>
                 {
-                    l.config = config.clone();
+                    l.config = host.clone();
+                    l.invitation_ally = ally;
+                    if !ally && host.mode != "defesa" {
+                        l.config.side = if host.side == "plant" {
+                            "zombie"
+                        } else {
+                            "plant"
+                        }
+                        .into();
+                    }
                     l.config.plant = preferred.plant.clone();
                     l.config.fighter = preferred.fighter.clone();
-                    l.friend = Some(config);
+                    l.friend = Some(host);
                     l.view = LanView::Pick;
                 }
-                Message::Ready(config)
-                    if s.host && l.view == LanView::Hosting && config.same_room(&l.config) =>
-                {
-                    l.friend = Some(config);
-                    l.view = LanView::Ready;
+                Message::Roster {
+                    host,
+                    guests,
+                    seats,
+                    index,
+                    bots,
+                } if matches!(l.view, LanView::Pick | LanView::Waiting) && s.start.is_none() => {
+                    let previous = l.friend.as_ref().ok_or(MISMATCH)?;
+                    if !host.valid_for_lan()
+                        || (host.mode != "defesa" && host.difficulty != 2)
+                        || !same_character(previous, &host)
+                        || index >= guests.len()
+                        || guests.len() >= host.player_limit()
+                        || !valid_seats(&host, &guests, &seats)
+                        || guests.iter().flatten().any(|c| !host.same_room(c))
+                        || !valid_bots(&host, &bots)
+                    {
+                        return Err(MISMATCH.into());
+                    }
+                    // A previous roster can be in flight when Ready is sent.
+                    // Once acknowledged, a reindex can never clear our seat.
+                    let accepted = l.guest_index.is_some_and(|old| l.guests[old].is_some());
+                    match &guests[index] {
+                        Some(mine)
+                            if l.view == LanView::Waiting && same_character(&l.config, mine) =>
+                        {
+                            l.config.clone_from(mine);
+                        }
+                        None if !accepted && previous.same_room(&host) => {}
+                        _ => return Err(MISMATCH.into()),
+                    }
+                    l.friend = Some(host);
+                    l.guest_index = Some(index);
+                    l.guests = guests;
+                    l.seats = seats;
+                    l.apply_roster(bots);
                 }
                 Message::Start { seed, partner }
-                    if !s.host && l.view == LanView::Waiting && s.start.is_none() =>
+                    if l.view == LanView::Waiting
+                        && s.start.is_none()
+                        && l.guest_index.is_some()
+                        && l.guests.iter().all(Option::is_some) =>
                 {
                     s.start = Some((seed, partner));
                 }
@@ -220,15 +289,17 @@ impl Network {
         Ok(None)
     }
     pub fn perk(&mut self, g: &mut Game, index: usize) -> Result<bool, String> {
-        let s = self.session()?;
-        if s.host {
+        if let Self::Hosting(host) = self {
             let waiting = g.waiting_for_perk();
             let selected = g.choose(index);
             if waiting && !g.waiting_for_perk() {
-                s.reset_controls();
+                for s in &mut host.guests {
+                    s.reset_controls();
+                }
             }
             return Ok(selected);
         }
+        let s = self.session()?;
         if !s.picking && g.choices.as_ref().is_some_and(|v| index < v.len()) {
             s.send(Message::Perk {
                 index,
@@ -241,46 +312,81 @@ impl Network {
 
     // The background loop can keep a connection alive without rendering.
     pub fn scene_drawn(&mut self) {
-        if let Self::Linked(s) = self {
-            s.drawn = true;
+        match self {
+            Self::Hosting(host) => host.drawn = true,
+            Self::Linked(s) => s.drawn = true,
+            _ => {}
         }
     }
     pub fn countdown(&self) -> u8 {
         match self {
+            Self::Hosting(host) => host.opening.number(),
             Self::Linked(s) => s.opening.number(),
             _ => 0,
         }
     }
 
     pub fn tick(&mut self, g: &mut Game, input: &Input, dt: f32) -> Result<(), String> {
-        let s = self.session()?;
-        if s.host {
-            s.advance(g, input, dt)
+        if let Self::Hosting(host) = self {
+            host.advance(g, input, dt)
         } else {
-            s.display(g, input, dt)
+            self.session()?.display(g, input, dt)
         }
     }
     // Finish a partial nonblocking write without advancing the simulation or
     // awarding XP a second time. A closed peer cannot revoke a decided match.
     pub fn flush_result(&mut self) {
-        if let Self::Linked(s) = self {
-            if s.host && s.peer.pending() {
-                let _ = s.peer.poll();
+        if let Self::Hosting(host) = self {
+            for s in &mut host.guests {
+                if s.peer.pending() {
+                    let _ = s.peer.poll();
+                }
             }
         }
     }
     pub fn waiting(&self, g: &Game) -> Option<&'static str> {
-        if let Self::Linked(s) = self {
-            if s.opening == Opening::Loading {
-                return Some("Aguardando o outro PC…");
-            }
-            if g.choices.is_none() && between_waves(g) {
-                return Some("Seu parceiro está escolhendo uma melhoria…");
-            }
+        let opening = match self {
+            Self::Hosting(host) => host.opening,
+            Self::Linked(s) => s.opening,
+            _ => return None,
+        };
+        if opening == Opening::Loading {
+            return Some("Aguardando os jogadores…");
+        }
+        if g.choices.is_none() && between_waves(g) {
+            return Some("Seu parceiro está escolhendo uma melhoria…");
         }
         None
     }
 }
+fn same_character(a: &Config, b: &Config) -> bool {
+    a.side == b.side && a.plant == b.plant && a.fighter == b.fighter
+}
+
+fn valid_seats(host: &Config, guests: &[Option<Config>], seats: &[(usize, usize)]) -> bool {
+    seats.len() == guests.len()
+        && seats.iter().enumerate().all(|(i, &(side, slot))| {
+            side < 2
+                && slot < 3 + side
+                && (host.mode != "defesa" || (side, slot) == (0, 0))
+                && !seats[..i].contains(&(side, slot))
+                && guests[i]
+                    .as_ref()
+                    .is_none_or(|g| (g.side == host.side) == (side == 0))
+        })
+}
+fn valid_bots(host: &Config, bots: &[Vec<String>; 2]) -> bool {
+    let data = broto_sim::data();
+    bots.iter().enumerate().all(|(side, ids)| {
+        let plants = (host.side == "plant") == (side == 0);
+        let heroes = if plants { &data.plants } else { &data.fighters };
+        ids.len() <= 3 + side
+            && ids
+                .iter()
+                .all(|id| id.is_empty() || heroes.iter().any(|h| h.id == *id))
+    })
+}
+
 // The guest's choices disappear as soon as its selection is accepted,
 // even if the host is still deciding. The wave counter is shared.
 fn between_waves(g: &Game) -> bool {
@@ -296,17 +402,16 @@ fn read(data: &[u8]) -> Result<Message, String> {
     serde_json::from_slice(data).map_err(|_| MISMATCH.into())
 }
 impl Session {
-    fn new(peer: Peer, host: bool) -> Self {
+    fn new(peer: Peer) -> Self {
         let now = Instant::now();
         Self {
             peer,
-            host,
+            slot: 0,
             last_read: now,
             last_send: now,
             opening: Opening::Loading,
             drawn: false,
             guest_shown: false,
-            beat_time: 0.,
             start: None,
             keys: Input::default(),
             send_in: 0.,
@@ -349,7 +454,7 @@ impl Session {
     fn send_frame(&mut self, g: &mut Game) -> Result<(), String> {
         let mut msg = vec![SNAPSHOT];
         msg.extend_from_slice(&self.saw_life.to_le_bytes());
-        msg.extend(g.partner_snapshot()?);
+        msg.extend(g.guest_snapshot(self.slot)?);
         self.peer.send(&msg)?;
         self.last_send = Instant::now();
         Ok(())
@@ -389,100 +494,6 @@ impl Session {
         self.keys = Input::default();
         self.next_frame = 0.;
     }
-    fn advance(&mut self, g: &mut Game, input: &Input, dt: f32) -> Result<(), String> {
-        let choosing = g.waiting_for_perk();
-        if choosing {
-            self.keys = Input::default();
-        }
-        let mut clicked = false;
-        for data in self.receive()? {
-            match read(&data)? {
-                Message::Keep => {}
-                Message::Shown(n)
-                    if self.opening != Opening::Playing
-                        && !self.guest_shown
-                        && n == self.opening.number() =>
-                {
-                    self.guest_shown = true;
-                }
-                Message::Perk { index, wave } if self.opening == Opening::Playing => {
-                    if g.mission.wave == wave && g.choose_partner(index) {
-                        self.next_frame = 0.;
-                    }
-                }
-                Message::Play {
-                    keys,
-                    yaw,
-                    pitch,
-                    life,
-                } if self.opening == Opening::Playing => {
-                    if life != self.saw_life || self.was_down || choosing {
-                        continue;
-                    }
-                    if !yaw.is_finite()
-                        || !pitch.is_finite()
-                        || yaw.abs() > 100.0
-                        || pitch.abs() > 2.
-                        || [keys.forward, keys.side, keys.turn, keys.look]
-                            .iter()
-                            .any(|v| !v.is_finite() || v.abs() > 1.01)
-                        || keys.next_target.unsigned_abs() > 1
-                    {
-                        return Err(MISMATCH.into());
-                    }
-                    g.partner_look(yaw, pitch);
-                    clicked |= keys.fire;
-                    merge(&mut self.keys, &keys);
-                    self.last_command = Instant::now();
-                }
-                _ => return Err(MISMATCH.into()),
-            }
-        }
-        if self.opening != Opening::Playing {
-            g.player.turn_from_keys(input, dt);
-            if !self.drawn || !self.guest_shown {
-                return Ok(());
-            }
-            if let Opening::Count(_) = self.opening {
-                self.beat_time += dt.clamp(0., 0.1);
-                if self.beat_time < 1. {
-                    return Ok(());
-                }
-                self.beat_time -= 1.;
-            }
-            let n = self.opening.next(g);
-            self.send(Message::Countdown(n))?;
-            self.start_beat(n);
-            return Ok(());
-        }
-        if self.last_command.elapsed() > Duration::from_millis(330) {
-            self.keys = Input::default();
-        }
-        let old_leg = g.mission.cart.first.is_some();
-        // A released click may be followed by another packet in this same
-        // tick. Keep the pulse for this step, but never latch the button.
-        let mut remote = self.keys.clone();
-        remote.fire |= clicked;
-        g.step_lan(dt, input, &remote);
-        self.keys.clear_edges();
-        let down = g.partner_down();
-        if old_leg != g.mission.cart.first.is_some()
-            || (self.was_down && !down)
-            || choosing != g.waiting_for_perk()
-        {
-            self.reset_controls();
-        }
-        self.was_down = down;
-        self.next_frame -= dt;
-        if (self.next_frame <= 0. && !self.peer.pending())
-            || (g.over.is_some() && g.result_left <= 0.)
-        {
-            self.send_frame(g)?;
-            self.next_frame = (self.next_frame + INTERVAL).max(0.);
-        }
-        Ok(())
-    }
-
     fn display(&mut self, g: &mut Game, input: &Input, dt: f32) -> Result<(), String> {
         let opening = self.opening != Opening::Playing;
         if opening && self.drawn && !self.guest_shown {

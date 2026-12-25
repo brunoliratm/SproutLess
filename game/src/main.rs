@@ -24,6 +24,8 @@ fn main() {}
 #[cfg(not(target_arch = "wasm32"))]
 mod verify;
 #[cfg(not(target_arch = "wasm32"))]
+mod updates;
+#[cfg(not(target_arch = "wasm32"))]
 use app::App;
 #[cfg(not(target_arch = "wasm32"))]
 use glow::HasContext;
@@ -190,6 +192,9 @@ fn run() -> Result<(), String> {
     if option == "--janela" {
         app.profile.settings.fullscreen = false;
     }
+    // One optional check per real session. Tests, captures and the web demo
+    // never contact GitHub. Closing the game never waits for the worker.
+    let mut update = updates::check();
     let mut pump = sdl.event_pump()?;
     let mouse = sdl.mouse();
     let mut relative = false;
@@ -201,6 +206,9 @@ fn run() -> Result<(), String> {
         let start = Instant::now();
         let dt = (start - last).as_secs_f32();
         last = start;
+        if let Some(task) = update.take_if(|task| task.is_finished()) {
+            app.menu.new_version = task.join().ok().flatten();
+        }
         for e in pump.poll_iter() {
             app.event(e, window.size());
         }

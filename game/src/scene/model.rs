@@ -9,10 +9,40 @@ pub(super) const VERTEX: &str = concat!(
     include_str!("../shaders/scene.vert")
 );
 
+// Store all four neighbouring values in a single texel. Wrapping at the
+// pixel boundary keeps interpolation and its derivatives continuous.
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn grain(g: &Device) -> crate::gpu::Texture {
+    const D: usize = 512;
+    let mut grid = vec![0u8; D * D];
+    let signed = |v: usize| ((v + D / 2) % D) as f32 - (D / 2) as f32;
+    let fract = |v: f32| v - v.floor();
+    for (i, sample) in grid.iter_mut().enumerate() {
+        let x = signed(i % D);
+        let y = signed(i / D);
+        // Match hash() in scene.frag for the centre of the noise field.
+        let a = fract(x * 0.1031);
+        let b = fract(y * 0.1030);
+        let c = fract(x * 0.0973);
+        let k = a * (b + 33.33) + b * (c + 33.33) + c * (a + 33.33);
+        *sample = (fract(((a + k) + (b + k)) * (c + k)) * 255.).round() as u8;
+    }
+    let mut texels = Vec::with_capacity(D * D * 4);
+    for y in 0..D {
+        for x in 0..D {
+            let at = |u, v| grid[(v % D) * D + u % D];
+            texels.extend([at(x, y), at(x + 1, y), at(x, y + 1), at(x + 1, y + 1)]);
+        }
+    }
+    crate::gpu::Texture::new(g, D as i32, D as i32, false, Some(&texels))
+}
+
 pub(super) fn shader(g: &Device) -> Result<Shader, String> {
     let solid = Shader::new(g, VERTEX, include_str!("../shaders/scene.frag"))?;
     // Different GLSL sampler types must use distinct units, even in studio mode.
     solid.bind();
+    #[cfg(not(target_arch = "wasm32"))]
+    solid.int("grainAtlas", 5);
     solid.int("shadowMap", 1);
     solid.int("mobileShadow", 2);
     solid.int("ambientVolume", 3);

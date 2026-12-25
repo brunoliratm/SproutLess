@@ -434,6 +434,58 @@ fn open_shot_responds_to_a_visible_healing_beam_without_hunting_idle_medics() {
 }
 
 #[test]
+fn a_lone_gunner_regroups_with_a_visible_partner_under_fire_before_patrolling() {
+    let mut g = team_arena();
+    let gun = add_bot(&mut g, "abacaxi", true, Vec3::ZERO);
+    let mate = add_bot(&mut g, "coco", true, Vec3::Z * 15.);
+    let route = g.team_route(g.bot(gun), Focus::Advance);
+    assert!((4.5..9.).contains(&dist(route, g.target_pos(mate))));
+    g.bot_mut(mate).damage_at = g.time;
+    assert_eq!(
+        g.choose_focus(gun, None, false),
+        (Focus::Screen, Some(mate))
+    );
+    let angle = g.screen_ally(g.bot(gun), mate, None).unwrap();
+    assert!((4.2..9.).contains(&dist(angle, g.target_pos(mate))));
+    assert!(dist(angle, g.target_pos(gun)) < 17.);
+    let threat = Vec3::new(8., 0., 13.);
+    let flank = g.screen_ally(g.bot(gun), mate, Some(threat)).unwrap();
+    assert!(dist(flank, threat) <= g.bot(gun).d.range);
+    assert!(dist(flank, g.target_pos(mate)) < 9.);
+    g.time += 2.;
+    assert_ne!(g.choose_focus(gun, None, false).1, Some(mate));
+}
+
+#[test]
+fn guard_steps_around_a_blocked_angle_without_losing_weapon_reach() {
+    let mut g = team_arena();
+    let guard = add_bot(&mut g, "milho", true, Vec3::X * 6.);
+    let mate = add_bot(&mut g, "coco", true, Vec3::ZERO);
+    let threat = Vec3::Z * 12.;
+    g.bot_mut(guard).d.range = 14.;
+    g.world.obstacles.push(Obstacle {
+        x: 3.,
+        z: 6.,
+        w: 1.,
+        d: 0.4,
+        h: 4.,
+        base: 0.,
+        shape: 0,
+    });
+    let z = g.bot(guard);
+    assert_eq!(g.screen_ally(z, mate, None), None);
+    let angle = g.screen_ally(z, mate, Some(threat)).unwrap();
+    assert!(dist(angle, threat) <= z.d.range);
+    assert!(dist(angle, g.target_pos(mate)) >= 4.);
+    assert!(visible_segment(
+        &g.world.obstacles,
+        angle + Vec3::Y * 1.35,
+        threat + Vec3::Y * 1.22,
+        0.05,
+    ));
+}
+
+#[test]
 fn contact_guards_protect_an_exposed_ally_but_finish_a_close_swing() {
     for id in ["marujo", "ferreiro"] {
         let mut game = team_arena();

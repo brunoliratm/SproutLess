@@ -301,8 +301,34 @@ impl Game {
             Target::Enemy(i) => self.enemies[i].velocity,
         }
     }
-    fn observer_eye(observer: &Enemy) -> Vec3 {
+    pub(crate) fn observer_eye(observer: &Enemy) -> Vec3 {
         observer.pos + Vec3::Y * observer.d.height * 0.81
+    }
+    pub(crate) fn target_eye(&self, target: Target) -> Option<Vec3> {
+        match target {
+            Target::Player => Some(self.player.pos + Vec3::Y * self.player.eye),
+            Target::Ally(_) | Target::Enemy(_) => Some(Self::observer_eye(self.bot(target))),
+            Target::Core | Target::Defense(_) => None,
+        }
+    }
+    // Low cover can hide the torso while leaving both faces in sight.
+    // The weapon still needs its own clear path from the muzzle.
+    pub(crate) fn exposed_part(
+        &self,
+        target: Target,
+        accepts: impl Fn(Vec3) -> bool,
+    ) -> Option<Vec3> {
+        let body = self.target_body(target);
+        if accepts(body) {
+            return Some(body);
+        }
+        self.target_eye(target).filter(|&head| accepts(head))
+    }
+    pub(crate) fn body_in_sight(&self, eye: Vec3, target: Target) -> bool {
+        self.exposed_part(target, |point| {
+            line_of_sight(&self.world.obstacles, eye, point)
+        })
+        .is_some()
     }
     pub(crate) fn sees(&self, observer: &Enemy, target: Target, range: f32) -> bool {
         if !self.target_alive(target)
@@ -329,9 +355,8 @@ impl Game {
                 return false;
             }
         }
-        let body = self.target_body(target);
-        in_view(observer.pos, observer.angle, body, range)
-            && line_of_sight(&self.world.obstacles, Self::observer_eye(observer), body)
+        in_view(observer.pos, observer.angle, self.target_pos(target), range)
+            && self.body_in_sight(Self::observer_eye(observer), target)
     }
     /// All information in the returned awareness originated in a recent local
     /// visual contact, a localized sound or a teammate in audible range.
@@ -419,7 +444,7 @@ impl Game {
                 // Fast pressure classes react faster than artillery and support.
                 let delay = if observer.d.boss {
                     0.16
-                } else if self.solo_team_level.is_some() || self.teams && self.partner_id.is_some() {
+                } else if self.solo_team_level.is_some() || self.teams && (self.party_bots || self.partner_id.is_some()) {
                     [0.105, 0.096, 0.090][self.rival_level(observer.ally)]
                 } else if self.teams {
                     match self.config.difficulty {
@@ -1316,8 +1341,13 @@ impl Game {
         } else {
             None
         };
-        let threat_eye = threat + Vec3::Y * 1.25;
-        let our_height = z.d.height * 0.68;
+        let threat_eye = z
+            .awareness
+            .contact
+            .filter(|_| z.awareness.observed(self.time) == Some(threat))
+            .and_then(|t| self.target_eye(t))
+            .unwrap_or(threat + Vec3::Y * 1.6);
+        let our_height = Self::observer_eye(z).y - z.pos.y;
         let mut best = None;
         let mut highest = f32::NEG_INFINITY;
         for p in points {
@@ -1326,6 +1356,7 @@ impl Game {
             let gap = dist(threat, p);
             if !(1.1..=12.).contains(&travel)
                 || gap < 2.3
+                || !retreat && gap > z.d.range.max(5.) * 1.12
                 || self.in_base(p)
                 || !self.world.can_stand_height(p, r + 0.045, z.d.height)
                 || self.hazard_at(p, r, z.ally)
@@ -1346,9 +1377,6 @@ impl Game {
             };
             let vis = line_of_sight(&self.world.obstacles, p + Vec3::Y * our_height, threat_eye);
             if retreat && vis || !retreat && !vis {
-                continue;
-            }
-            if !retreat && gap > z.d.range.max(5.) * 1.12 {
                 continue;
             }
             let nearby_cover = [

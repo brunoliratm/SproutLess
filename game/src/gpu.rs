@@ -290,8 +290,11 @@ pub struct Texture {
 }
 impl Texture {
     pub fn new(g: &Device, w: i32, h: i32, depth: bool, pixels: Option<&[u8]>) -> Self {
+        Self::try_new(g, w, h, depth, pixels).expect("OpenGL texture")
+    }
+    fn try_new(g: &Device, w: i32, h: i32, depth: bool, pixels: Option<&[u8]>) -> Option<Self> {
         unsafe {
-            let id = g.create_texture().unwrap();
+            let id = g.create_texture().ok()?;
             g.bind_texture(gl::TEXTURE_2D, Some(id));
             let params = |key, v| g.tex_parameter_i32(gl::TEXTURE_2D, key, v as i32);
             params(gl::TEXTURE_WRAP_S, gl::CLAMP_TO_EDGE);
@@ -320,11 +323,11 @@ impl Texture {
                 params(gl::TEXTURE_MIN_FILTER, gl::LINEAR_MIPMAP_LINEAR);
                 g.generate_mipmap(gl::TEXTURE_2D);
             }
-            Self {
+            Some(Self {
                 g: g.clone(),
                 id,
                 target: gl::TEXTURE_2D,
-            }
+            })
         }
     }
     pub fn volume(g: &Device, size: [i32; 3], pixels: &[u8], rgb: bool) -> Self {
@@ -428,23 +431,44 @@ pub struct Target {
 }
 impl Target {
     pub fn new(g: &Device, w: i32, h: i32, samples: i32, shadow: bool) -> Self {
+        Self::try_new(g, w, h, samples, shadow).expect("OpenGL framebuffer")
+    }
+    pub fn try_new(g: &Device, w: i32, h: i32, samples: i32, shadow: bool) -> Option<Self> {
         unsafe {
             g.active_texture(gl::TEXTURE0);
-            let texture = Texture::new(g, w, h, shadow, None);
-            let fbo = g.create_framebuffer().unwrap();
+            let texture = Texture::try_new(g, w, h, shadow, None)?;
+            let fbo = g.create_framebuffer().ok()?;
+            // Own attachments as they are created so a failed optional
+            // allocation also releases the texture and partial framebuffer.
+            let mut target = Self {
+                g: g.clone(),
+                fbo,
+                depth: None,
+                multisample: None,
+                texture,
+                w,
+                h,
+                samples,
+            };
             g.bind_framebuffer(gl::FRAMEBUFFER, Some(fbo));
             let attach = if shadow {
                 gl::DEPTH_ATTACHMENT
             } else {
                 gl::COLOR_ATTACHMENT0
             };
-            g.framebuffer_texture_2d(gl::FRAMEBUFFER, attach, gl::TEXTURE_2D, Some(texture.id), 0);
+            g.framebuffer_texture_2d(
+                gl::FRAMEBUFFER,
+                attach,
+                gl::TEXTURE_2D,
+                Some(target.texture.id),
+                0,
+            );
             if shadow {
                 g.draw_buffers(&[gl::NONE]);
                 g.read_buffer(gl::NONE)
             }
             let storage = |fmt, attachment| {
-                let b = g.create_renderbuffer().unwrap();
+                let b = g.create_renderbuffer().ok()?;
                 g.bind_renderbuffer(gl::RENDERBUFFER, Some(b));
                 if samples > 1 {
                     g.renderbuffer_storage_multisample(gl::RENDERBUFFER, samples, fmt, w, h)
@@ -452,29 +476,28 @@ impl Target {
                     g.renderbuffer_storage(gl::RENDERBUFFER, fmt, w, h)
                 }
                 g.framebuffer_renderbuffer(gl::FRAMEBUFFER, attachment, gl::RENDERBUFFER, Some(b));
-                b
+                Some(b)
             };
-            let multisample = (samples > 1 && !shadow).then(|| {
-                let buf = g.create_framebuffer().unwrap();
+            let complete =
+                || g.check_framebuffer_status(gl::FRAMEBUFFER) == gl::FRAMEBUFFER_COMPLETE;
+            if samples > 1 && !shadow {
+                if !complete() {
+                    return None;
+                }
+                let buf = g.create_framebuffer().ok()?;
                 g.bind_framebuffer(gl::FRAMEBUFFER, Some(buf));
-                (buf, storage(gl::RGBA8, gl::COLOR_ATTACHMENT0))
-            });
-            let depth = (!shadow).then(|| storage(gl::DEPTH_COMPONENT24, gl::DEPTH_ATTACHMENT));
-            assert_eq!(
-                g.check_framebuffer_status(gl::FRAMEBUFFER),
-                gl::FRAMEBUFFER_COMPLETE
-            );
-            g.bind_framebuffer(gl::FRAMEBUFFER, None);
-            Self {
-                g: g.clone(),
-                fbo,
-                depth,
-                multisample,
-                texture,
-                w,
-                h,
-                samples,
+                let Some(color) = storage(gl::RGBA8, gl::COLOR_ATTACHMENT0) else {
+                    g.delete_framebuffer(buf);
+                    return None;
+                };
+                target.multisample = Some((buf, color));
             }
+            if !shadow {
+                target.depth = Some(storage(gl::DEPTH_COMPONENT24, gl::DEPTH_ATTACHMENT)?);
+            }
+            let ready = complete();
+            g.bind_framebuffer(gl::FRAMEBUFFER, None);
+            ready.then_some(target)
         }
     }
     pub fn begin(&self) {

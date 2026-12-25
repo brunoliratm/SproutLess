@@ -307,7 +307,16 @@ function pineappleScales(m,cx,cy,cz,sx,sy,sz,skipFace=false,rows=8,count=14){
 function pineapple(m,p) {
   roots(m,p,.50,.43); rosette(m,p,.78,.64,.20,11,.39,.25);
   rosette(m,p,.62,.49,.30,9,.48,.29);
-  stem(m,[[0,.19,0],[-.09,.45,0],[-.075,.69,.02]],[.16,.12,.22],p);
+  // The two branches start inside the same node, even on the outside
+  // of the curved stem. Short, folded bracts grow along the fork.
+  const node=[-.042,.35,.008];
+  stem(m,[[0,.083,0],[-.02,.216,-.015],node,[-.062,.50,.008],[-.04,.658,.014]],
+    [.126,.173,.149,.139,.181],p);
+  for(const s of [-1,1]){
+    leaf(m,[s*.032-.03,.176,.099],[s*.235-.04,.466,.129],.078,'#509841',.12,.29,[0,0,1],'skin',true);
+    leaf(m,[s*.031-.03,.237,-.095],[s*.224-.04,.523,-.148],.088,'#43863e',.15,.29,[0,0,-1],'skin',true);
+  }
+  leaf(m,[-.02,.182,.113],[-.078,.523,.188],.101,'#73b849',.127,.28,[0,0,1],'skin',true);
   pineappleScales(m,0,1.13,0,.48,.61,.40,true);
   organicFace(m,{...p,eye:'#432c20'},1.30,.411,.35,.121,.133,'fierce',0,0,true);
   const grin=new THREE.Shape();
@@ -328,7 +337,9 @@ function pineapple(m,p) {
   for(const side of [-1,1]) foliage(m,p,[side*.045,1.40,.446],[side*.30,1.52,.375],.050,.11,p.dark);
   // The two flowering seed buds grow from the lower crown and aim forward.
   for(const sign of [-1,1]){
-    stem(m,[[sign*.13,.35,.04],[sign*.43,.42,.12],[sign*.59,.68,.28]],[.078,.062,.078],p);
+    stem(m,[node,[sign*.17-.023,.353,.045],[sign*.37,.391,.095],[sign*.478,.47,.16],[sign*.57,.675,.28]],
+      [.097,.093,.071,.064,.074],p);
+    leaf(m,[sign*.24,.34,.12],[sign*.45,.496,.235],.052,'#67aa40',.095,.27,[0,-.4,1],'skin',true);
     pineappleScales(m,sign*.57,.70,.28,.17,.235,.17,false,4,9);
     leaf(m,[sign*.58,.91,.26],[sign*.72,1.11,.20],.07,p.light,.1,.27);
     for(let i=0;i<6;i++){
@@ -390,13 +401,13 @@ function bamboo(m,p) {
   stalk(-.04,.055,1.92,.06,.195,true);
   stalk(.42,.21,1.18,.17,.148,false);
   // The youngest hollow shoot is the natural nozzle.
-  growth(m,[[.41,.61,.09],[.49,.74,.22],[.51,.81,.43]],[.111,.119,.10],p.leaf,'skin');
+  growth(m,[[.454,.62,.211],[.49,.74,.292],[.51,.81,.43]],[.091,.119,.10],p.leaf,'skin');
   torus(m,.51,.81,.455,.104,p.light,'skin');ball(m,.51,.81,.479,.077,.077,.014,p.dark,'skin');
 }
 function watermelon(m,p) {
   roots(m,p,.65,.49,10);rosette(m,p,.89,.70,.12,8,.26,.30);
   for(const s of [-1,1]){
-    growth(m,[[s*.35,.24,-.03],[s*.69,.27,.19],[s*.88,.20,.43],[s*.73,.13,.64]],[.073,.05,.035,.006],p.dark,'skin');
+    growth(m,[[s*.27,.305,-.03],[s*.69,.27,.19],[s*.88,.20,.43],[s*.73,.13,.64]],[.073,.05,.035,.006],p.dark,'skin');
     foliage(m,p,[s*.67,.24,.18],[s*.92,.41,.44],.18,.25,p.light,[0,1,0]);
   }
   stripFruit(m,0,.78,0,.70,.64,.56,'#5daf65','#236b46',9,.012);
@@ -498,7 +509,7 @@ function cacao(m,p) {
     foliage(b,p,[.12,1.59,-.12],[.39,1.70,.29],.125,.04,'#7c9a49',[0,1,0]);
   },.04,1.4);
   for(const s of [-1,1]){
-    stem(m,[[s*.12,.41,-.08],[s*.44,.42,.08],[s*.58,.59,.22]],[.081,.062,.052],{...p,leaf:'#806344'});
+    stem(m,[[-.025,.46,.069],[s*.25,.393,.065],[s*.44,.42,.098],[s*.58,.59,.22]],[.077,.081,.062,.052],{...p,leaf:'#806344'});
     stripFruit(m,s*.57,.63,.24,.18,.29,.16,'#c78a51','#835333',7,.08);
     seed(m,s*.57,.62,.405,.055,'#755038');
   }
@@ -569,7 +580,7 @@ function onion(m,p) {
     }
   },.085,1.3);
   for(const s of [-1,1]){
-    growth(m,[[s*.31,.31,.15],[s*.47,.37,.25],[s*.50,.51,.40]],[.071,.063,.048],'#a77bc3','skin');
+    growth(m,[[s*.236,.35,.104],[s*.374,.321,.19],[s*.47,.37,.25],[s*.50,.51,.40]],[.072,.071,.063,.048],'#a77bc3','skin');
     torus(m,s*.50,.51,.409,.063,'#c6aacd','skin');
     ball(m,s*.50,.51,.427,.036,.036,.011,'#b3d96f','glow');
   }

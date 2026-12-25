@@ -7,7 +7,7 @@ const DT: f32 = 1. / 60.;
 fn range(hero: &'static Hero, dist: f32, head: bool, teams: bool, seed: u64) -> Game {
     let mut g = Game::new(
         Config {
-            mode: "colheita".into(),
+            mode: "infinito".into(),
             ..Config::default()
         },
         seed,

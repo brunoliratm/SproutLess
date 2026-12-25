@@ -280,7 +280,7 @@ function compassWeapon(b,p){
     grip(m,0,-.075,.086,0x795d46);
     triggerHand(m,p,{x:.030,y:-.102,z:.092});
   });
-  b.add('support',m=>supportHand(m,p,{x:-.067,y:-.079,z:-.124,round:.059}),[-.067,-.079,-.124]);
+  // The other hand holds the chart on the world rig.
   b.add('compass-needle',m=>{
     m.poly(0x3f807b,0,.145,-.102,[[0,.092],[-.019,0],[0,-.018],[.019,0]],.009,.002,-PI/2,0,0,'metal');
     m.poly(gold,0,.147,-.102,[[0,-.082],[-.014,0],[0,.012],[.014,0]],.008,.002,-PI/2,0,0,'metal');
@@ -353,6 +353,11 @@ Sculpture.prototype.add=function(geometry,color,x=0,y=0,z=0,rx=0,ry=0,rz=0,sx=1,
   if(c===0x83c2c5||c===0x3d6f89||c===0x6797a2)surface=6;
   geometry.setAttribute('surface',new THREE.BufferAttribute(new Uint8Array(geometry.attributes.position.count).fill(surface),1));
 };
+// Keep the original parts before adding the view-only bevels and engraving.
+const equipment={
+  cuspidor,mergulhador,geada,bomba,apicultor:hiveWeapon,
+  medico:injectorWeapon,cartografo:compassWeapon,
+};
 for(const id of Object.keys(builders)){
   const build=builders[id];
   builders[id]=(b,p)=>{
@@ -373,7 +378,7 @@ for(const id of Object.keys(builders)){
 const originalWeaponBox=Sculpture.prototype.box;
 Sculpture.prototype.box=function(c,x,y,z,sx,sy,sz,rx=0,ry=0,rz=0,kind='normal'){
   const min=Math.min(sx,sy,sz);
-  if(min<.022||kind!=='metal'&&Math.max(sx,sy,sz)<.14){
+  if(this.world||min<.022||kind!=='metal'&&Math.max(sx,sy,sz)<.14){
     originalWeaponBox.call(this,c,x,y,z,sx,sy,sz,rx,ry,rz,kind);
     return;
   }
@@ -391,6 +396,9 @@ Sculpture.prototype.box=function(c,x,y,z,sx,sy,sz,rx=0,ry=0,rz=0,kind='normal'){
 // Fold rings and the cuff share vertices, including the end behind the palm.
 // Use the existing wrist/end anchors because the reload animation moves them.
 sleeve=function(m,p,side,wrist,end,r=.06){
+  // On the world rig the original jacket reaches this pivot. The fingers
+  // stay on the very same grip as the viewmodel throughout the aim.
+  if(m.world){m.wrist=wrist;return;}
   const start=V(wrist),axis=V(end).sub(start),length=axis.length();
   axis.normalize();
   const right=new THREE.Vector3(0,1,0).cross(axis).normalize();
@@ -957,6 +965,7 @@ function bowLimb(m,points){
 // whole hand travels with its reload pivot.
 function fittedFinger(m,color,points,r,p,nailDirection=[0,0,1]){
   const curve=new THREE.CatmullRomCurve3(points.map(V)),steps=weaponId==='roqueiro'?20:10,sides=10;
+  if(m.world){m.tube(color,points,r,'normal',6);return;}
   const frames=curve.computeFrenetFrames(steps,false),positions=[],uv=[],indices=[],colors=[];
   const c=new THREE.Color(color);
   for(let j=0;j<=steps;j++){
@@ -988,7 +997,7 @@ function fittedFinger(m,color,points,r,p,nailDirection=[0,0,1]){
   }
 }
 function gripPalm(m,p,x,y,z,width,height,depth,tilt=0){
-  const geometry=new THREE.SphereGeometry(1,20,12),pos=geometry.attributes.position;
+  const geometry=new THREE.SphereGeometry(1,m.world?10:20,m.world?6:12),pos=geometry.attributes.position;
   for(let i=0;i<pos.count;i++){
     const v=pos.getY(i),u=pos.getX(i),w=pos.getZ(i);
     if(weaponId==='roqueiro'){
@@ -1145,5 +1154,64 @@ function guitarHead(m){
     m.cyl(0x876b77,side*.081,.034,z,.011,.011,.013,0,0,PI/2,'metal',10);
     m.ball(0xe0abc4,side*.093,.034,z,.018,.012,.017,0,0,0,'normal');
     m.pieces.get('normal').at(-1).attributes.surface.array.fill(7);
+  }
+}
+
+
+// Rebuild the viewmodel once at export, with fewer radial segments for the
+// smaller external silhouette. Both hands and the emission point are authored
+// in the same frame as the stock. Bake the change from FPS -Z to actor +Z.
+export function equipWeapon(actor,id){
+  if(!Object.hasOwn(equipment,id))return;
+  const weapon=new THREE.Group();
+  weapon.name='npc-weapon';
+  actor.root.getObjectByName('upper').add(weapon);
+  for(const side of [1,-1]){
+    if(side<0&&['geada','apicultor','cartografo'].includes(id))continue;
+    const wrist=new THREE.Object3D();
+    wrist.name=side>0?'rightGrip':'leftGrip';
+    wrist.position.set(-side*.005,-.169,.049);
+    actor.root.getObjectByName((side>0?'right':'left')+'Fore').add(wrist);
+  }
+  const toWorld=([x,y,z])=>[x,y,-z];
+  const fixed=new Sculpture(true), spear=new Sculpture(true);
+  const mount={add(name,draw){
+    if(name==='support'&&['geada','apicultor'].includes(id))return;
+    const part=name==='harpoon'?spear:fixed;
+    part.wrist=null;
+    draw(part);
+    if(part.wrist){
+      const wrist=new THREE.Object3D();
+      wrist.name=name==='support'?'support-wrist':'trigger-wrist';
+      wrist.position.set(...toWorld(part.wrist));
+      weapon.add(wrist);
+    }
+  }};
+  weaponPalette=appearance[id];weaponId=id;
+  try {
+    const tip=equipment[id](mount,weaponPalette);
+    weapon.userData.tip=toWorld(tip);
+  } finally {
+    weaponPalette=weaponId=undefined;
+  }
+  function attach(part,name){
+    const meshes=part.finish();
+    if(!meshes.length)return;
+    const geometry=mergeGeometries(meshes.map(m=>m.geometry),false);
+    geometry.scale(1,1,-1);
+    const index=geometry.index.array;
+    for(let i=0;i<index.length;i+=3)[index[i],index[i+1]]=[index[i+1],index[i]];
+    const mesh=new THREE.Mesh(geometry,material());
+    mesh.name=name;
+    weapon.add(mesh);
+  }
+  attach(fixed,'npc-receiver');
+  attach(spear,'npc-harpoon');
+  if(id==='bomba'){
+    // Seat the removable payload in the launcher. Its separate pivot still
+    // follows release and recovery, independent of the stock and fingers.
+    const keg=actor.root.getObjectByName('held-keg');
+    keg.position.set(0,.034,.40);
+    weapon.add(keg);
   }
 }

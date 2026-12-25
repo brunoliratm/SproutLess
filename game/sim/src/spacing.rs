@@ -48,7 +48,8 @@ impl Contact {
                 game.target_body(Target::Core),
                 0.025,
             ),
-            _ => line_of_sight(&game.world.obstacles, eye, self.pos + Vec3::Y * 1.18),
+            Some(foe) => game.body_in_sight(eye, foe),
+            None => line_of_sight(&game.world.obstacles, eye, self.pos + Vec3::Y * 1.6),
         }
     }
 }
@@ -211,10 +212,10 @@ impl Game {
                     || cart.is_some()
                     || dist(p, self.mission.cart.pos) > ESCORT_RADIUS)
                 && keep_shot.is_none_or(|t| {
-                    let aim = self.team_aim(z, p, t);
                     dist(p, self.target_pos(t)) <= z.d.range
-                        && self.team_shot_clear(z, p, t, aim)
-                        && !self.friendly_in_lane(z, p, aim)
+                        && self
+                            .team_firing_point(z, p, t)
+                            .is_some_and(|aim| !self.friendly_in_lane(z, p, aim))
                 })
         };
         // A viable reserved offset persists for the existing tactical hold.
@@ -341,9 +342,23 @@ impl Game {
             && recent_pressure
             && (is_ranged || low || gap > z.d.range + 0.15);
 
+        // The preferred range still controls approach and retreat. For a
+        // blocked shot, a sidestep may use the same reach as the trigger.
+        let lane_reach = threat
+            .target
+            .filter(|&foe| self.teams && is_ranged && !hurt && target == Some(foe))
+            .map_or(z.d.range, |foe| self.firing_reach(z, foe));
+        let blocked_swing = threat.target.filter(|&foe| {
+            !is_ranged
+                && z.hero.is_some()
+                && !threat.structure()
+                && gap <= z.d.range + 0.85
+                && self.team_firing_point(z, z.pos, foe).is_none()
+        });
         if !hurt
             && !too_close
-            && (is_ranged && gap > z.d.range * 1.12
+            && blocked_swing.is_none()
+            && (is_ranged && gap > (z.d.range * 1.12).max(lane_reach)
                 || !is_ranged && (gap <= contact || z.d.boss || gap > 8.5))
         {
             return None;
@@ -417,7 +432,8 @@ impl Game {
                     )
                     .is_finite()
             });
-        let melee_slot = side_entry
+        let melee_slot = blocked_swing.is_some()
+            || side_entry
             || obstructed
             || !is_ranged
                 && !z.d.boss
@@ -433,18 +449,23 @@ impl Game {
                     .count()
                     >= 2;
         let crowded_ranged = is_ranged && current_crowd > 0.9 && gap < z.d.range * 1.12;
-        let eye = |p: Vec3| p + Vec3::Y * z.d.height * if threat.structure() { 0.64 } else { 0.68 };
+        let eye = |p: Vec3| {
+            if threat.structure() {
+                p + Vec3::Y * z.d.height * 0.64
+            } else {
+                p + (Self::observer_eye(z) - z.pos)
+            }
+        };
         let held_aim = threat
             .target
-            .filter(|_| self.teams && is_ranged && gap <= z.d.range);
+            .filter(|_| self.teams && is_ranged && gap <= lane_reach);
         let horde_aim = threat
             .target
             .filter(|_| !self.teams && is_ranged && gap <= z.d.range);
         let blocked = |p, check_mates| {
             held_aim.is_some_and(|t| {
-                let aim = self.team_aim(z, p, t);
-                !self.team_shot_clear(z, p, t, aim)
-                    || check_mates && self.friendly_in_lane(z, p, aim)
+                self.team_firing_point(z, p, t)
+                    .is_none_or(|aim| check_mates && self.friendly_in_lane(z, p, aim))
             }) || horde_aim.is_some_and(|t| !self.horde_shot_clear(z, p, t, threat.pos))
         };
         let lane_blocked = |p| blocked(p, true);
@@ -508,7 +529,7 @@ impl Game {
                     && !low
                     && !hurt
                     && !too_close
-                    && (close_limit..=z.d.range).contains(&old_gap)
+                    && (close_limit..=lane_reach).contains(&old_gap)
                     && old_crowd < 1.8
                     && !blocked(old, false)
                     && threat.clear(self, eye(old))
@@ -517,13 +538,18 @@ impl Game {
                     || old_gap > gap + 0.35
                     || withdrawal && !threat.clear(self, eye(old)))
                     && (!hurt || withdrawal)
+                    && (withdrawal || !self.teams || !is_ranged || old_gap <= lane_reach)
                     && (!needs_lane
                         || hurt
                         || progressing
                         || threat.clear(self, eye(old)) && !lane_blocked(old))
                     && (!crowded_ranged || old_crowd < current_crowd + 0.1)
                     && (!exposed_group || hurt || progressing || area(old) <= current_area + 0.08)
-                    && (!melee_slot || old_crowd < 1.8 && (!side_entry || old_gap <= z.d.range))
+                    && (!melee_slot
+                        || old_crowd < 1.8
+                            && (!side_entry || old_gap <= z.d.range)
+                            && blocked_swing
+                                .is_none_or(|foe| self.team_firing_point(z, old, foe).is_some()))
                     && (hurt
                         || too_close
                         || needs_lane
@@ -533,7 +559,7 @@ impl Game {
                         || is_ranged
                             && z.tactic == Tactic::Flank
                             && old_gap >= close_limit
-                            && old_gap <= z.d.range)
+                            && old_gap <= lane_reach)
                 {
                     return Some((z.tactic, old));
                 }
@@ -559,18 +585,30 @@ impl Game {
             away = Vec3::new(z.phase.cos(), 0., z.phase.sin());
         }
         let right = Vec3::new(away.z, 0., -away.x) * if z.phase.sin() >= 0. { 1. } else { -1. };
+        // At the limit a purely lateral step can move the target out of
+        // range. Lean just far enough forward to keep the firing angle.
+        let advance = if gap > z.d.range { away * 0.45 } else { away };
         let mut best = None;
         let mut highest = f32::NEG_INFINITY;
+        let lane_limit = if needs_lane && lane_reach > z.d.range {
+            lane_reach
+        } else {
+            z.d.range * 0.98
+        };
         let mut consider = |p: Vec3, healing: bool| {
             let travel = dist(z.pos, p);
             if travel < 1.05 || travel > 12. || !safe_goal(p) || !direct(p) {
                 return;
             }
             let distance = threat.gap(self, p);
-            let visible = threat.clear(self, eye(p));
+            // Discard unusable ranges before tracing sight and weapon paths.
+            if !hurt && !melee_slot && distance > lane_limit {
+                return;
+            }
             if !hurt && (!too_close || !self.teams && needs_lane) && lane_blocked(p) {
                 return;
             }
+            let visible = threat.clear(self, eye(p));
             if relentless
                 && (!self.teams && !visible
                     || !needs_lane && (!visible || !too_close && distance > gap + 0.65))
@@ -584,6 +622,7 @@ impl Game {
                 if !visible
                     || distance > z.d.range + 3.5
                     || density > 2.2
+                    || blocked_swing.is_some_and(|foe| self.team_firing_point(z, p, foe).is_none())
                     || (side_entry || siege) && distance > z.d.range
                 {
                     return;
@@ -603,9 +642,7 @@ impl Game {
             if too_close && distance < gap + 0.55 && (visible || threat.structure()) {
                 return;
             }
-            if !hurt
-                && (distance > z.d.range * 0.98 || !visible && (threat.structure() || !too_close))
-            {
+            if !hurt && !visible && (threat.structure() || !too_close) {
                 return;
             }
             if crowded_ranged && !hurt && !too_close && density >= current_crowd {
@@ -706,7 +743,7 @@ impl Game {
                     consider(flat(z.pos) + dir.normalize_or_zero() * length, false);
                 }
                 if needs_lane {
-                    for dir in [right - away, -right - away] {
+                    for dir in [right - advance, -right - advance] {
                         consider(flat(z.pos) + dir.normalize_or_zero() * length, false);
                     }
                 }
@@ -873,11 +910,8 @@ mod tests {
             0.,
             z.d.height
         ));
-        assert!(!line_of_sight(
-            &g.world.obstacles,
-            goal + Vec3::Y * z.d.height * 0.68,
-            g.player.pos + Vec3::Y * 1.18
-        ));
+        let eye = goal + (Game::observer_eye(&z) - z.pos);
+        assert!(!g.body_in_sight(eye, Target::Player));
     }
 
     #[test]

@@ -263,7 +263,7 @@ fn native_catalogue_and_legacy_mode_fallback() {
     let ids: Vec<_> = db.modes.iter().map(|mode| mode.id.as_str()).collect();
     assert_eq!(
         ids,
-        ["defesa", "infinito", "colheita", "escolta", "treino", "equipes", "dominio"]
+        ["defesa", "infinito", "escolta", "treino", "equipes", "dominio"]
     );
     for id in ["conquista", "chefes", "tempo"] {
         let config = crate::Config {

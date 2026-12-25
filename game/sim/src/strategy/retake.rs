@@ -26,6 +26,7 @@ struct Push {
     until: f32,
     post: Option<Vec3>,
     wing: u64,
+    zone_offset: Vec3,
     angle: Option<Vec3>,
 }
 
@@ -41,7 +42,13 @@ impl Game {
         }
         if self.mode == "dominio" && m.zones.len() == 3 {
             let sign = if ally { 1 } else { -1 };
-            if m.friendly.max(m.hostile) >= 139 {
+            // A team keeps scoring even on contested flags. Count scoring
+            // ticks instead of treating three held flags as one.
+            let no_time = |score: u32, owner| {
+                let rate = m.zones.iter().filter(|z| z.owner == owner).count() as u32;
+                score + 11 * rate.max(1) >= m.goal_score
+            };
+            if no_time(m.friendly, 1) || no_time(m.hostile, -1) {
                 return None;
             }
             for i in [self.base_index(ally) * 2, 1] {
@@ -171,7 +178,7 @@ impl Game {
         let mut candidates = team
             .iter()
             .filter(|z| {
-                Some(z.id) != self.partner_id
+                !self.is_human_id(z.id)
                     && (!reinforce || dist(z.pos, at) >= 7.)
                     && z.valid()
                     && z.frozen <= 0.
@@ -190,7 +197,7 @@ impl Game {
         });
         let a = *candidates.first()?;
         let waiting = |z: &&Enemy| {
-            Some(z.id) != self.partner_id && z.hp <= 0. && z.respawn_wait - z.death <= 2.45
+            !self.is_human_id(z.id) && z.hp <= 0. && z.respawn_wait - z.death <= 2.45
         };
         let b = candidates.get(1).copied().or_else(|| {
             team.iter()
@@ -235,8 +242,12 @@ impl Game {
         } else {
             0.
         };
+        // Both runners need the same orientation. Mirroring each runner's
+        // own heading would put them on the same spot after a wide split.
+        let approach = flat(at - a.pos).normalize_or_zero();
         Some(Push {
             goal,
+            zone_offset: Vec3::new(-approach.z, 0., approach.x) * 1.65,
             expected: self.time + expected + 0.3,
             pair: [a.id, b.id],
             wing,
@@ -262,7 +273,9 @@ impl Game {
         }
         for ally in [false, true] {
             let orders = &self.strategy.retakes[ally as usize];
-            if self.time < orders.check_at {
+            // Cancel a staging order on the very frame overtime starts,
+            // even when the last tactical check was just a tick ago.
+            if self.time < orders.check_at && !(self.mission.overtime && orders.push.is_some()) {
                 continue;
             }
             let previous = orders.push;
@@ -290,11 +303,21 @@ impl Game {
                     && (self.lane_covered(ally, goal)
                         || self.cart_free(ally, goal)
                         || team.iter().any(|z| {
-                            p.pair.contains(&z.id)
-                                && z.valid()
-                                && (level == 2 && goal == Goal::Cart && dist(z.pos, at) < 7.
-                                    || self.time - z.damage_at < 0.5 && dist(z.pos, at) < 14.
-                                    || z.id == p.pair[1] && dist(z.pos, at) < 13.)
+                            if !p.pair.contains(&z.id) || !z.valid() {
+                                return false;
+                            }
+                            let gap = dist(z.pos, at);
+                            // Once the wing is actually covering the lane,
+                            // the runner can leave cover before the meeting.
+                            level == 2 && goal == Goal::Cart && gap < 7.
+                                || self.time - z.damage_at < 0.5 && gap < 14.
+                                || z.id == p.pair[1] && gap < 13.
+                                || z.id == p.wing
+                                    && gap < 19.
+                                    && (z.wind > 0. || z.attack > 0.)
+                                    && z.awareness.observed(self.time).is_some_and(|s| {
+                                        dist(z.pos, s) <= z.d.range && dist(s, at) < 10.
+                                    })
                         }))
                 {
                     p.release = self.time;
@@ -345,7 +368,8 @@ impl Game {
     }
 
     /// A leading bot jogs up to the fighting lane while its partner
-    /// catches up. A real contact, threat or nearby objective wins.
+    /// catches up. A distant glimpse outside weapon reach need not break
+    /// formation. Damage, a close contact or the end of staging still do.
     pub(crate) fn approach_pace(&self, z: &Enemy) -> f32 {
         let Some(p) = self.strategy.retakes[z.ally as usize].push else {
             return 1.;
@@ -353,6 +377,7 @@ impl Game {
         if self.time >= p.release
             || !p.pair.contains(&z.id)
             || z.awareness.has_visual
+                && z.awareness.last_seen.is_none_or(|q| dist(z.pos, q) <= z.d.range)
             || self.time - z.damage_at < 1.
             || !z.tactic.can_escort()
             || z.evading(self.time)
@@ -454,8 +479,7 @@ impl Game {
         if p.goal == Goal::Cart {
             return None;
         }
-        let axis = flat(at - z.pos).normalize_or_zero();
-        let offset = Vec3::new(-axis.z, 0., axis.x) * if z.id == p.wing { 1.65 } else { -1.65 };
+        let offset = if z.id == p.wing { p.zone_offset } else { -p.zone_offset };
         let lane = at + offset;
         let goal = if self.world.can_stand_height(lane, z.d.radius, z.d.height)
             && self.at_zone(lane, z.d.height, at)
@@ -740,6 +764,58 @@ mod tests {
     }
 
     #[test]
+    fn a_distant_sighting_keeps_the_pair_together_until_the_wing_can_cover() {
+        let mut g = lost_middle();
+        g.coordinate_retakes();
+        let start = g.strategy.retakes[0].push.unwrap();
+        let lead = &mut g.enemies[0];
+        lead.d.range = 10.;
+        lead.awareness.has_visual = true;
+        lead.awareness.last_seen = Some(Vec3::ZERO);
+        assert!(g.approach_pace(&g.enemies[0]) < 1.);
+        let wing = g.enemies.iter_mut().find(|z| z.id == start.wing).unwrap();
+        wing.pos = Vec3::Z * 17.;
+        wing.d.range = 22.;
+        wing.wind = 0.15;
+        wing.awareness.has_visual = true;
+        wing.awareness.last_seen = Some(Vec3::ZERO);
+        g.time += 0.2;
+        g.coordinate_retakes();
+        assert!(g.retaking(&g.enemies[0]));
+        assert_eq!(g.strategy.retakes[0].push.unwrap().release, g.time);
+    }
+
+    #[test]
+    fn opposite_approaches_keep_separate_capture_lanes_after_rounding_a_corner() {
+        let mut g = lost_middle();
+        g.coordinate_retakes();
+        g.enemies[0].pos = Vec3::Z * 5.;
+        g.enemies[1].pos = Vec3::NEG_Z * 5.;
+        let lane = |z| g.retake_order(z, Tactic::Capture, None).unwrap().1;
+        let a = lane(&g.enemies[0]);
+        let b = lane(&g.enemies[1]);
+        assert!(dist(a, b) > 3.);
+        for (z, p) in g.enemies.iter().zip([a, b]) {
+            assert!(g.at_zone(p, z.d.height, g.mission.zones[1].pos));
+        }
+    }
+
+    #[test]
+    fn two_scoring_zones_leave_no_time_to_wait_for_reinforcements() {
+        let mut g = lost_middle();
+        g.mission.hostile = 130;
+        g.mission.zones[0].owner = 0;
+        g.coordinate_retakes();
+        assert!(g.retaking(&g.enemies[0]));
+        g.mission.zones[0].owner = -1;
+        g.mission.zones[0].blocked = true;
+        g.time += 0.2;
+        g.coordinate_retakes();
+        assert!(!g.retaking(&g.enemies[0]));
+        assert_eq!(g.approach_pace(&g.enemies[0]), 1.);
+    }
+
+    #[test]
     fn a_failed_or_frozen_partner_cannot_hold_up_the_survivor() {
         let mut g = lost_middle();
         g.coordinate_retakes();
@@ -755,7 +831,6 @@ mod tests {
         g.time += 1.3;
         g.coordinate_retakes();
         assert!(g.retaking(&g.enemies[0]));
-        g.time += 0.2;
         g.mission.overtime = true;
         g.coordinate_retakes();
         assert!(!g.retaking(&g.enemies[0]));

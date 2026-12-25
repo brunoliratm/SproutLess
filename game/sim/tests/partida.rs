@@ -84,14 +84,6 @@ fn controller(g: &mut Game, nav: &mut broto_sim::Navigation) -> Input {
                 stop = 6.
             }
         }
-        "colheita" => {
-            goal = if g.mission.harvest_ready() {
-                Some(g.core.pos)
-            } else {
-                nearest(g.drops.iter().map(|d| d.pos).collect()).or(goal)
-            };
-            stop = 0.7;
-        }
         "escolta" => {
             // Aim for a walkable spot beside the moving chassis, like a player.
             let c = g.mission.cart.pos;
@@ -651,7 +643,7 @@ fn aproximacao_de_cada_tipo_de_horda() {
         for (k, map) in data().maps.iter().enumerate() {
             let mut g = Game::new(
                 Config {
-                    mode: "colheita".into(),
+                    mode: "infinito".into(),
                     map: map.id.clone(),
                     ..Default::default()
                 },
@@ -716,50 +708,5 @@ fn aproximacao_de_cada_tipo_de_horda() {
             "RAIA {}",
             serde_json::json!({"id":def.id,"ataques":attacks,"poderes":powers,"dano":damage,"primeiro_ataque_dm":first_ranges})
         );
-    }
-}
-
-#[test]
-#[ignore = "Colheita nos 12 mapas e nas três dificuldades, com o mesmo piloto"]
-fn medir_colheita() {
-    for difficulty in [1, 0, 2] {
-        for (i, map) in data().maps.iter().enumerate() {
-            let mut g = Game::new(
-                Config {
-                    mode: "colheita".into(),
-                    map: map.id.clone(),
-                    difficulty,
-                    ..Default::default()
-                },
-                19 + i as u64,
-            );
-            let mut blocked = 0;
-            let mut low = g.player.hp_max;
-            script(
-                &mut g,
-                185,
-                |_| false,
-                |g| {
-                    blocked += u32::from(g.mission.blocked);
-                    low = low.min(g.player.hp);
-                    assert!(g.mission.delivered + g.mission.carry <= 15);
-                    assert!(g.mission.carry <= 5);
-                },
-            );
-            let result = g.over.as_ref().expect("a colheita tem limite de tempo");
-            assert_eq!(result.won, g.mission.captured == 3);
-            eprintln!(
-                "COLHEITA {} {} {} {:.1} {} {} {:.1} {:.0} {}",
-                difficulty,
-                map.id,
-                result.won,
-                g.time,
-                g.stats.kills,
-                g.mission.captured,
-                blocked as f32 / 45.,
-                low,
-                g.status()
-            );
-        }
     }
 }

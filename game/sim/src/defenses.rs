@@ -648,7 +648,7 @@ mod tests {
     fn lane(hero: &str) -> Game {
         let mut g = Game::new(
             Config {
-                mode: "colheita".into(),
+                mode: "infinito".into(),
                 plant: hero.into(),
                 ..Config::default()
             },

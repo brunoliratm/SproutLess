@@ -1167,6 +1167,9 @@ function mechanicalArm(p,d,side){
   p.rod(steel,[-side*.166,-.592,.063],[-side*.200,-.661,.114],.062,.055,8);
   p.rod(iron,[-side*.200,-.661,.114],[-side*.154,-.705,.18],.055,.038,8);
 }
+// The native weapon builder supplies fingers wrapped around the actual grip.
+// Keep the chart in the cartographer's free hand and the wand/hive one-handed.
+const carriedGuns=new Set(['cuspidor','mergulhador','geada','bomba','apicultor','medico','cartografo']);
 lowerArm=function(p,id,d,side,hand=p) {
   if(d.robot){mechanicalArm(p,d,side);return;}
   if(id==='arqueiro'){
@@ -1210,6 +1213,7 @@ lowerArm=function(p,id,d,side,hand=p) {
     [end+.084,wristX,.078,r*.67,r*.68,wristColor],
     [end+.045,wristX,.085,r*.68,r*.71,wristColor],
   ]);
+  if(carriedGuns.has(id)&&(side>0||!['geada','apicultor','cartografo'].includes(id)))return;
   if(id!=='roqueiro') fittedHand(p,id,d,side,r,end,glove,(side===1?rightGrip:leftGrip).has(id));
   if(id==='roqueiro') {
     for(let i=-1;i<=1;i++) p.gem(STEEL,i*r*.60,cuffY,.174,.024,.023,.024);

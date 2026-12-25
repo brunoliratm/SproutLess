@@ -4,6 +4,16 @@ use glam::Vec2;
 use glow::{self as gl, HasContext};
 use std::collections::HashMap;
 
+#[cfg(not(target_arch = "wasm32"))]
+mod clip;
+
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen::prelude::wasm_bindgen]
+extern "C" {
+    #[wasm_bindgen(js_name = sproutModeClip)]
+    fn browser_clip(id: &str, x: f32, y: f32, w: f32, h: f32, paused: bool);
+}
+
 pub const INK: Color = rgb(0x102b26);
 pub const DEEP: Color = rgb(0x081f20);
 pub const CREAM: Color = rgb(0xfff9e1);
@@ -166,6 +176,11 @@ pub struct Paint {
     g: Device,
     shader: Shader,
     atlas: Texture,
+    #[cfg(not(target_arch = "wasm32"))]
+    clip: Option<clip::Clip>,
+    #[cfg(target_arch = "wasm32")]
+    browser_clip_visible: bool,
+    clip_at: Option<i32>,
     vao: gl::VertexArray,
     vbo: gl::Buffer,
     sprites: HashMap<String, Rect>,
@@ -223,6 +238,11 @@ impl Paint {
                 g: g.clone(),
                 shader,
                 atlas,
+                #[cfg(not(target_arch = "wasm32"))]
+                clip: None,
+                #[cfg(target_arch = "wasm32")]
+                browser_clip_visible: false,
+                clip_at: None,
                 vao,
                 vbo,
                 sprites,
@@ -242,12 +262,38 @@ impl Paint {
         self.shift = Vec2::ZERO;
         self.alpha = 1.;
         self.data.clear();
+        self.clip_at = None;
     }
     pub fn point(&self, normalized: Vec2) -> Vec2 {
         Vec2::new(
             self.frame.x + normalized.x * self.frame.w,
             self.frame.y + normalized.y * self.frame.h,
         )
+    }
+    pub fn mode_clip(&mut self, id: &'static str, d: Rect, _elapsed: f32, _paused: bool) {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let clip = self.clip.get_or_insert_with(|| clip::Clip::new(&self.g));
+            if clip.show(&self.g, id, _elapsed) {
+                self.clip_at = Some(self.data.len() as i32);
+                // The UI shader maps these atlas coordinates to the full texture.
+                self.blit(d, r(0., 0., 2048., 4096.), [WHITE; 4], false);
+            }
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let f = self.frame;
+            self.clip_at = Some(0);
+            self.browser_clip_visible = true;
+            browser_clip(
+                id,
+                (d.x + self.shift.x - f.x) / f.w,
+                (d.y + self.shift.y - f.y) / f.h,
+                d.w / f.w,
+                d.h / f.h,
+                _paused,
+            );
+        }
     }
     pub fn finish(&mut self) {
         unsafe {
@@ -268,7 +314,26 @@ impl Paint {
                 as_bytes(self.data.as_flattened()),
                 gl::STREAM_DRAW,
             );
-            g.draw_arrays(gl::TRIANGLES, 0, self.data.len() as i32);
+            #[cfg(not(target_arch = "wasm32"))]
+            let start = if let (Some(at), Some(clip)) = (self.clip_at, &self.clip) {
+                g.draw_arrays(gl::TRIANGLES, 0, at);
+                clip.texture.bind(0);
+                g.draw_arrays(gl::TRIANGLES, at, 6);
+                self.atlas.bind(0);
+                at + 6
+            } else {
+                self.clip = None;
+                0
+            };
+            #[cfg(target_arch = "wasm32")]
+            let start = {
+                if self.browser_clip_visible && self.clip_at.is_none() {
+                    browser_clip("", 0., 0., 0., 0., true);
+                    self.browser_clip_visible = false;
+                }
+                0
+            };
+            g.draw_arrays(gl::TRIANGLES, start, self.data.len() as i32 - start);
             g.bind_vertex_array(None);
             g.disable(gl::BLEND);
         }
@@ -441,7 +506,16 @@ impl Paint {
         let localized = self.language.text(s);
         self.draw_line(&localized, x, y, size, color, big, anchor);
     }
-    fn draw_line(&mut self, s: &str, x: f32, y: f32, size: f32, color: Color, big: bool, anchor: f32) {
+    fn draw_line(
+        &mut self,
+        s: &str,
+        x: f32,
+        y: f32,
+        size: f32,
+        color: Color,
+        big: bool,
+        anchor: f32,
+    ) {
         let scale = size / LETTER_PX;
         let mut cursor = x - self.line_width(s, size, big) * anchor;
         let base = y + size * if big { 0.345 } else { 0.343 };

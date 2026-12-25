@@ -143,7 +143,12 @@ impl Sproutless {
         self.app.motion(Vec2::new(x, y), dx, dy);
     }
 
-    pub fn button(&mut self, button: i16, down: bool, x: f32, y: f32) {
+    pub fn clip_blocked(&mut self) {
+        if let Some(preview) = &mut self.app.menu.mode_preview {
+            preview.paused = true;
+        }
+    }
+    pub fn button(&mut self, button: i16, down: bool, x: f32, y: f32, clicks: u8) {
         let b = match button {
             0 => MouseButton::Left,
             1 => MouseButton::Middle,
@@ -151,7 +156,7 @@ impl Sproutless {
             _ => return,
         };
         if down {
-            self.app.mouse_down(Vec2::new(x, y), b);
+            self.app.mouse_down(Vec2::new(x, y), b, clicks);
         } else {
             self.app.mouse_up(b);
         }

@@ -342,8 +342,9 @@ impl Game {
         let objective = match self.mode.as_str() {
             "escolta" => {
                 let c = &self.mission.cart;
-                if self.mission.remaining < 12.
-                    || c.total - c.travel < 5.
+                // On the return leg the first delivery can end the match
+                // well before the HUD clock or the end of the track.
+                if !self.cart_allows_regroup()
                     || dist(goal, c.pos) <= ESCORT_RADIUS
                     || !continuing && self.at_cart(z.pos, z.d.height)
                     || !(player && self.at_cart(self.player.pos, 1.8)
@@ -709,6 +710,7 @@ mod tests {
     fn escort_reserves_cart_and_separates_watcher_and_flanker() {
         let mut g = game("escolta");
         g.mission.cart.pos = Vec3::ZERO;
+        g.mission.cart.countdown = 0.;
         g.mission.remaining = 60.;
         let p = Vec3::Z * 10.;
         let drifting = Vec3::X * 8.;
@@ -769,6 +771,13 @@ mod tests {
         let replacement = order(&g, 3, drifting).expect("guard slot should reopen");
         assert!(!replacement.flank);
         assert_eq!(replacement.post, guard.post);
+        g.mission.cart.first = Some(Delivery {
+            complete: true,
+            seconds: g.mission.cart.elapsed + 7.,
+            ..Default::default()
+        });
+        assert!(order(&g, 3, drifting).is_none());
+        g.mission.cart.first = None;
         g.mission.remaining = 7.;
         assert!(order(&g, 2, drifting).is_none());
     }

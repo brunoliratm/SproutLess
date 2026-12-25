@@ -268,7 +268,7 @@ pub(super) fn weapon_growth(model: &mut Model) {
     };
     let hint = Vec3::ZERO;
     match model.id.as_str() {
-        "abacaxi" => mount(model, receiver, hint, v(-0.127, 0.045, -0.16), |g, p| {
+        "abacaxi" => mount(model, receiver, hint, v(-0.105, 0.045, -0.16), |g, p| {
             // New pineapple scales flare from a crown of overlapping plates.
             for (y, z, w) in [
                 (0.022, -0.066, 0.027),
@@ -285,7 +285,7 @@ pub(super) fn weapon_growth(model: &mut Model) {
                 );
             }
         }),
-        "pimenta" => mount(model, receiver, hint, v(-0.126, 0.01, -0.10), |g, p| {
+        "pimenta" => mount(model, receiver, hint, v(-0.109, 0.01, -0.10), |g, p| {
             for (y, z, width) in [(0.025, -0.125, 0.027), (-0.038, -0.081, 0.022)] {
                 g.shoot(
                     p,
@@ -317,7 +317,7 @@ pub(super) fn weapon_growth(model: &mut Model) {
                 );
             }
         }),
-        "melancia" => mount(model, receiver, hint, v(-0.185, -0.04, -0.16), |g, p| {
+        "melancia" => mount(model, receiver, hint, v(-0.112, -0.04, -0.16), |g, p| {
             g.shoot(
                 p,
                 v(-0.080, 0.023, -0.022),
@@ -343,10 +343,10 @@ pub(super) fn weapon_growth(model: &mut Model) {
                 material(0x343125, 0x7a5240, 0.),
             );
         }),
-        "lirio" => mount(model, receiver, hint, v(-0.087, 0.045, -0.04), |g, p| {
+        "lirio" => mount(model, receiver, hint, v(-0.071, 0.045, -0.04), |g, p| {
             facets(g, p, 0.077, material(0x4d97b5, 0xd5f4ec, 0.075));
         }),
-        "orquidea" => mount(model, receiver, hint, v(-0.096, 0.045, -0.28), |g, p| {
+        "orquidea" => mount(model, receiver, hint, v(-0.043, 0.045, -0.28), |g, p| {
             for (y, z, w) in [
                 (0.046, 0.026, 0.035),
                 (-0.03, 0.027, 0.030),
@@ -370,7 +370,7 @@ pub(super) fn weapon_growth(model: &mut Model) {
                 material(0x70a9a2, 0xa9f1db, 0.075),
             );
         }),
-        "cacau" => mount(model, receiver, hint, v(-0.126, 0.045, -0.16), |g, p| {
+        "cacau" => mount(model, receiver, hint, v(-0.113, 0.045, -0.16), |g, p| {
             // Grown onto the shared receiver, outside both the rotor and the
             // alternate shell arrangement.
             for (y, z) in [(0.041, 0.068), (-0.018, 0.084), (0.009, -0.065)] {
@@ -384,46 +384,64 @@ pub(super) fn weapon_growth(model: &mut Model) {
                 );
             }
         }),
-        "hortela" => mount(model, receiver, hint, v(-0.170, 0.01, -0.10), |g, p| {
+        "hortela" => mount(model, receiver, hint, v(-0.055, 0.01, -0.10), |g, p| {
             for (y, z, w) in [(0.031, -0.081, 0.037), (-0.045, -0.061, 0.030)] {
                 g.shoot(
                     p,
-                    v(-0.084, y * 0.35, -0.025),
-                    v(-0.059, y, z),
+                    v(-0.107, y * 0.35, -0.025),
+                    v(-0.112, y, z),
                     w,
                     Section::Leaf(0.24),
                     material(0x227c5a, 0xa0e6af, 0.045),
                 );
             }
         }),
-        "pitaya" => mount(model, "fps", hint, v(-0.169, 0.12, -0.28), |g, p| {
-            for (y, z, w) in [(0.04, -0.065, 0.027), (-0.025, 0.057, 0.022)] {
-                g.shoot(
-                    p,
-                    v(-0.048, y * 0.50, z * 0.4),
-                    v(-0.046, y, z),
-                    w,
-                    Section::Leaf(0.05),
-                    material(0x2d7854, 0xc1e785, 0.025),
-                );
+        "pitaya" => {
+            for (root, side) in [("fps", -1.), ("pitaya-left", 1.)] {
+                mount(model, root, hint, v(0.169 * side, 0.12, -0.28), |g, p| {
+                    for (y, z, w) in [(0.04, -0.065, 0.027), (-0.025, 0.057, 0.022)] {
+                        g.shoot(
+                            p,
+                            v(0.048 * side, y * 0.50, z * 0.4),
+                            v(0.046 * side, y, z),
+                            w,
+                            Section::Leaf(0.05),
+                            material(0x2d7854, 0xc1e785, 0.025),
+                        );
+                    }
+                });
             }
-        }),
-        "cebola" => mount(model, receiver, hint, v(-0.131, 0.045, -0.10), |g, p| {
-            for (y, z, width) in [
-                (0.024, -0.092, 0.044),
-                (-0.026, -0.066, 0.032),
-                (0.011, 0.067, 0.028),
-            ] {
-                g.shoot(
-                    p,
-                    v(-0.071, y * 0.25, z * 0.18),
-                    v(-0.036, y, z),
-                    width,
-                    Section::Leaf(0.0),
-                    material(0x785897, 0xdac0ef, 0.04),
-                );
+        }
+        "cebola" | "maracuja" => {
+            let onion = model.id == "cebola";
+            for (pod, direction) in [("pod-a", -1.), ("pod-b", 1.)] {
+                let x = direction * if onion { 0.076 } else { 0.119 };
+                mount(model, pod, hint, v(x, 0.037, -0.082), |g, p| {
+                    for (y, z, w) in [
+                        (0.046, -0.085, 0.036),
+                        (-0.014, -0.064, 0.025),
+                        (0.049, 0.044, 0.021),
+                    ] {
+                        g.shoot(
+                            p,
+                            v(direction * 0.07, y * 0.24, z * 0.21),
+                            v(direction * 0.041, y, z),
+                            if onion { w } else { 0.011 },
+                            if onion {
+                                Section::Leaf(0.)
+                            } else {
+                                Section::Fibre
+                            },
+                            if onion {
+                                material(0x785897, 0xdac0ef, 0.04)
+                            } else {
+                                material(0x7543a8, 0xe3bef2, 0.055)
+                            },
+                        );
+                    }
+                });
             }
-        }),
+        }
         "milho" => mount(
             model,
             "weapon-body",
@@ -436,30 +454,6 @@ pub(super) fn weapon_growth(model: &mut Model) {
                     material(0xbe9031, 0xffe29a, 0.045),
                     material(0x9b7432, 0xd3b75b, 0.02),
                 );
-            },
-        ),
-        "maracuja" => mount(
-            model,
-            "weapon-petal",
-            v(-0.068, 0.062, -0.075),
-            v(-0.149, 0.08, -0.34),
-            |g, p| {
-                // Its signature corona emerges alongside an existing petal.
-                for (y, z) in [
-                    (0.054, -0.018),
-                    (0.029, -0.067),
-                    (-0.019, -0.065),
-                    (-0.042, 0.003),
-                ] {
-                    g.shoot(
-                        p,
-                        v(-0.085, y * 0.2, z * 0.5),
-                        v(-0.052, y, z),
-                        0.010,
-                        Section::Fibre,
-                        material(0x7543a8, 0xe3bef2, 0.055),
-                    );
-                }
             },
         ),
         "coco" => mount(model, receiver, hint, v(-0.153, 0.01, -0.10), |g, p| {
@@ -490,7 +484,7 @@ pub(super) fn weapon_growth(model: &mut Model) {
             model,
             "weapon-petal",
             v(-0.043, 0.065, -0.01),
-            v(-0.101, 0.08, -0.28),
+            v(-0.096, 0.08, -0.28),
             |g, p| {
                 let stem = material(0x738d7a, 0xbbc2a6, 0.0);
                 let flower = material(0x7853b5, 0xe1a9e8, 0.045);
@@ -518,7 +512,7 @@ pub(super) fn weapon_growth(model: &mut Model) {
                 }
             },
         ),
-        "vitoria" => mount(model, "fps", hint, v(-0.180, 0.24, -0.4), |g, p| {
+        "vitoria" => mount(model, "fps", hint, v(-0.193, 0.24, -0.4), |g, p| {
             g.shoot(
                 p,
                 v(-0.025, 0.005, 0.042),
@@ -536,11 +530,12 @@ pub(super) fn weapon_growth(model: &mut Model) {
                 material(0x358e91, 0xa4efe5, 0.06),
             );
         }),
+        // The fruit follows the receiver. The shorter husk at the base opens independently.
         "bananeira" => mount(
             model,
-            "weapon-petal",
-            v(-0.09, 0.016, -0.01),
-            v(-0.181, 0.045, -0.28),
+            receiver,
+            hint,
+            v(-0.156, 0.045, -0.28),
             |g, p| {
                 for (y, z) in [(0.031, -0.068), (-0.029, -0.055)] {
                     g.shoot(
@@ -671,7 +666,7 @@ pub(super) fn weapon_growth(model: &mut Model) {
                 );
             });
         }
-        "roqueiro" => mount(model, receiver, hint, v(-0.153, 0.045, -0.10), |g, p| {
+        "roqueiro" => mount(model, receiver, hint, v(-0.143, 0.045, -0.10), |g, p| {
             // The guitar's resonator grows a lacquered, jagged bridge of metal.
             for (y, z, w) in [
                 (0.027, -0.059, 0.024),
@@ -846,25 +841,87 @@ pub(super) fn weapon_growth(model: &mut Model) {
             let edge = material(0x655586, 0xc695ff, 0.19);
             // Growth runs along the back of the curved blade, away from the
             // glove and the physical cutting edge.
-            mount(model, "escultura", hint, v(-0.043, 0.19, -0.37), |g, p| {
-                g.shoot(
-                    p,
-                    v(-0.042, 0.048, -0.088),
-                    v(-0.020, 0.107, -0.20),
-                    0.019,
-                    Section::Crystal,
-                    edge,
-                );
-                g.shoot(
-                    p,
-                    v(-0.047, -0.017, 0.018),
-                    v(-0.068, -0.042, 0.039),
-                    0.012,
-                    Section::Crystal,
-                    edge,
-                );
-            });
+            for (part, side) in [("escultura", 1.), ("knife-left", -1.)] {
+                mount(model, part, hint, v(-0.043 * side, 0.19, -0.37), |g, p| {
+                    g.shoot(
+                        p,
+                        v(-0.042 * side, 0.048, -0.088),
+                        v(-0.020 * side, 0.107, -0.20),
+                        0.019,
+                        Section::Crystal,
+                        edge,
+                    );
+                    g.shoot(
+                        p,
+                        v(-0.047 * side, -0.017, 0.018),
+                        v(-0.068 * side, -0.042, 0.039),
+                        0.012,
+                        Section::Crystal,
+                        edge,
+                    );
+                });
+            }
         }
         _ => {}
+    }
+}
+
+/// Check the actual receiver cross-section, including posed petals and
+/// duplicated weapons. A stable pivot can still be in empty space.
+#[test]
+fn surge_sockets_stay_between_the_sides_of_the_weapon() {
+    use crate::{State, PLANT_IDS, UNDEAD_WEAPON_IDS};
+    for id in PLANT_IDS.into_iter().chain(UNDEAD_WEAPON_IDS) {
+        let Some(model) = crate::weapon(id) else {
+            continue;
+        };
+        for (aim, reload, kick) in [(0., 0., 0.), (1., 0., 0.7), (0., 0.5, 0.)] {
+            let pose = model.pose(
+                0.8,
+                &State {
+                    surge: 1.,
+                    aim,
+                    reload,
+                    kick,
+                    ..Default::default()
+                },
+            );
+            for (index, detail) in model.parts.iter().enumerate() {
+                let Some(root) = detail.surge_root else {
+                    continue;
+                };
+                let local = pose.matrices[index].inverse();
+                let mut sides = [false; 2];
+                // Cast a line through the pivot along the local X axis.
+                for (mesh, &mat) in model.parts.iter().zip(&pose.matrices) {
+                    if mesh.surge_root.is_some() || mat.x_axis.length_squared() < 1e-6 {
+                        continue;
+                    }
+                    let transform = local * mat;
+                    let point = |j: u32| {
+                        transform.transform_point3(Vec3::from_slice(&mesh.vertices[j as usize]))
+                            - root
+                    };
+                    for tri in mesh.indices.chunks_exact(3) {
+                        let triangle = [point(tri[0]), point(tri[1]), point(tri[2])];
+                        if let Some(hit) =
+                            crate::intersects_edge(-2. * Vec3::X, 2. * Vec3::X, triangle)
+                        {
+                            sides[usize::from(hit.x > 0.)] = true;
+                            if sides == [true; 2] {
+                                break;
+                            }
+                        }
+                    }
+                    if sides == [true; 2] {
+                        break;
+                    }
+                }
+                assert_eq!(
+                    sides, [true; 2],
+                    "{id} socket {root:?}, aim={aim} reload={reload}"
+                );
+            }
+        }
     }
 }

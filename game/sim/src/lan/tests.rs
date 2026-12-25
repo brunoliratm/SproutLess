@@ -28,7 +28,7 @@ fn lan_draft_keeps_both_close_combat_choices_and_picks_ranged_backup() {
                 ..host.clone()
             };
             let g = Game::new_lan(host, guest, seed).unwrap();
-            let partner = g.partner.as_ref().unwrap();
+            let partner = g.guests[0].as_ref().unwrap();
             assert_eq!(g.hero.id, "dioneia");
             assert_eq!(
                 g.bot(partner.slot).kind,
@@ -60,10 +60,12 @@ fn lan_guest_takes_the_right_attack_slot_regardless_of_draft_order() {
                 ..host.clone()
             };
             let g = Game::new_lan(host, guest, seed).unwrap();
-            assert_eq!(g.bot(g.partner.as_ref().unwrap().slot).kind, guest_id);
+            assert_eq!(g.bot(g.guests[0].as_ref().unwrap().slot).kind, guest_id);
             assert!(host_id == "bambu" || g.allies.iter().any(|z| z.kind == "bambu"));
-            assert!(crate::melee(host_id).is_some()
-                || g.allies.iter().any(|z| crate::melee(&z.kind).is_some()));
+            assert!(
+                crate::melee(host_id).is_some()
+                    || g.allies.iter().any(|z| crate::melee(&z.kind).is_some())
+            );
             assert!(g.enemies.iter().any(|z| crate::melee(&z.kind).is_some()));
             assert_eq!(
                 g.enemies
@@ -100,7 +102,7 @@ fn lan_friends_sharing_a_role_keep_support_defense_and_ranged_backup() {
                 .chain(g.allies.iter().map(|z| z.kind.as_str()))
                 .collect();
             assert_eq!(ids[0], host);
-            assert_eq!(g.bot(g.partner.as_ref().unwrap().slot).kind, guest);
+            assert_eq!(g.bot(g.guests[0].as_ref().unwrap().slot).kind, guest);
             for role in [Category::Defense, Category::Support] {
                 assert!(ids.iter().any(|id| Category::of(id) == role), "{ids:?}");
             }
@@ -123,7 +125,7 @@ fn distinct_perspectives_have_eight_actors_on_the_same_map() {
                 continue;
             }
             let mut g = pair(mode, ally);
-            let p = g.partner.as_ref().unwrap();
+            let p = g.guests[0].as_ref().unwrap();
             let mut replica =
                 Game::new_replica(p.config.clone(), 58, g.partner_id().unwrap()).unwrap();
             let host = g.player.pos;
@@ -158,12 +160,12 @@ fn distinct_perspectives_have_eight_actors_on_the_same_map() {
 }
 
 fn replica(g: &Game) -> Game {
-    let p = g.partner.as_ref().unwrap();
+    let p = g.guests[0].as_ref().unwrap();
     Game::new_replica(p.config.clone(), 58, g.partner_id().unwrap()).unwrap()
 }
 
 fn check_frame(g: &mut Game, client: &mut Game) -> usize {
-    let p = g.partner.as_ref().unwrap();
+    let p = g.guests[0].as_ref().unwrap();
     let ally = matches!(p.slot, Target::Ally(_));
     let origin = g.player.pos;
     let other = g.bot(p.slot).pos;
@@ -328,13 +330,13 @@ fn full_matches() {
 }
 
 fn expose(g: &mut Game) -> Target {
-    let slot = g.partner.as_ref().unwrap().slot;
+    let slot = g.guests[0].as_ref().unwrap().slot;
     g.player.pos = Vec3::X * 2.;
     g.player.spawn_protection = 0.;
     let guest = g.bot_mut(slot);
     guest.pos = Vec3::ZERO;
     guest.spawn_protection = 0.;
-    g.partner.as_mut().unwrap().player.spawn_protection = 0.;
+    g.guests[0].as_mut().unwrap().player.spawn_protection = 0.;
     slot
 }
 
@@ -373,15 +375,14 @@ fn lan_bot_damage_follows_same_difficulty_and_guard_for_both_players() {
         let slot = expose(&mut g);
         g.player.aim = 1.;
         g.player.yaw = 0.;
-        let p = g.partner.as_mut().unwrap();
+        let p = g.guests[0].as_mut().unwrap();
         p.player.aim = 1.;
         p.player.yaw = 0.;
         for actor in [Target::Player, slot] {
             g.bot_damage(actor, 30., -Vec3::Z * 4., false);
         }
         assert_eq!(g.player.hp, g.bot(slot).hp);
-        assert!(g
-            .partner
+        assert!(g.guests[0]
             .as_ref()
             .unwrap()
             .events
@@ -518,7 +519,7 @@ fn lan_guest_capture_and_cart_proximity_are_individual() {
         g.bot_mut(slot).pos = g.mission.zones[0].pos;
         g.mission.zones[0].value = if ally { 0.995 } else { -0.995 };
         g.step_lan(1. / 30., &Default::default(), &Default::default());
-        assert!(g.partner.as_ref().unwrap().score > 0);
+        assert!(g.guests[0].as_ref().unwrap().score > 0);
         assert_eq!(g.score, 0);
 
         let mut g = pair("escolta", ally);
@@ -563,14 +564,14 @@ fn lan_fire_field_credits_burn_to_caster_on_both_sides() {
         g.update_areas(1. / 45.);
         g.fields.clear();
         let hp = g.target_health(victim).0;
-        let before = g.partner.as_ref().unwrap().stats.damage;
+        let before = g.guests[0].as_ref().unwrap().stats.damage;
         g.step_lan(1. / 45., &Default::default(), &Default::default());
         let loss = hp - g.target_health(victim).0;
         assert!(
             (loss - 3.6).abs() < 0.001,
             "aliado={ally} dano de fogo {loss}"
         );
-        assert!((g.partner.as_ref().unwrap().stats.damage - before - loss).abs() < 0.001);
+        assert!((g.guests[0].as_ref().unwrap().stats.damage - before - loss).abs() < 0.001);
         assert_eq!(g.stats.damage, 0.);
     }
 }
@@ -636,7 +637,7 @@ fn lan_garden_keeps_the_warned_gate_away_from_either_human() {
         let mut g = Game::new_lan(c.clone(), c, 51).unwrap();
         g.mission.prep = 0.;
         let entry = g.next_entrance().unwrap();
-        let slot = g.partner.as_ref().unwrap().slot;
+        let slot = g.guests[0].as_ref().unwrap().slot;
         g.bot_mut(slot).pos = entry;
         let gate = g.next_entrance().unwrap();
         assert!(dist(entry, gate) > 14.3, "{}", map.id);
@@ -696,7 +697,10 @@ fn lan_garden_announces_two_distinct_fronts_from_the_first_wave() {
 #[test]
 fn lan_garden_bosses_gain_scaled_health_without_buffing_solo_or_horde_damage() {
     for difficulty in 0..3 {
-        let config = Config { difficulty, ..Default::default() };
+        let config = Config {
+            difficulty,
+            ..Default::default()
+        };
         let mut duo = Game::new_lan(config.clone(), config.clone(), 51).unwrap();
         let mut solo = Game::new(config, 51);
         for (block, boss) in mission::BOSSES.iter().enumerate() {
@@ -729,7 +733,7 @@ fn lan_garden_waits_for_both_choices_in_either_order() {
             assert_eq!(g.mission.cleared, DEFENSE_WAVES);
             assert_eq!(g.perks.len(), (DEFENSE_WAVES - 1) as usize);
             assert_eq!(
-                g.partner.as_ref().unwrap().perks.len(),
+                g.guests[0].as_ref().unwrap().perks.len(),
                 (DEFENSE_WAVES - 1) as usize
             );
             break;
@@ -753,15 +757,324 @@ fn lan_garden_waits_for_both_choices_in_either_order() {
         }
         assert!(!g.waiting_for_perk() && g.choices.is_none());
         assert_eq!(g.perks.len(), wave as usize);
-        assert_eq!(g.partner.as_ref().unwrap().perks.len(), wave as usize);
+        assert_eq!(g.guests[0].as_ref().unwrap().perks.len(), wave as usize);
+    }
+}
+
+#[test]
+fn garden_bot_finishes_only_outstanding_choices_and_keeps_the_host_in_control() {
+    for first in ["neither", "host", "guest"] {
+        let mut g = pair("defesa", true);
+        for wave in 1..=DEFENSE_WAVES {
+            assert_eq!(g.mission.wave, wave);
+            g.mission.prep = 0.;
+            g.mission.queue.clear();
+            g.step_party(0.05, &Input::default(), &[]);
+            if wave == DEFENSE_WAVES {
+                assert!(g.result_left > 0.);
+                assert_eq!(g.mission.cleared, DEFENSE_WAVES);
+                break;
+            }
+            if wave == 1 {
+                assert!(g.waiting_for_perk() && g.choices.is_some());
+                if first == "host" {
+                    assert!(g.choose(1));
+                } else if first == "guest" {
+                    assert!(g.choose_partner(0));
+                }
+                g.drop_guest(0);
+                g.drop_guest(0);
+            }
+            let partner = g.guests[0].as_ref().unwrap();
+            assert!(partner.choices.is_none());
+            assert_eq!(partner.perks.len(), wave as usize);
+            if wave != 1 || first != "host" {
+                assert!(g.waiting_for_perk() && g.choices.is_some());
+                assert_eq!(g.perks.len(), wave as usize - 1);
+                assert!(g.choose(1));
+            }
+            assert!(!g.waiting_for_perk());
+            assert_eq!(g.perks.len(), wave as usize);
+        }
+    }
+}
+
+#[test]
+fn garden_bot_keeps_same_body_and_respawn_clock_without_stale_input() {
+    let mut g = pair("defesa", true);
+    let id = g.guest_id(0).unwrap();
+    g.with_guest(|g| {
+        g.player.hp = 36.;
+        g.player.power_cd = 6.;
+        g.player.ammo = 4;
+        g.stats.shots = 7;
+    });
+    let before = g.allies[0].pos;
+    g.guests[0].as_mut().unwrap().input.fire = true;
+    g.drop_guest(0);
+    assert!(g.garden_bot() && g.guest_id(0).is_none());
+    assert_eq!(g.allies[0].id, id);
+    assert_eq!(g.allies[0].pos, before);
+    let p = g.guests[0].as_ref().unwrap();
+    assert!(!p.input.fire);
+    assert_eq!(p.player.hp, 36.);
+    assert_eq!(p.player.power_cd, 6.);
+    assert_eq!(p.player.ammo, 4);
+    assert_eq!(p.stats.shots, 7);
+    assert_eq!(p.hero.id, "milho");
+
+    let mut g = pair("defesa", true);
+    g.with_guest(|g| {
+        g.player.hp = 0.;
+        g.player.down = 0.18;
+    });
+    g.drop_guest(0);
+    g.step_party(0.05, &Input::default(), &[]);
+    assert!(g.partner_down());
+    for _ in 0..5 {
+        g.step_party(0.05, &Input::default(), &[]);
+    }
+    assert!(!g.partner_down());
+    assert!(g.allies[0].hp > 0.);
+}
+
+#[test]
+fn garden_bot_moves_and_damages_visible_attackers_with_every_plant() {
+    for hero in &data().plants {
+        let mut g = Game::new_garden_with_bot(Config::default(), &hero.id, 58).unwrap();
+        assert!(g.garden_bot());
+        g.mission.prep = 0.;
+        g.mission.spawn_in = 100.;
+        let start = g.allies[0].pos;
+        let i = g.add_enemy("marujo", start + Vec3::X * 3.5);
+        g.with_guest(|g| g.player.yaw = std::f32::consts::FRAC_PI_2);
+        g.enemies[i].hp_max = 10000.;
+        g.enemies[i].hp = 10000.;
+        g.enemies[i].frozen = 20.;
+        let mut moved: f32 = 0.;
+        for _ in 0..120 {
+            g.events.clear();
+            g.step_party(1. / 30., &Input::default(), &[]);
+            moved = moved.max(dist(start, g.allies[0].pos));
+            assert!(g.guests[0].as_ref().unwrap().events.is_empty());
+        }
+        assert!(moved > 0.18, "{} stood still", hero.id);
+        assert!(g.enemies[i].hp < 10000., "{} caused no damage", hero.id);
+    }
+}
+
+#[test]
+fn garden_bot_defends_real_routes_without_spending_shared_funds() {
+    for map in data().maps.iter().filter(|m| data().supports("defesa", &m.id)) {
+        let c = Config { map: map.id.clone(), ..Default::default() };
+        for plant in ["milho", "dioneia"] {
+            let mut g = Game::new_garden_with_bot(c.clone(), plant, 51).unwrap();
+            g.prepare_navigation();
+            g.mission.prep = 2.;
+            let funds = g.mission.funds;
+            for _ in 0..30 * 47 {
+                g.step_party(1. / 30., &Input::default(), &[]);
+                g.events.clear();
+                assert!(g.mission.funds >= funds);
+                if g.over.is_some() || g.waiting_for_perk() || g.result_left > 0. {
+                    break;
+                }
+            }
+            let p = g.guests[0].as_ref().unwrap();
+            assert!(p.stats.damage > 0. && p.stats.kills > 0, "{} {plant}", map.id);
+        }
     }
 }
 
 fn clear_feedback(g: &mut Game) {
     g.events.clear();
-    let p = g.partner.as_mut().unwrap();
+    let p = g.guests[0].as_mut().unwrap();
     p.events.clear();
     p.to_host.clear();
+}
+
+#[test]
+fn lan_bite_preserves_the_contact_and_relabels_the_attacker_in_each_view() {
+    for guest_bites in [false, true] {
+        let config = |plant| Config {
+            mode: "equipes".into(),
+            side: if plant { "plant" } else { "zombie" }.into(),
+            plant: "dioneia".into(),
+            fighter: "marujo".into(),
+            ..Default::default()
+        };
+        let mut g = Game::new_lan(config(!guest_bites), config(guest_bites), 58).unwrap();
+        let mut client = replica(&g);
+        let slot = expose(&mut g);
+        let id = g.partner_id().unwrap();
+        g.world.obstacles.clear();
+        g.world.walkable.clear();
+        g.player.pos = Vec3::Z * 1.1;
+        g.bot_mut(slot).pos = Vec3::NEG_Z * 1.1;
+        for z in g.allies.iter_mut().chain(&mut g.enemies) {
+            if z.id != id {
+                z.pos = Vec3::X * 18.;
+                z.spawn_protection = 5.;
+            }
+        }
+        g.player.yaw = 0.;
+        g.partner_look(std::f32::consts::PI, 0.);
+        clear_feedback(&mut g);
+        let mut bites = 0;
+        for frame in 0..18 {
+            let input = |guest| Input {
+                fire: frame == 0 && guest == guest_bites,
+                ..Default::default()
+            };
+            g.events.clear();
+            g.step_lan(1. / 60., &input(false), &input(true));
+            check_frame(&mut g, &mut client);
+            let (attacker, victim) = if guest_bites {
+                (&client, &g)
+            } else {
+                (&g, &client)
+            };
+            let mut seen = victim.events.iter().filter(|e| e.kind == "bite");
+            for hit in attacker.events.iter().filter(|e| e.kind == "bite") {
+                let other = seen.next().unwrap();
+                assert_eq!((hit.actor, other.actor), (Some(0), Some(id)));
+                assert!(hit.b.distance(other.b) < 0.001);
+                assert!(hit.b.distance(victim.player.pos + Vec3::Y * 1.25) < 0.2);
+                bites += 1;
+            }
+            assert!(seen.next().is_none());
+        }
+        assert_eq!(bites, 1);
+    }
+}
+
+#[test]
+fn lan_primary_visuals_survive_snapshots_in_both_directions() {
+    for (roster, plant) in [(&data().plants, true), (&data().fighters, false)] {
+        for hero in roster {
+            let mut shooter = Config {
+                mode: "equipes".into(),
+                ..Default::default()
+            };
+            if plant {
+                shooter.plant.clone_from(&hero.id);
+            } else {
+                shooter.side = "zombie".into();
+                shooter.fighter.clone_from(&hero.id);
+            }
+            let rival = Config {
+                side: if plant { "zombie" } else { "plant" }.into(),
+                ..shooter.clone()
+            };
+            for guest in [false, true] {
+                let (a, b) = if guest {
+                    (&rival, &shooter)
+                } else {
+                    (&shooter, &rival)
+                };
+                let mut g = Game::new_lan(a.clone(), b.clone(), 58).unwrap();
+                let mut client = replica(&g);
+                let slot = expose(&mut g);
+                g.world.obstacles.clear();
+                g.world.walkable.clear();
+                g.player.pos = Vec3::Z;
+                g.bot_mut(slot).pos = Vec3::NEG_Z;
+                g.player.yaw = 0.;
+                g.partner_look(std::f32::consts::PI, 0.);
+                clear_feedback(&mut g);
+                let mut seen = false;
+                for tick in 0..25 {
+                    let input = |other| Input {
+                        fire: other == guest && tick < 7,
+                        ..Default::default()
+                    };
+                    g.events.clear();
+                    g.step_lan(1. / 45., &input(false), &input(true));
+                    check_frame(&mut g, &mut client);
+                    let (src, dst) = if guest { (&client, &g) } else { (&g, &client) };
+                    assert_eq!(src.hero.id, hero.id);
+                    let visual = |e: &&Event| {
+                        matches!(e.kind.as_str(), "beam" | "launch" | "slash" | "bite")
+                    };
+                    let mut remote = dst
+                        .events
+                        .iter()
+                        .filter(visual)
+                        .filter(|e| e.actor == dst.partner_id());
+                    for e in src
+                        .events
+                        .iter()
+                        .filter(visual)
+                        .filter(|e| e.actor == Some(0) || e.gun)
+                    {
+                        let copy = remote
+                            .next()
+                            .unwrap_or_else(|| panic!("missing {} in {}", e.kind, hero.id));
+                        let style = match hero.id.as_str() {
+                            "bambu" => "bambu",
+                            "mergulhador" => "harpoon",
+                            _ if e.style == "seed" => hero.id.as_str(),
+                            _ => e.style.as_str(),
+                        };
+                        assert_eq!(copy.kind, e.kind, "{}", hero.id);
+                        assert_eq!(copy.name, e.name, "{}", hero.id);
+                        assert_eq!(copy.style, style, "{}", hero.id);
+                        assert!(
+                            !copy.gun
+                                && copy.a.distance(e.a) < 0.001
+                                && copy.b.distance(e.b) < 0.001
+                        );
+                        seen = true;
+                    }
+                    assert!(remote.next().is_none(), "duplicate {}", hero.id);
+                    if seen {
+                        break;
+                    }
+                }
+                assert!(seen, "{} guest={guest}", hero.id);
+            }
+        }
+    }
+}
+
+#[test]
+fn lan_orchid_primary_and_chain_keep_distinct_styles_in_both_views() {
+    for guest_fires in [false, true] {
+        let mut host = Config {
+            mode: "dominio".into(),
+            ..Default::default()
+        };
+        let mut guest = host.clone();
+        if guest_fires {
+            guest.plant = "orquidea".into();
+        } else {
+            host.plant = "orquidea".into();
+        }
+        let mut g = Game::new_lan(host, guest, 58).unwrap();
+        clear_feedback(&mut g);
+        let fire = |game: &mut Game| {
+            game.shoot();
+            // A chain starts at the previous victim, independent of the gun.
+            game.beam(Vec3::Y, Vec3::Z, "spark", "#e8a3ff", false);
+        };
+        if guest_fires {
+            g.with_guest(fire);
+        } else {
+            fire(&mut g);
+        }
+        g.relay_frame(0);
+        let partner = g.guests[0].as_ref().unwrap();
+        for (events, local) in [(&g.events, !guest_fires), (&partner.events, guest_fires)] {
+            let actor = if local { Some(0) } else { g.partner_id() };
+            assert!(events.iter().any(|e| e.kind == "beam"
+                && e.style == "orquidea"
+                && e.actor == actor
+                && e.gun == local));
+            assert!(events
+                .iter()
+                .any(|e| e.kind == "beam" && e.style == "spark" && e.actor.is_none() && !e.gun));
+        }
+    }
 }
 
 #[test]
@@ -842,7 +1155,7 @@ fn lan_feedback_stays_local_in_both_directions_but_world_effects_cross() {
                 player_events(&mut g);
             }
             g.relay_frame(0);
-            let p = g.partner.as_ref().unwrap();
+            let p = g.guests[0].as_ref().unwrap();
             let (sender, receiver) = if guest_casts {
                 (&p.events, &g.events)
             } else {
@@ -906,7 +1219,7 @@ fn lan_surge_ready_only_alerts_the_human_who_earned_it() {
             let mut g = pair(mode, ally);
             clear_feedback(&mut g);
             let charge_proxy = |g: &mut Game| {
-                let slot = g.partner.as_ref().unwrap().slot;
+                let slot = g.guests[0].as_ref().unwrap().slot;
                 g.bot_mut(slot).surge.charge = 99.;
                 let actor_name = surge(&g.bot(slot).kind).name;
                 if g.teams {
@@ -931,7 +1244,7 @@ fn lan_surge_ready_only_alerts_the_human_who_earned_it() {
                 charge_proxy(&mut g)
             };
             g.relay_frame(0);
-            let p = g.partner.as_ref().unwrap();
+            let p = g.guests[0].as_ref().unwrap();
             let (recipient, other) = if guest_view {
                 (&g.events, &p.events)
             } else {
@@ -964,12 +1277,12 @@ fn lan_surge_ready_only_alerts_the_human_who_earned_it() {
 fn lan_escort_new_leg_clears_both_combat_bodies() {
     for ally in [true, false] {
         let mut g = pair("escolta", ally);
-        let p = g.partner.as_mut().unwrap();
+        let p = g.guests[0].as_mut().unwrap();
         let slot = p.slot;
-        let id = p.proxy.id;
+        let id = g.host_proxy.as_ref().unwrap().id;
         let poison = |z: &mut Enemy| {
             z.burn = 5.;
-            z.guest_burn = true;
+            z.burn_owner = id;
             z.dot = 2.;
             z.frost = 3;
             z.polar_hits = 3;
@@ -981,11 +1294,11 @@ fn lan_escort_new_leg_clears_both_combat_bodies() {
             z.shield = 18.;
             z.surge.charge = 72.;
         };
-        poison(&mut p.proxy);
+        poison(g.host_proxy.as_mut().unwrap());
         poison(g.bot_mut(slot));
         g.player.slow = 2.;
         g.player.hp -= 40.;
-        g.partner.as_mut().unwrap().player.hp -= 25.;
+        g.guests[0].as_mut().unwrap().player.hp -= 25.;
         let attacking = g.mission.cart.attacking;
         let result = g.mission.cart.result();
         g.start_escort(!attacking, Some(result));
@@ -994,7 +1307,7 @@ fn lan_escort_new_leg_clears_both_combat_bodies() {
             assert_eq!(z.id, id);
             assert_eq!((z.burn, z.dot, z.frost, z.acid_until), (0., 0., 0, 0.));
             assert_eq!(z.polar_hits, 0);
-            assert!(!z.guest_burn);
+            assert_eq!(z.burn_owner, 0);
             assert_eq!(
                 (
                     z.poison,
@@ -1009,7 +1322,7 @@ fn lan_escort_new_leg_clears_both_combat_bodies() {
             assert_eq!(z.hp, z.hp_max);
         };
         clean(g.bot(slot));
-        clean(&g.partner.as_ref().unwrap().proxy);
+        clean(g.host_proxy.as_ref().unwrap());
         g.with_guest(|g| {
             clean(g.bot(slot));
             assert_eq!(g.player.hp, g.player.hp_max);
@@ -1329,7 +1642,7 @@ fn lan_real_weapon_eliminates_and_respawns_either_rival_human() {
         if guest_shoots {
             g.player.down = 0.01;
         } else {
-            g.partner.as_mut().unwrap().player.down = 0.01;
+            g.guests[0].as_mut().unwrap().player.down = 0.01;
         }
         g.step_lan(1. / 45., &idle, &idle);
         check_frame(&mut g, &mut client);
@@ -1548,7 +1861,7 @@ fn lan_parity_remote_steps_have_one_source() {
             },
         );
     }
-    let sent = &g.partner.as_ref().unwrap().events;
+    let sent = &g.guests[0].as_ref().unwrap().events;
     let steps = sent.iter().filter(|e| e.name == "step").count();
     assert!(steps > 0);
     let other = |e: &&Event| e.name == "npc_step" && e.id == g.bot(slot).id;
@@ -1646,7 +1959,10 @@ fn solo_team_combat_keeps_the_selected_rewards_and_old_hard_stats() {
                 };
                 assert_eq!(g.config.difficulty, difficulty);
                 assert_eq!(g.solo_team_level, mode.teams.then_some(difficulty));
-                assert_eq!(g.rival_level(false), if mode.teams { difficulty } else { 0 });
+                assert_eq!(
+                    g.rival_level(false),
+                    if mode.teams { difficulty } else { 0 }
+                );
                 assert_eq!(g.rival_level(true), 0);
                 assert_eq!(g.d.name, selected.name);
                 assert_eq!(g.d.pace, selected.pace);
@@ -1891,7 +2207,7 @@ fn lan_persistent_power_credits_both_humans_without_bot_scaling() {
         g.skill_damage(id, false, Target::Player, 11., g.bot(slot).pos);
         assert_eq!(g.player.hp, h - 11., "guest Q, level {level}");
         assert_eq!(g.stats.damage, 0.);
-        assert_eq!(g.partner.as_ref().unwrap().stats.damage, 11.);
+        assert_eq!(g.guests[0].as_ref().unwrap().stats.damage, 11.);
         g.skill_damage(0, true, slot, 11., g.player.pos);
         assert_eq!(g.bot(slot).hp, v - 11.);
         assert_eq!(g.stats.damage, 11.);
@@ -1975,7 +2291,7 @@ fn lan_guest_otto_rises_toward_the_snow_pillar_and_releases_with_gravity() {
     };
     let mut g = Game::new_lan(host, guest, 58).unwrap();
     let mut client = replica(&g);
-    let slot = g.partner.as_ref().unwrap().slot;
+    let slot = g.guests[0].as_ref().unwrap().slot;
     let start = Vec3::new(3.85, 0., -3.5);
     g.bot_mut(slot).pos = start;
     g.with_guest(|v| {
@@ -1985,7 +2301,7 @@ fn lan_guest_otto_rises_toward_the_snow_pillar_and_releases_with_gravity() {
         v.player.yaw = std::f32::consts::PI;
         v.player.pitch = (4.9 - v.eye().y).atan2(5.65);
     });
-    g.partner.as_mut().unwrap().input = Input {
+    g.guests[0].as_mut().unwrap().input = Input {
         power: true,
         ..Default::default()
     };
@@ -2000,7 +2316,7 @@ fn lan_guest_otto_rises_toward_the_snow_pillar_and_releases_with_gravity() {
     assert!(client.player.pos.y > 1.5);
     assert!(client.player.tow_target.is_some() && !client.player.grounded);
     assert_eq!(g.player.pos.y, 0.);
-    g.partner.as_mut().unwrap().input = Input {
+    g.guests[0].as_mut().unwrap().input = Input {
         power: true,
         ..Default::default()
     };

@@ -15,7 +15,7 @@ pub fn melee(id: &str) -> Option<Melee> {
         "pitaya" => (2.65, 0.105, 45_f32, 2),
         "vitoria" => (3.45, 0.215, 78., 6),
         "marujo" => (3.65, 0.245, 34., 1),
-        "ferreiro" => (3.05, 0.335, 50., 4),
+        "ferreiro" => (3.6, 0.335, 60., 4),
         "ninja" => (3., 0.13, 48., 2),
         _ => return None,
     };
@@ -169,6 +169,18 @@ impl Game {
             .map(|(_, _, pos)| pos)
     }
 
+    /// Orient the wind-up towards the body the bot could bite right now.
+    /// The strike checks again when the jaws actually meet.
+    pub fn bot_bite_focus(&self, z: &Enemy) -> Option<Vec3> {
+        if z.kind != "dioneia" || z.wind <= 0. || !z.valid() {
+            return None;
+        }
+        let actor = self.source_actor(z.id, z.ally)?;
+        let dir = Vec3::new(z.angle.sin(), 0., z.angle.cos());
+        self.bite_contact(actor, melee(&z.kind)?, dir)
+            .map(|(_, _, pos)| pos)
+    }
+
     // A close flanker may be bitten, but must not steal a bite aimed at
     // someone ahead. Both target indicators and damage choose exactly one.
     fn bite_contact(&self, actor: Target, m: Melee, dir: Vec3) -> Option<(Target, f32, Vec3)> {
@@ -180,6 +192,18 @@ impl Game {
         };
         self.contacts(actor, m, dir)
             .min_by(|a, b| cost(a).total_cmp(&cost(b)))
+    }
+
+    // Planning and wind-up must agree with the actual body-to-body strike.
+    // Seeing the top of a target does not let a swing pass through cover.
+    pub(crate) fn melee_path_clear(&self, from: Vec3, target: Target, to: Vec3) -> bool {
+        if (to.y - from.y).abs() > 1.75 {
+            return false;
+        }
+        match target {
+            Target::Defense(id) => self.defense_clear(from, id),
+            _ => !self.protected(target) && visible_segment(&self.world.obstacles, from, to, 0.025),
+        }
     }
 
     fn contacts(
@@ -221,21 +245,14 @@ impl Game {
             let delta = to - from;
             let distance = self.attack_gap(from, target);
             if distance > m.reach
-                || delta.y.abs() > 1.75
                 || flat(delta).normalize_or_zero().dot(forward) < m.half_angle.cos()
                 || (dir.y > 0.85 && delta.y < -0.3)
                 || (dir.y < -0.85 && delta.y > 0.3)
             {
                 return None;
             }
-            let open = match target {
-                Target::Defense(id) => self.defense_clear(from, id),
-                _ => {
-                    !self.protected(target)
-                        && visible_segment(&self.world.obstacles, from, to, 0.025)
-                }
-            };
-            open.then_some((target, distance, to))
+            self.melee_path_clear(from, target, to)
+                .then_some((target, distance, to))
         })
     }
 
@@ -382,12 +399,22 @@ impl Game {
                 );
             }
             if id == "dioneia" {
-                // A single jaw snap at the actual contact, without the blade arc.
+                // Keep the bite on the struck body's near face. A wall has
+                // already supplied its own contact point and surface normal.
+                let radius = match target {
+                    Target::Player => PLAYER_RADIUS,
+                    Target::Core => 0.42,
+                    Target::Defense(_) => 0.,
+                    Target::Ally(_) | Target::Enemy(_) => self.bot(target).d.radius,
+                };
                 self.emit(
                     "bite",
                     Event {
-                        pos: impact_point(0.42),
+                        pos: impact_point(radius),
                         a: impact,
+                        b: contact.map_or(point, |(p, _)| p),
+                        r: radius,
+                        actor: Some(self.actor_id(actor)),
                         color: hero.color.clone(),
                         ..Default::default()
                     },
@@ -437,6 +464,91 @@ mod tests {
         g.enemies.clear();
         g.allies.clear();
         g
+    }
+
+    #[test]
+    fn bite_marks_only_the_body_caught_at_contact() {
+        let mut g = contact_arena();
+        g.hero = data().plants.iter().find(|h| h.id == "dioneia").unwrap();
+        g.player.pos = Vec3::ZERO;
+        g.player.yaw = 0.;
+        g.player.pitch = 0.;
+        let bite = melee("dioneia").unwrap();
+        let side = direction(73_f32.to_radians(), 0.);
+        let i = g.add_enemy("bruto", side * 2.5);
+        g.swing_step(0.1, true, bite);
+        assert!(g.bite_in_reach());
+        assert!(!g.events.iter().any(|e| e.kind == "bite"));
+        g.enemies[i].pos = side * 3.;
+        g.swing_step(0.1, false, bite);
+        assert!(!g.events.iter().any(|e| e.kind == "bite"));
+
+        g.enemies[i].pos = side * 2.5;
+        g.strike(Target::Player, g.hero, bite, g.forward(), 1.);
+        let mut snaps = g.events.iter().filter(|e| e.kind == "bite");
+        let snap = snaps.next().unwrap();
+        assert!(snaps.next().is_none());
+        assert_eq!(snap.actor, Some(0));
+        assert_eq!(snap.r, g.enemies[i].d.radius);
+        assert_eq!(snap.b, g.enemies[i].center());
+        assert!(snap.pos.distance(snap.b - side * snap.r) < 0.001);
+    }
+
+    #[test]
+    fn bot_bite_tracks_the_live_target_only_during_wind_up() {
+        let mut g = contact_arena();
+        let hero = data().plants.iter().find(|h| h.id == "dioneia").unwrap();
+        let mut bot = g.squad_member(hero, true, 0);
+        bot.hp = bot.hp_max;
+        bot.angle = 0.;
+        g.allies.push(bot);
+        let i = g.add_enemy("bruto", Vec3::Z * 2.5);
+        assert_eq!(g.bot_bite_focus(&g.allies[0]), None);
+        g.allies[0].wind = 0.1;
+        assert_eq!(g.bot_bite_focus(&g.allies[0]), Some(g.enemies[i].center()));
+        g.enemies[i].pos = Vec3::Z * 3.;
+        assert_eq!(g.bot_bite_focus(&g.allies[0]), None);
+        g.enemies[i].pos = Vec3::new(1.5, 0., 1.);
+        let focus = g.bot_bite_focus(&g.allies[0]).unwrap();
+        g.bot_melee(Target::Ally(0), melee("dioneia").unwrap());
+        let snap = g.events.iter().find(|e| e.kind == "bite").unwrap();
+        assert_eq!(snap.actor, Some(g.allies[0].id));
+        assert_eq!(snap.b, focus);
+    }
+
+    #[test]
+    fn hammer_sweep_reaches_both_flanks_but_stops_at_cover() {
+        let mut g = contact_arena();
+        g.hero = data().fighters.iter().find(|h| h.id == "ferreiro").unwrap();
+        g.player.pos = Vec3::ZERO;
+        g.player.yaw = 0.;
+        g.player.pitch = 0.;
+        g.world.obstacles.push(Obstacle {
+            x: 1.,
+            z: -1.,
+            w: 0.3,
+            d: 0.3,
+            h: 3.,
+            base: 0.,
+            shape: 0,
+        });
+        let cases = [
+            (0_f32, 3.59, true),
+            (-59., 3.4, true),
+            (59., 3.4, true),
+            (0., 3.61, false),
+            (-61., 2., false),
+            (180., 2., false),
+            (45., 3.4, false), // Behind the wall.
+        ];
+        for (angle, distance, _) in cases {
+            g.add_enemy("bruto", direction(angle.to_radians(), 0.) * distance);
+        }
+        let hammer = melee("ferreiro").unwrap();
+        g.swing_step(hammer.wind, true, hammer);
+        for (enemy, (angle, distance, hit)) in g.enemies.iter().zip(cases) {
+            assert_eq!(enemy.hp < enemy.hp_max, hit, "{angle}° at {distance} m");
+        }
     }
 
     #[test]

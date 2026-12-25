@@ -15,9 +15,7 @@ pub(super) fn plant_grip(id: &str) -> [f32; 6] {
         "orquidea" => [-0.430, -0.241, -0.777, -0.415, 0.219, 0.045],
         "cacau" => [0.307, -0.389, -0.802, 0.354, -0.081, 0.180],
         "hortela" => [0.366, -0.237, -0.685, 0.343, -0.259, 0.033],
-        "cebola" => [-0.368, -0.320, -0.775, -0.398, -0.093, 0.146],
         "milho" => [0.409, -0.297, -0.759, 0.555, 0.121, 0.116],
-        "maracuja" => [0.471, -0.309, -0.749, 0.645, -0.313, 0.110],
         "coco" => [0.408, -0.371, -0.817, 0.457, 0.063, 0.164],
         "lavanda" => [-0.473, -0.287, -0.741, -0.610, 0.318, 0.119],
         "bananeira" => [-0.375, -0.359, -0.794, -0.509, -0.163, 0.154],
@@ -26,7 +24,10 @@ pub(super) fn plant_grip(id: &str) -> [f32; 6] {
 }
 
 pub fn weapon_side(id: &str) -> f32 {
-    plant_grip(id)[0].signum()
+    match id {
+        "cebola" | "maracuja" | "ninja" | "pitaya" => 0.,
+        _ => plant_grip(id)[0].signum(),
+    }
 }
 
 // Downbeat, upstroke, accent. Each movement starts and ends at the
@@ -157,6 +158,20 @@ pub(super) fn hammer(time: f32, s: &State, sleeve: bool) -> Mat4 {
     weapon.inverse() * arm
 }
 
+// The wrist follows the grip through either sweep. The elbow stays below
+// the view. Stretch along the sleeve or petiole only, never across the cuff.
+pub(super) fn blade_arm(blade: Mat4, wrist: Vec3, tip: Vec3, side: f32) -> Mat4 {
+    let joint = blade.transform_point3(wrist);
+    let elbow = Vec3::new(side * 0.54, -0.64, -0.285);
+    let axis = elbow - joint;
+    let arm = matrix(
+        joint,
+        Quat::from_rotation_arc(Vec3::Z, axis.normalize()),
+        Vec3::new(0.91, 0.91, axis.length() / tip.z),
+    );
+    blade.inverse() * arm
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -192,6 +207,82 @@ mod tests {
                 }
             }
             assert!(moving_fingers.iter().any(|moves| *moves));
+        }
+    }
+
+    #[test]
+    fn lily_and_knives_keep_their_sockets_and_hide_the_arm_ends() {
+        for (id, joint, expected) in [("vitoria", "lily-arm", 1), ("ninja", "knife-arm", 2)] {
+            let model = super::super::weapon(id).unwrap();
+            let mut count = 0;
+            for (index, node) in model.rig.nodes.iter().enumerate() {
+                if node.name == joint {
+                    check_arm(&model, index);
+                    count += 1;
+                }
+            }
+            assert_eq!(count, expected);
+        }
+    }
+
+    fn check_arm(model: &super::super::Model, arm: usize) {
+        let joint = &model.rig.nodes[arm];
+        let parts: Vec<_> = model
+            .parts
+            .iter()
+            .enumerate()
+            .filter(|(_, part)| model.rig.nodes[part.node].parent == arm as i32)
+            .collect();
+        // Check the exported end ring, including its full radius.
+        let ring: Vec<_> = parts
+            .iter()
+            .flat_map(|(i, part)| part.vertices.iter().map(|v| (*i, Vec3::from_slice(v))))
+            .filter(|(_, v)| v.z > joint.data.tip.z - 0.01)
+            .collect();
+        assert!(ring.len() >= 8);
+        for attack_side in [-1., 1.] {
+            for aim in [0., 1.] {
+                let mut last: Option<Vec3> = None;
+                for n in 0..=120 {
+                    let time = n as f32 / 60.;
+                    let state = State {
+                        swing: time,
+                        melee: true,
+                        attack_side,
+                        aim,
+                        movement: 1.,
+                        sprint: 1. - aim,
+                        ..State::default()
+                    };
+                    let pose = model.pose(time, &state);
+                    let hand = if model.id == "ninja" {
+                        super::super::armamento::knives(time, &state, joint.position.x < 0.)
+                    } else {
+                        model.blade_pose(time, &state)
+                    };
+                    let wrist = hand.transform_point3(joint.position);
+                    let arm = pose.matrices[parts[0].0];
+                    assert!(wrist.distance(arm.transform_point3(Vec3::ZERO)) < 0.0001);
+                    if let Some(p) = last {
+                        assert!(
+                            wrist.distance(p) < 0.055,
+                            "swing {time}, side {attack_side}"
+                        );
+                    }
+                    last = Some(wrist);
+                    // weapon_view uses 76 degrees independently of world FOV.
+                    // Check even the widest setting with no downward HUD offset.
+                    for fov in [52f32, 76., 100.] {
+                        for &(i, p) in &ring {
+                            let end = pose.matrices[i].transform_point3(p);
+                            assert!(
+                                end.y < (end.z - 0.05) * (0.5 * fov.to_radians()).tan(),
+                                "end {end:?} at {time}, side {attack_side}, fov {fov}"
+                            );
+                        }
+                    }
+                }
+            }
         }
     }
 

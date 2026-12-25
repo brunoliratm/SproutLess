@@ -39,7 +39,7 @@ encode() {
 if [[ $1 == site ]]; then
     encode Sproutless 1920x1080 1280:720 3600
 else
-    for id in defesa escolta equipes dominio infinito colheita treino; do
+    for id in defesa escolta equipes dominio infinito treino; do
         encode "$id" 1280x720 960:540 2100
     done
 fi

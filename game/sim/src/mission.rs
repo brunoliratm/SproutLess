@@ -1,8 +1,6 @@
 use crate::space::*;
 use crate::*;
 
-mod harvest;
-
 const DECKS: [&[&str]; 5] = [
     &["marujo", "cuspidor", "sprinter", "marujo", "apicultor"],
     &[
@@ -71,8 +69,6 @@ fn letter(i: usize) -> char {
 impl Game {
     pub(crate) fn init_mission(&mut self) {
         let m = &mut self.mission;
-        m.limit = if self.mode == "colheita" { 180. } else { 0. };
-        m.remaining = m.limit;
         m.zones = self
             .world
             .zones
@@ -91,13 +87,6 @@ impl Game {
             self.player.charge = 100.;
             self.player.surge.charge = 100.;
             self.train(0)
-        } else {
-            if self.mode == "colheita" {
-                self.start_harvest();
-            }
-            self.spawn("marujo", true);
-            self.spawn("sprinter", false);
-            self.mission.spawn_in = 1.3;
         }
     }
     fn spawn(&mut self, id: &str, first: bool) -> usize {
@@ -276,18 +265,13 @@ impl Game {
             1.4,
         );
     }
-    pub(crate) fn on_kill(&mut self, pos: Vec3) {
+    pub(crate) fn on_kill(&mut self) {
         self.mission.last_progress = self.time;
         if self.mode == "defesa" {
             self.mission.funds = self.mission.funds.saturating_add(PLANT_REWARD);
         }
         if self.teams {
             self.elimination(true)
-        }
-        if self.mode == "colheita" && !self.mission.harvest_sealing() && self.drops.len() < 45 {
-            let id = self.id();
-            let pos = self.nearest_open(flat(pos), PLAYER_RADIUS, 1.8);
-            self.drops.push(Drop { id, pos });
         }
     }
     fn end_wave(&mut self) {
@@ -480,11 +464,6 @@ impl Game {
                 let interval = (1.52 - self.mission.wave as f32 * 0.145).max(0.48);
                 self.mission.spawn_in = interval * self.d.pace;
             }
-            return;
-        }
-        self.mission.remaining = (self.mission.remaining - dt).max(0.);
-        if self.mode == "colheita" {
-            self.update_harvest(dt, live);
         }
     }
     pub fn status(&self) -> String {
@@ -504,7 +483,6 @@ impl Game {
                 let suffix = if count == 1 { "" } else { "s" };
                 format!("Onda {}{total}  ·  {count} restante{suffix}", m.wave)
             }
-            "colheita" => m.harvest_status(),
             "escolta" => format!(
                 "{}  ·  {}%  ·  {} / 3 paradas",
                 if m.cart.attacking { "Ataque" } else { "Defesa" },
@@ -529,7 +507,6 @@ impl Game {
         }
         match self.mode.as_str() {
             "escolta" => return m.cart.instruction().into(),
-            "colheita" => return m.harvest_goal(),
             "equipes" if m.overtime => return "Eliminação decisiva".into(),
             "dominio" => return "Domínio  ·  150 pontos".into(),
             _ => {}

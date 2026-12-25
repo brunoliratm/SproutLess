@@ -395,9 +395,9 @@ impl Game {
         }
     }
     pub(crate) fn tick_burn(&mut self, i: usize, dt: f32) {
-        let guest = self.guest_phase();
+        let caster = self.local_caster();
         let z = &mut self.enemies[i];
-        if z.burn <= 0. || z.hp <= 0. || z.guest_burn != guest {
+        if z.burn <= 0. || z.hp <= 0. || z.burn_owner != caster {
             return;
         }
         z.burn = (z.burn - dt).max(0.);
@@ -428,19 +428,18 @@ impl Game {
             if !z.valid() {
                 continue;
             }
-            let target = z.center();
-            let delta = target - eye;
-            let d = delta.length();
-            if d > reach || d < 0.01 {
+            let Some(point) = self.exposed_part(Target::Enemy(i), |point| {
+                let delta = point - eye;
+                let d = delta.length();
+                (0.01..=reach).contains(&d)
+                    && delta.dot(forward) / d >= (angle + (z.d.radius / d).min(1.)).cos()
+                    && self.between(eye, point)
+            }) else {
                 continue;
-            }
-            if delta.dot(forward) / d < (angle + (z.d.radius / d).min(1.)).cos()
-                || !self.between(eye, target)
-            {
-                continue;
-            }
+            };
+            let d = point.distance(eye);
             if self.hit(i, damage * ballistics::falloff("pimenta", d), false, "gun") > 0. {
-                self.enemies[i].guest_burn = self.guest_phase();
+                self.enemies[i].burn_owner = self.local_caster();
                 self.enemies[i].burn =
                     self.enemies[i]
                         .burn
@@ -552,18 +551,17 @@ impl Game {
                 }
                 z.d.radius
             };
-            let body = self.target_body(victim);
-            let delta = body - eye;
-            let d = delta.length();
-            if d > reach
-                || delta.dot(dir) / d.max(0.01)
-                    < (HALF_ANGLE + (radius / d.max(0.01)).min(0.6)).cos()
-                || !self.between(eye, body)
-            {
+            let Some(body) = self.exposed_part(victim, |point| {
+                let delta = point - eye;
+                let d = delta.length().max(0.01);
+                d <= reach
+                    && delta.dot(dir) / d >= (HALF_ANGLE + (radius / d).min(0.6)).cos()
+                    && self.between(eye, point)
+            }) else {
                 continue;
-            }
+            };
             hit = true;
-            let amount = damage * ballistics::falloff("roqueiro", d);
+            let amount = damage * ballistics::falloff("roqueiro", body.distance(eye));
             if let (Target::Player, Target::Enemy(i)) = (actor, victim) {
                 self.hit(i, amount, false, "gun");
             } else {
@@ -619,6 +617,7 @@ impl Game {
             };
         }
         p.gauge.begin_round();
+        p.releases = p.releases.wrapping_add(1);
         p.rhythm = (p.rhythm + 1) % 3;
         let accent = p.rhythm == 0;
         if p.team_boost > 0. {
@@ -686,10 +685,6 @@ impl Game {
                     self.beam_shot(eye, ray, damage, "pellet")
                 }
             }
-            "orquidea" => {
-                let ray = self.shot_ray(spread, 0.);
-                self.beam_shot(eye, ray, damage, "spark")
-            }
             _ => {
                 let ray = self.shot_ray(spread, 0.);
                 self.beam_shot(
@@ -697,8 +692,8 @@ impl Game {
                     ray,
                     damage,
                     match id {
-                        "bambu" | "mergulhador" => "sniper",
-                        "medico" | "cartografo" => id,
+                        "mergulhador" => "harpoon",
+                        "bambu" | "medico" | "cartografo" | "orquidea" => id,
                         _ => "seed",
                     },
                 )
@@ -913,7 +908,7 @@ impl Game {
             base
         }
     }
-    pub(crate) fn enemy_shot(&mut self, index: usize, target: Target, yaw_offset: f32) {
+    pub(crate) fn enemy_shot(&mut self, index: usize, aim: Vec3, yaw_offset: f32) {
         let difficulty = [0.032, 0.021, 0.014][self.config.difficulty.min(2)];
         let deviation = (self.rand() * 2. - 1.) * difficulty;
         let elevation = (self.rand() * 2. - 1.) * difficulty * 0.52;
@@ -922,16 +917,10 @@ impl Game {
         let speed = Self::enemy_projectile_speed(shot);
         let a = z.pos + Vec3::Y * z.d.height * 0.64;
         let source = z.pos;
-        let target_pos = z.last_aim;
-        let up = if target == Target::Core {
-            0.7
-        } else {
-            target_pos.y + 0.99
-        };
-        let a = self.shot_origin(z, z.pos, a, target_pos.with_y(up));
+        let a = self.shot_origin(z, z.pos, a, aim);
         let dir = direction(
-            (target_pos.x - a.x).atan2(a.z - target_pos.z) + yaw_offset + deviation,
-            (up - a.y).atan2(dist(a, target_pos).max(0.1)) + elevation,
+            (aim.x - a.x).atan2(a.z - aim.z) + yaw_offset + deviation,
+            (aim.y - a.y).atan2(dist(a, aim).max(0.1)) + elevation,
         );
         let size = if z.d.boss { 0.23 } else { 0.17 };
         // A boss fires a fan with one central projectile. The lighter
@@ -967,14 +956,12 @@ impl Game {
     pub(crate) fn update_shots(&mut self, dt: f32) {
         for i in (0..self.bullets.len()).rev() {
             let mut b = self.bullets[i].clone();
-            if let Some(id) = self.partner_id {
-                if if self.guest_phase() {
-                    b.team_owner.is_some() || b.enemy
-                } else {
-                    b.team_owner == Some(id)
-                } {
+            if self.active_guest.is_some() {
+                if b.team_owner.is_some() || b.enemy {
                     continue;
                 }
+            } else if b.team_owner.is_some_and(|id| self.is_human_id(id)) {
+                continue;
             }
             let step = dt.min(b.life.max(0.));
             b.v.y -= step * b.gravity;
@@ -1289,8 +1276,8 @@ impl Game {
             }
             let area = &self.fields[i];
             if area.bot_side.is_some()
-                || self.partner_id == Some(area.owner)
-                || (self.guest_phase() && area.owner != 0)
+                || self.is_human_id(area.owner)
+                || (self.active_guest.is_some() && area.owner != 0)
             {
                 continue;
             }
@@ -1432,12 +1419,12 @@ impl Game {
                                 {
                                     continue;
                                 }
-                                let guest = self.guest_phase();
+                                let caster = self.local_caster();
                                 let human = self.is_partner(Target::Enemy(j));
                                 let z = &mut self.enemies[j];
                                 match f.kind.as_str() {
                                     "fire" => {
-                                        z.guest_burn = guest;
+                                        z.burn_owner = caster;
                                         z.burn = if self.teams { 1.36 } else { 1.85 };
                                     }
                                     "acid" => {

@@ -109,8 +109,8 @@ impl Game {
     /// stunned or the training target is standing still.
     pub(crate) fn advance_impulses(&mut self, dt: f32) {
         for z in self.enemies.iter_mut().chain(&mut self.allies) {
-            // Both humans integrate impulses in move_player.
-            if Some(z.id) == self.partner_id {
+            // Humans integrate impulses in move_player.
+            if self.guest_ids.contains(&Some(z.id)) {
                 continue;
             }
             if z.hp <= 0. || z.spawn_protection > 0. || z.buried() || z.burrow > 0. {

@@ -197,6 +197,37 @@ pub(super) struct BladePose {
     matrices: [Mat4; flex::LINKS + 2],
 }
 
+// The face and stalk share one exported surface. Keep the root collar
+// planted and the whole crown rigid past the last petiole joint.
+const TRAP_ROOT: f32 = 0.21;
+const TRAP_NECK: f32 = 0.89;
+
+pub(super) fn trap_section(bend: Mat4, height: f32) -> Mat4 {
+    let w = smoothstep(TRAP_ROOT, TRAP_NECK, height);
+    Mat4::IDENTITY * (1. - w) + bend * w
+}
+
+pub(super) fn trap_stem(model: &Model, body: usize, bend: Mat4, poses: &mut Vec<BladePose>) {
+    let step = (TRAP_NECK - TRAP_ROOT) / flex::LINKS as f32;
+    let mut matrices = [Mat4::IDENTITY; flex::LINKS + 2];
+    matrices[0] = Mat4::from_cols(
+        (Vec3::Y * TRAP_ROOT).extend(0.),
+        (Vec3::Y / step).extend(0.),
+        Vec4::ZERO,
+        Vec4::W,
+    );
+    for (i, section) in matrices[1..].iter_mut().enumerate() {
+        *section = trap_section(bend, TRAP_ROOT + i as f32 * step);
+    }
+    for (part, p) in model.parts.iter().enumerate() {
+        let node = &model.rig.nodes[p.node];
+        if node.parent == body as i32 && node.name.is_empty() {
+            poses.push(BladePose { part, matrices });
+        }
+    }
+    poses.sort_unstable_by_key(|pose| pose.part);
+}
+
 impl Pose {
     pub fn blade(&self, part: usize) -> Option<&[Mat4; flex::LINKS + 2]> {
         let i = self.blades.binary_search_by_key(&part, |b| b.part).ok()?;
@@ -375,23 +406,6 @@ mod tests {
                 (low.y as i32..=high.y as i32)
                     .flat_map(move |y| (low.z as i32..=high.z as i32).map(move |z| (x, y, z)))
             })
-        }
-        fn intersects_edge(from: Vec3, to: Vec3, tri: Triangle) -> Option<Vec3> {
-            let direction = to - from;
-            let ab = tri[1] - tri[0];
-            let ac = tri[2] - tri[0];
-            let h = direction.cross(ac);
-            let determinant = ab.dot(h);
-            if determinant.abs() < 1e-10 {
-                return None;
-            }
-            let offset = from - tri[0];
-            let u = offset.dot(h) / determinant;
-            let q = offset.cross(ab);
-            let v = direction.dot(q) / determinant;
-            let position = ac.dot(q) / determinant;
-            (u >= 0. && v >= 0. && u + v <= 1. && (0.0..=1.0).contains(&position))
-                .then(|| from.lerp(to, position))
         }
         fn intersects(a: Triangle, b: Triangle, socket: Vec3, seam: f32) -> Option<f32> {
             let min = |t: Triangle| t[0].min(t[1]).min(t[2]);

@@ -1,6 +1,7 @@
 #version 330 core
 in vec2 uv;
-uniform sampler2D image;
+uniform sampler2D image,handImage;
+uniform int handPass;
 uniform bool layer;
 uniform vec4 contacts[4];
 uniform vec2 stepSize;
@@ -44,18 +45,38 @@ vec3 speedLines(vec3 color, vec2 xy){
     return mix(color,ink,weight*(.73*stroke+.18*mist));
 }
 
+// The solid weapon is drawn on transparent black. Linear filtering resolves
+// its coverage and colour together, without bleeding sky into the silhouette.
+vec3 sceneAt(vec2 at){
+    vec3 world=texture(image,at).rgb;
+    if(handPass==0)return world;
+    vec4 nearColor;
+    if(handPass==1 && blur<=.03){
+        // A narrow tent only on the single-sample foreground. The twofold
+        // target already resolves a 2x2 footprint with one linear lookup.
+        vec2 delta=stepSize*.36;
+        nearColor=.25*(texture(handImage,at+vec2(delta.x,0.))+
+                       texture(handImage,at-vec2(delta.x,0.))+
+                       texture(handImage,at+vec2(0.,delta.y))+
+                       texture(handImage,at-vec2(0.,delta.y)));
+    }else{
+        nearColor=texture(handImage,at);
+    }
+    return world*(1.-nearColor.a)+nearColor.rgb;
+}
+
 void main(){
     if (layer) { pixel=texture(image,uv); return; }
     vec2 xy = uv * 2. - 1.;
     float vignette = smoothstep(.27,1.66,dot(xy,xy));
-    vec3 c=texture(image,uv).rgb;
+    vec3 c=sceneAt(uv);
     if (blur > .03){
         vec2 r=stepSize*blur;
         vec2 d=vec2(1.,0.);
         // Spiral aperture, kept off during combat.
         for (int i=0;i<16;i++){
             d=mat2(-.73737,.67549,-.67549,-.73737)*d;
-            c+=texture(image,uv+r*d*sqrt(float(i+1)*.0625)).rgb;
+            c+=sceneAt(uv+r*d*sqrt(float(i+1)*.0625));
         }
         c/=17.;
     }

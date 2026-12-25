@@ -467,7 +467,7 @@ mod tests {
         let mut g = Game::new(
             Config {
                 plant: hero.into(),
-                mode: "colheita".into(),
+                mode: "infinito".into(),
                 ..Config::default()
             },
             99,

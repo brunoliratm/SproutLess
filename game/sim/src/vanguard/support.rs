@@ -142,7 +142,7 @@ impl Game {
                 continue;
             }
             let a = caster.unwrap();
-            if a != Target::Player && Some(r.owner) != self.partner_id() {
+            if a != Target::Player && !self.is_human_id(r.owner) {
                 let amount = RALLY_HEAL + if r.charged { ACCENT_HEAL } else { 0. };
                 let (emergency, total) = self.rhythm_need(a, amount);
                 if emergency || total >= 40. || r.age > RALLY_TIME - 0.35 && total >= 18. {

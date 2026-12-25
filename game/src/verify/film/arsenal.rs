@@ -125,7 +125,7 @@ impl Take {
             mode: if self.group < 2 {
                 "equipes"
             } else {
-                "colheita"
+                "infinito"
             }
             .into(),
             map: map.into(),

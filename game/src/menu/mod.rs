@@ -1,4 +1,5 @@
 mod lan;
+mod room;
 pub use lan::{LanAct, LanCmd, LanView, Lobby};
 mod panels;
 mod scoreboard;
@@ -82,12 +83,17 @@ pub enum Act {
     Lan(LanAct),
     Back,
     Quit,
+    #[cfg(not(target_arch = "wasm32"))]
+    Release,
     Start,
     Restart,
     Leave,
     Accept,
     Perk(usize),
     Tab(Tab),
+    Modes,
+    ToggleClip,
+    Lineup(bool),
     Pick(usize),
     Side(bool),
     #[cfg(not(target_arch = "wasm32"))]
@@ -126,11 +132,22 @@ fn book_windup(id: &str) -> f32 {
     }
 }
 
+#[derive(Clone, Copy)]
+pub struct ModePreview {
+    pub index: usize,
+    pub elapsed: f32,
+    pub paused: bool,
+}
+
 pub struct Menu {
     pub page: Page,
     pub lan: Lobby,
     pub online: bool,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub new_version: Option<String>,
     pub tab: Tab,
+    pub mode_preview: Option<ModePreview>,
+    pub show_rivals: bool,
     pub option: usize,
     pub bind: Option<usize>,
     pub book_zombie: bool,
@@ -138,6 +155,8 @@ pub struct Menu {
     book_demo: Option<BookDemo>,
     surge_held: bool,
     surge_progress: f32,
+    room_focus: f32,
+    hovered_bot: Option<usize>,
     pub restart: bool,
     pub mouse: Vec2,
     pub keyboard: bool,
@@ -163,7 +182,11 @@ impl Default for Menu {
             page: Page::Home,
             lan: Lobby::default(),
             online: false,
+            #[cfg(not(target_arch = "wasm32"))]
+            new_version: None,
             tab: Tab::Mode,
+            mode_preview: None,
+            show_rivals: false,
             option: 0,
             bind: None,
             book_zombie: false,
@@ -171,6 +194,8 @@ impl Default for Menu {
             book_demo: None,
             surge_held: false,
             surge_progress: 0.,
+            room_focus: 0.,
+            hovered_bot: None,
             restart: false,
             mouse: Vec2::new(640., 360.),
             keyboard: true,
@@ -197,7 +222,12 @@ impl Menu {
         if self.page == Page::Home {
             self.home_focus = self.focus.unwrap_or(self.home_focus);
         }
+        if self.page == Page::Options && page != Page::Options {
+            self.toast_until = 0.;
+        }
         self.page = page;
+        self.mode_preview = None;
+        self.show_rivals = false;
         self.bind = None;
         self.turn = 0.;
         self.speed = 0.;
@@ -213,6 +243,7 @@ impl Menu {
         self.focus = match page {
             Page::Home => Some(self.home_focus),
             Page::Results if self.online => Some(Act::Go(Page::Lan)),
+            Page::Setup if self.tab != Tab::Mode => Some(Act::Tab(Tab::Mode)),
             Page::Setup | Page::Results => Some(Act::Start),
             Page::Paused => Some(Act::Back),
             Page::Perks => Some(Act::Perk(0)),
@@ -313,6 +344,7 @@ impl Menu {
         if self.page != Page::Home || hover.is_some() {
             self.focus = hover;
         }
+        self.preview_bot_focus();
         self.focus.is_some() && self.focus != old
     }
     pub fn focus_direction(&mut self, dir: Vec2) {
@@ -366,13 +398,49 @@ impl Menu {
                 })
                 .map(|h| h.action)
         };
+        self.preview_bot_focus();
         self.lan_sync_field();
     }
+    // Keep the last bot visible while moving to the surge description or
+    // rotating it. Only input events may select another model. On the web,
+    // the resource list is resolved before update() paints the frame.
+    fn preview_bot_focus(&mut self) {
+        if let Some(Act::Lan(LanAct::Bot(Some(index)))) = self.focus {
+            self.hovered_bot = Some(index);
+        }
+    }
+    pub fn viewing_hero(&self) -> bool {
+        match self.page {
+            _ if self.room_setup_enabled() => self.tab == Tab::Character || self.lan.is_editing(),
+            Page::Lan => self.lan.view == LanView::Pick || self.lan.is_editing(),
+            _ => false,
+        }
+    }
+
+    fn room_zoom(&self) -> f32 {
+        let v = self.room_focus;
+        v * v * (3. - 2. * v)
+    }
+
     pub fn update(&mut self, dt: f32, s: &Settings) {
         self.reduced = s.reduced;
         self.age += dt;
         self.time += dt;
+        if let Some(preview) = &mut self.mode_preview {
+            if !preview.paused {
+                preview.elapsed = (preview.elapsed + dt) % 6.;
+            }
+        }
         self.changed += dt;
+        // Changing the selected hero must not restart the camera movement.
+        let close = self.viewing_hero();
+        self.room_focus = if self.reduced {
+            f32::from(close)
+        } else if close {
+            (self.room_focus + dt / 0.27).min(1.)
+        } else {
+            (self.room_focus - dt / 0.22).max(0.)
+        };
         if let Some(panel) = self.surge_panel() {
             let held = self.surge_held || !self.keyboard && panel.contains(self.mouse);
             self.surge_progress = if self.reduced {
@@ -391,7 +459,8 @@ impl Menu {
         }
         self.turn += self.speed * dt;
         self.speed *= (-dt * 8.).exp();
-        if !self.keyboard && !matches!(self.page, Page::Play | Page::Home) {
+        if !self.keyboard && !self.lan.is_editing() && !matches!(self.page, Page::Play | Page::Home)
+        {
             self.focus = self.pick(self.mouse).map(|h| h.action);
         }
         for h in &self.hits {
@@ -542,6 +611,11 @@ impl Menu {
             tint: 0.16,
             pan: 0.08,
         };
+        if self.mode_preview.is_some() {
+            plan.map = "sala";
+            plan.pan = 0.;
+            return plan;
+        }
         let featured = |id: &'static str, x: f32, y: f32, w: f32, height: f32, angle: f32| {
             let mut f = Figure::at(
                 id,
@@ -553,7 +627,12 @@ impl Menu {
             );
             if id == "medico" {
                 // The medic floats above his coat. Keep the cap below the header.
-                f.area = around(f.area.cx(), f.area.cy() + height * 0.065, f.area.w, f.area.h * 0.91);
+                f.area = around(
+                    f.area.cx(),
+                    f.area.cy() + height * 0.065,
+                    f.area.w,
+                    f.area.h * 0.91,
+                );
             }
             f.state.ranged = matches!(id, "medico" | "cartografo");
             f.state.landing = pop;
@@ -594,50 +673,63 @@ impl Menu {
                 lead.state.special = (t * 0.87).sin().max(0.) * 0.36;
                 plan.figures.push(lead);
             }
-            Page::Setup | Page::Lan
-                if self.page == Page::Setup || self.lan.view == LanView::Create =>
-            {
-                match if self.page == Page::Lan {
-                    self.lan.tab
-                } else {
-                    self.tab
-                } {
-                    Tab::Mode => {
-                        let mut f = featured(&h.id, 885., 299., 515., 364., -0.34);
-                        if mode(c).teams {
-                            plan.figures.push(Figure::at(
-                                if undead(c) { "abacaxi" } else { "marujo" },
-                                1094.,
-                                289.,
-                                300.,
-                                294.,
-                                -0.49,
-                            ));
-                            f.area = f.area.offset(-107., 10.);
-                        }
-                        plan.figures.push(f);
-                    }
-                    Tab::Character => plan
-                        .figures
-                        .push(featured(&h.id, 847., 251., 405., 288., -0.30)),
-                    Tab::Arena => {
-                        plan.blur = 0.;
-                        plan.tint = 0.;
-                        plan.pan = 0.54 + (t * 0.14).sin() * 0.46;
-                        plan.map = &data().arena(world(c), mode(c)).id;
-                        plan.rail = (c.mode == "escolta").then_some(&world(c).id);
-                        if c.mode == "defesa" {
-                            plan.pan = 0.43 + (t * 0.21).sin() * 0.19;
-                        } else if mode(c).teams {
-                            plan.pan = (t * 0.18).sin() * 0.18;
-                        }
+            _ if self.viewing_hero() => {
+                let id = self.bot_preview().unwrap_or(&h.id);
+                plan.map = "sala";
+                plan.pan = self.room_zoom();
+                let scale = 0.78 + plan.pan * 0.22;
+                let height = if id == "medico" { 384. } else { 419. };
+                let mut model = featured(id, room::FOCUS_X, 0., 385., height, -0.18);
+                // The same ground contact is used during selection, rotation
+                // and Surge. Only the gallery needs the full sideways entrance.
+                // Pan out with the transforming silhouette. Tall plumes and
+                // wide petals need room below the tag and beside the roster.
+                let margin = match id {
+                    "vitoria" | "pitaya" | "milho" => 0.20,
+                    "cebola" | "orquidea" | "melancia" | "bananeira" => 0.14,
+                    "geada" | "roqueiro" | "apicultor" | "pimenta" | "dioneia" => 0.09,
+                    _ => 0.058,
+                };
+                let size = scale * (1. - pop * 0.045 - model.state.surge * margin);
+                model.area = r(
+                    room::FOCUS_X - 190. * size,
+                    558. - height * size,
+                    380. * size,
+                    height * size,
+                );
+                model.yaw = self.turn - 0.18 - pop * 0.34;
+                plan.figures.push(model);
+            }
+            _ if self.room_setup_enabled() => match self.tab {
+                Tab::Mode => self.stage_room(&mut plan, c, false),
+                Tab::Character => unreachable!(),
+                Tab::Arena => {
+                    plan.blur = 0.;
+                    plan.tint = 0.;
+                    plan.pan = 0.54 + (t * 0.14).sin() * 0.46;
+                    plan.map = &data().arena(world(c), mode(c)).id;
+                    plan.rail = (c.mode == "escolta").then_some(&world(c).id);
+                    if c.mode == "defesa" {
+                        plan.pan = 0.43 + (t * 0.21).sin() * 0.19;
+                    } else if mode(c).teams {
+                        plan.pan = (t * 0.18).sin() * 0.18;
                     }
                 }
+            },
+            Page::Lan if matches!(self.lan.view, LanView::Join | LanView::Connecting) => {
+                plan.map = "sala";
+                plan.pan = self.room_zoom();
+                let mut model = Figure::at(&h.id, 897., 365., 404., 362., -0.29);
+                model.state.ranged = matches!(h.id.as_str(), "medico" | "cartografo");
+                plan.figures.push(model);
             }
-            Page::Lan if self.lan.view == LanView::Main => self.lan_backdrop(&mut plan),
-            Page::Lan if self.lan.view == LanView::Pick => {
-                plan.figures
-                    .push(featured(&h.id, 847., 251., 405., 288., -0.30));
+            Page::Lan
+                if matches!(
+                    self.lan.view,
+                    LanView::Ready | LanView::Hosting | LanView::Waiting
+                ) =>
+            {
+                self.stage_room(&mut plan, c, true);
             }
             Page::Book => {
                 let id = self.book_id();
@@ -693,8 +785,19 @@ impl Menu {
     }
     pub fn render(&mut self, p: &mut Paint, profile: &Profile, game: Option<&Game>) {
         self.hits.clear();
+        let alpha = p.alpha;
+        if self.viewing_hero() && !self.reduced {
+            p.alpha *= 0.42 + 0.58 * (self.room_zoom() * 1.6).min(1.);
+        }
+        // The room and dialog share Back and Invite. Keep highlights and
+        // navigation inside the dialog while still drawing the live roster.
+        let dialog = self.lan.has_invitation();
+        let background = dialog.then(|| std::mem::take(&mut self.active));
         match self.page {
             Page::Home => self.home(p, profile),
+            Page::Setup | Page::Lan if self.mode_preview.is_some() => {
+                self.mode_list(p, self.mode_preview.unwrap());
+            }
             Page::Setup => self.setup(p, profile),
             Page::Lan => self.lan_screen(p, profile),
             Page::Book => self.book(p, profile),
@@ -707,6 +810,12 @@ impl Menu {
                     self.game_menu(p, g)
                 }
             }
+        }
+        p.alpha = alpha;
+        if let Some(active) = background {
+            self.active = active;
+            self.hits.clear();
+            self.invitation(p);
         }
         if !self.reduced && self.age < 0.15 && self.page != Page::Play {
             p.block(p.frame, DEEP.a(0.32 * (1. - self.age / 0.15)));
@@ -762,10 +871,27 @@ impl Menu {
                 CREAM,
             );
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.new_version.is_some() {
+            let card = r(903., 30., 337., 77.);
+            let hover = self.hit(card, Act::Release);
+            let ink = if hover > 0.15 { GOLD } else { LIME };
+            p.slant(card.offset(0., 4.), 5., DEEP.a(0.44));
+            p.slant(card, 5., DEEP.a(0.95));
+            p.slant(r(card.x, card.y, 5., card.h), 5., ink);
+            p.ring(942., 68., 18., 2., 1., ink);
+            p.line(Vec2::new(942., 77.), Vec2::new(942., 60.), 3., ink);
+            for dx in [-7., 7.] {
+                p.line(Vec2::new(942. + dx, 67.), Vec2::new(942., 60.), 3., ink);
+            }
+            p.fit_title("Atualização disponível", 974., 54., 22., 237., CREAM);
+            let version = self.new_version.as_deref().unwrap();
+            p.fit_title(version, 974., 82., 18., 85., ink);
+            p.body("Ver no GitHub", 1070., 82., 16., PALE);
+            p.icon("next", 1211., 80., 18., ink);
+        }
         let rows = [
             ("JOGAR", Act::Go(Page::Setup)),
-            #[cfg(not(target_arch = "wasm32"))]
-            ("Jogar em rede", Act::Go(Page::Lan)),
             ("Almanaque", Act::Go(Page::Book)),
             ("Carreira", Act::Go(Page::Career)),
             ("Como jogar", Act::Go(Page::Guide)),
@@ -777,15 +903,17 @@ impl Menu {
         ];
         let focus = self
             .focus
-            .filter(|a| rows.iter().any(|r| r.1 == *a))
+            .filter(|a| {
+                #[cfg(not(target_arch = "wasm32"))]
+                if *a == Act::Release && self.new_version.is_some() {
+                    return true;
+                }
+                rows.iter().any(|r| r.1 == *a)
+            })
             .unwrap_or(self.home_focus);
         for (i, (title, action)) in rows.iter().enumerate() {
             let first = i == 0;
-            let step = if cfg!(target_arch = "wasm32") {
-                52.
-            } else {
-                43.
-            };
+            let step = 52.;
             let y = if first { 334. } else { 356. + i as f32 * step };
             let active = focus == *action;
             let leaving_preview = cfg!(target_arch = "wasm32") && *action == Act::Quit;
@@ -873,7 +1001,8 @@ mod tests {
         menu.open(Page::Setup);
         menu.tab = Tab::Character;
         let progress = |m: &Menu| m.backdrop(&p).figures[0].state.surge;
-        menu.pointer(Vec2::new(625., 560.));
+        let panel = menu.surge_panel().unwrap();
+        menu.pointer(Vec2::new(panel.cx(), panel.cy()));
         menu.update(0.16, &p.settings);
         assert!((progress(&menu) - 0.5).abs() < 0.001);
         menu.pointer(Vec2::new(420., 560.));
@@ -898,6 +1027,68 @@ mod tests {
             .unwrap();
         assert!(menu.surge_panel().is_none());
     }
+    #[test]
+    fn room_and_character_drawers_share_the_stage_and_hovered_bot() {
+        let mut menu = Menu::default();
+        let mut p = Profile::default();
+        p.config.mode = "equipes".into();
+        p.config.side = "plant".into();
+        menu.lan.sync(&p.config);
+        menu.open(Page::Setup);
+        assert_eq!(menu.backdrop(&p).map, "sala");
+        menu.tab = Tab::Character;
+        menu.update(0.1, &p.settings);
+        let first = menu.backdrop(&p);
+        assert_eq!(first.map, "sala");
+        assert!((0.0..1.0).contains(&first.pan));
+        menu.update(0.3, &p.settings);
+        let close = menu.backdrop(&p);
+        assert_eq!(close.pan, 1.);
+        assert_eq!(
+            first.figures[0].area.bottom(),
+            close.figures[0].area.bottom()
+        );
+        menu.tab = Tab::Mode;
+        p.settings.reduced = true;
+        menu.update(0.01, &p.settings);
+        assert_eq!(menu.backdrop(&p).pan, 0.);
+
+        menu.lan.act(LanAct::Slot(0, 0));
+        menu.lan.act(LanAct::EditBot);
+        menu.lan_focus();
+        // A panel opening beneath a stationary pointer must not change
+        // the actor after the web preview has resolved its assets.
+        let point = Vec2::new(374., 200.);
+        menu.pointer(point);
+        let before = menu.bot_preview();
+        menu.hit(
+            around(point.x, point.y, 72., 84.),
+            Act::Lan(LanAct::Bot(Some(1))),
+        );
+        menu.update(0.01, &p.settings);
+        assert_eq!(menu.bot_preview(), before);
+        menu.pointer(point);
+        assert_eq!(menu.bot_preview(), Some(data().plants[1].id.as_str()));
+        menu.update(0.01, &p.settings);
+        let panel = menu.surge_panel().unwrap();
+        menu.pointer(Vec2::new(panel.cx(), panel.cy()));
+        menu.update(0.01, &p.settings);
+        let bot = menu.backdrop(&p);
+        assert_eq!(bot.map, "sala");
+        assert_eq!(bot.figures[0].id, data().plants[1].id);
+        assert_eq!(bot.figures[0].state.surge, 1.);
+        assert_eq!(menu.lan.active_bots(), [Vec::<String>::new(), Vec::new()]);
+        menu.lan.back();
+        menu.lan_focus();
+        menu.lan.act(LanAct::Slot(1, 0));
+        menu.lan.act(LanAct::EditBot);
+        assert_eq!(menu.bot_preview(), Some(data().fighters[0].id.as_str()));
+        menu.lan.back();
+        menu.lan.view = LanView::Pick;
+        menu.open(Page::Lan);
+        assert_eq!(menu.backdrop(&p).map, "sala");
+    }
+
     #[test]
     fn book_burst_pose_uses_real_time_even_at_ten_fps() {
         use std::time::Duration;

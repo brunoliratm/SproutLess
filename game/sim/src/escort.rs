@@ -288,7 +288,6 @@ impl Game {
         self.bullets.clear();
         self.fields.clear();
         self.reset_specials();
-        self.drops.clear();
         self.events.clear();
         for pickup in &mut self.pickups {
             pickup.cool = 0.;

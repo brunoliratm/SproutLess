@@ -1,4 +1,4 @@
-//! TCP para uma sala IPv4 local de dois computadores. O PIN de convite evita
+//! TCP para uma sala IPv4 local de até quatro PCs. O PIN de convite evita
 //! entradas acidentais na LAN; não há criptografia ou autenticação de internet.
 use std::{
     collections::VecDeque,
@@ -19,10 +19,11 @@ mod windows;
 use windows::{connect_ready, lan_ip, start_connect};
 
 const PORT: u16 = 39721;
-const PREFIX: &[u8] = concat!("SPROUTLESS-LAN/", env!("CARGO_PKG_VERSION"), "/").as_bytes();
+const PREFIX: &[u8] = concat!("SPROUTLESS-LAN/", env!("CARGO_PKG_VERSION"), "/party-2/").as_bytes();
 const ACCEPTED: &[u8] = b"OK";
 const WRONG_PIN: &[u8] = b"PIN";
 const WRONG_VERSION: &[u8] = b"VERSAO";
+const FULL: &[u8] = b"LOTADA";
 const HANDSHAKE_LIMIT: usize = 128;
 const CLIENT_LIMIT: usize = 8 * 1024;
 const HOST_LIMIT: usize = 1024 * 1024;
@@ -127,10 +128,9 @@ fn handshake(payload: &[u8]) -> Vec<u8> {
     [PREFIX, payload].concat()
 }
 
-/// Listener ligado somente ao endereço exibido pelo anfitrião. É encerrado
-/// assim que o primeiro cliente é autenticado ou quando a sala sai de escopo.
+/// Listener ligado somente ao endereço exibido pelo anfitrião até a largada.
 pub(crate) struct Room {
-    listener: Option<TcpListener>,
+    listener: TcpListener,
     address: SocketAddrV4,
     code: String,
     candidates: VecDeque<Candidate>,
@@ -156,7 +156,7 @@ impl Room {
             _ => return Err("Não foi possível determinar o endereço da sala.".into()),
         };
         Ok(Self {
-            listener: Some(listener),
+            listener,
             address,
             code,
             candidates: VecDeque::new(),
@@ -173,14 +173,11 @@ impl Room {
 
     /// Aceita até um cliente autenticado. Conexões incompletas, inválidas ou
     /// interrompidas são descartadas independentemente da sala.
-    pub(super) fn poll(&mut self) -> Result<Option<Peer>, String> {
-        let Some(listener) = &self.listener else {
-            return Ok(None);
-        };
+    pub(super) fn poll(&mut self, full: bool) -> Result<Option<Peer>, String> {
         let now = Instant::now();
         self.candidates.retain(|candidate| now < candidate.deadline);
         for _ in 0..MAX_CANDIDATES {
-            match listener.accept() {
+            match self.listener.accept() {
                 Ok((stream, SocketAddr::V4(address)))
                     if local_ip(*address.ip()) && self.candidates.len() < MAX_CANDIDATES =>
                 {
@@ -206,13 +203,9 @@ impl Room {
         }
         for _ in 0..self.candidates.len() {
             let mut candidate = self.candidates.pop_front().unwrap();
-            match candidate.poll(&self.code) {
+            match candidate.poll(&self.code, full) {
                 Ok(Handshake::Waiting) => self.candidates.push_back(candidate),
-                Ok(Handshake::Accepted) => {
-                    self.listener = None;
-                    self.candidates.clear();
-                    return Ok(Some(candidate.peer));
-                }
+                Ok(Handshake::Accepted) => return Ok(Some(candidate.peer)),
                 Ok(Handshake::Rejected) | Err(_) => {}
             }
         }
@@ -233,7 +226,7 @@ enum Handshake {
 }
 
 impl Candidate {
-    fn poll(&mut self, code: &str) -> Result<Handshake, String> {
+    fn poll(&mut self, code: &str, full: bool) -> Result<Handshake, String> {
         if Instant::now() >= self.deadline {
             return Ok(Handshake::Rejected);
         }
@@ -244,6 +237,7 @@ impl Candidate {
                 return Ok(Handshake::Waiting);
             };
             let reason = match message.strip_prefix(PREFIX) {
+                Some(pin) if pin == code.as_bytes() && full => FULL,
                 Some(pin) if pin == code.as_bytes() => {
                     self.peer.send(&handshake(ACCEPTED))?;
                     return Ok(Handshake::Accepted);
@@ -408,6 +402,9 @@ impl Joining {
         }
         if reply.as_slice() == WRONG_PIN {
             return Err("O código de convite está incorreto.".into());
+        }
+        if reply.as_slice() == FULL {
+            return Err("A sala está cheia.".into());
         }
         Err("A versão do anfitrião é incompatível com este jogo.".into())
     }
@@ -645,7 +642,7 @@ mod tests {
         let mut client = None;
         until(|| {
             if host.is_none() {
-                host = room.poll().unwrap();
+                host = room.poll(false).unwrap();
             }
             if client.is_none() {
                 client = joining.poll().unwrap();
@@ -684,7 +681,7 @@ mod tests {
         };
         let mut joining = Joining::new(&room.address().to_string(), wrong).unwrap();
         let error = until(|| {
-            assert!(room.poll().unwrap().is_none());
+            assert!(room.poll(false).unwrap().is_none());
             match joining.poll() {
                 Err(error) => Some(error),
                 Ok(None) => None,
@@ -694,14 +691,14 @@ mod tests {
         assert!(error.contains("código"));
         let mut scanner = TcpStream::connect(room.address()).unwrap();
         scanner.write_all(&u32::MAX.to_be_bytes()).unwrap();
-        assert!(room.poll().unwrap().is_none());
+        assert!(room.poll(false).unwrap().is_none());
         drop(scanner);
         let (host, _client) = connect(&mut room);
-        assert!(room.listener.is_none());
         assert!(room.candidates.is_empty());
-        assert!(
-            TcpStream::connect_timeout(&room.address().into(), Duration::from_millis(100)).is_err()
-        );
+        let _second = connect(&mut room);
+        let address = room.address();
+        drop(room);
+        assert!(TcpStream::connect_timeout(&address.into(), Duration::from_millis(100)).is_err());
         drop(host);
     }
 
@@ -710,11 +707,12 @@ mod tests {
         let mut room = room();
         let stream = TcpStream::connect(room.address()).unwrap();
         let mut old_client = Peer::new(stream, HOST_LIMIT, CLIENT_LIMIT).unwrap();
+        let former = concat!("SPROUTLESS-LAN/", env!("CARGO_PKG_VERSION"), "/");
         old_client
-            .send(b"SPROUTLESS-LAN/versao-incompativel/000000")
+            .send(format!("{former}{}", room.code()).as_bytes())
             .unwrap();
         let reply = until(|| {
-            assert!(room.poll().unwrap().is_none());
+            assert!(room.poll(false).unwrap().is_none());
             old_client.poll().unwrap().pop()
         });
         assert_eq!(reply.as_slice(), WRONG_VERSION);
@@ -726,11 +724,11 @@ mod tests {
         let mut room = room();
         let _scanner = TcpStream::connect(room.address()).unwrap();
         until(|| {
-            assert!(room.poll().unwrap().is_none());
+            assert!(room.poll(false).unwrap().is_none());
             (!room.candidates.is_empty()).then_some(())
         });
         room.candidates[0].deadline = Instant::now();
-        assert!(room.poll().unwrap().is_none());
+        assert!(room.poll(false).unwrap().is_none());
         assert!(room.candidates.is_empty());
         let mut joining = Joining::new(&room.address().to_string(), &room.code()).unwrap();
         joining.deadline = Instant::now();

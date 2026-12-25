@@ -9,7 +9,6 @@ pub(super) enum Mode {
     Defense,
     Survival,
     Boss,
-    Harvest,
     Escort,
     Training,
     Team,
@@ -29,7 +28,6 @@ impl Mode {
         }
         match id {
             "infinito" => Self::Survival,
-            "colheita" => Self::Harvest,
             "escolta" => Self::Escort,
             "equipes" => Self::Team,
             "dominio" => Self::Dominion,
@@ -45,7 +43,6 @@ impl Mode {
             Self::Defense => (1.00, 1.00, 0.84, 0.95, 0.80, 0, 0),
             Self::Survival => (1.10, 1.05, 1.00, 0.83, 0.70, 0x4040, 0x2000),
             Self::Boss => (0.90, 1.22, 1.10, 0.72, 1.15, 0x1040, 0x0808),
-            Self::Harvest => (0.89, 0.72, 0.52, 1.12, 0.82, 0, 0x0202),
             Self::Escort => (0.94, 0.94, 0.78, 0.90, 0.90, 0x1111, 0),
             Self::Training => (0.81, 0.52, 0.15, 0.62, 0.57, 0, 0),
             Self::Team => (1.12, 0.96, 0.95, 0.79, 0.65, 0x1010, 0x4004),
@@ -104,7 +101,6 @@ fn moment(g: &broto_sim::Game) -> Moment {
                         && m.queue.len() + g.alive().count() <= 4))
         }
         "infinito" => m.prep <= 0. && last_life,
-        "colheita" => last_life || (m.captured == 2 && m.harvest_sealing()),
         _ => false,
     };
     if close {
@@ -813,20 +809,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn music_waits_for_the_last_harvest_basket() {
-        let mut game = broto_sim::Game::new(broto_sim::Config::default(), 12);
-        game.mission.remaining = 45.;
-        game.mode = "colheita".into();
-        game.mission.captured = 2;
-        game.mission.delivered = 14;
-        assert_eq!(moment(&game), Moment::Quiet);
-        game.mission.delivered = 15;
-        assert_eq!(moment(&game), Moment::Objective);
-        game.mission.remaining = 14.9;
-        assert_eq!(moment(&game), Moment::Clock);
-    }
-
-    #[test]
     fn critical_health_is_decisive_only_when_it_can_end_the_match() {
         let config = broto_sim::Config {
             mode: "defesa".into(),
@@ -904,7 +886,6 @@ mod tests {
         for (id, mode) in [
             ("defesa", Mode::Defense),
             ("infinito", Mode::Survival),
-            ("colheita", Mode::Harvest),
             ("escolta", Mode::Escort),
             ("treino", Mode::Training),
             ("equipes", Mode::Team),

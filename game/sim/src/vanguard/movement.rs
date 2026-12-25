@@ -420,7 +420,7 @@ impl Game {
                 }
             }
             if let Some(a) = owner.filter(|&t| t != Target::Player) {
-                if Some(s.owner) != self.partner_id() && self.can_drink(a, &s) {
+                if !self.is_human_id(s.owner) && self.can_drink(a, &s) {
                     let (hp, max) = self.target_health(a);
                     if hp < max * 0.62 && (max - hp).min(SLUDGE_HEAL * s.fraction()) >= 22. {
                         drink.push(s.owner);

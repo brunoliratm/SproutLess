@@ -77,6 +77,7 @@ Architecture: $architecture
 Maintainer: $maintainer
 Installed-Size: $installed_size
 Depends: $dependencies, libgl1
+Recommends: curl
 Description: Sproutless - ação botânica em primeira pessoa
  Jogo de ação em português, inglês e espanhol, com modos solo e em rede local.
  Requer suporte gráfico a OpenGL 3.3 ou superior.

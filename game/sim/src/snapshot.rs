@@ -5,8 +5,8 @@ use flate2::{write::ZlibEncoder, Compression, Decompress, FlushDecompress, Statu
 use serde_json::Value;
 use std::{collections::BTreeSet, io::Write};
 
-// Removed unused effects and their serialized artifact state.
-const VERSION: u32 = 3;
+// Human actor IDs are part of the authoritative roster.
+const VERSION: u32 = 4;
 const FRAME_LIMIT: usize = 1024 * 1024;
 const MAX_EVENTS: usize = 4096;
 
@@ -19,6 +19,8 @@ struct Snapshot {
     undead: bool,
     difficulty: usize,
     partner: Option<u64>,
+    humans: [Option<u64>; 3],
+    party_bots: bool,
     uid: u64,
     time: f32,
     score: u32,
@@ -31,7 +33,6 @@ struct Snapshot {
     vanguard: vanguard::Vanguard,
     artifacts: artifacts::Artifacts,
     fields: Vec<Field>,
-    drops: Vec<Drop>,
     pickups: Vec<Pickup>,
     defenses: Vec<Defense>,
     mission: Mission,
@@ -162,6 +163,8 @@ impl Snapshot {
             undead: g.undead,
             difficulty: g.config.difficulty,
             partner: g.partner_id(),
+            humans: g.guest_ids,
+            party_bots: g.party_bots,
             uid: g.uid,
             time: g.time,
             score: g.score,
@@ -174,7 +177,6 @@ impl Snapshot {
             vanguard: g.vanguard.clone(),
             artifacts: g.artifacts.clone(),
             fields: g.fields.clone(),
-            drops: g.drops.clone(),
             pickups: g.pickups.clone(),
             defenses: g.defenses.clone(),
             mission: g.mission.clone(),
@@ -278,7 +280,6 @@ impl Snapshot {
             .map(|z| z.id)
             .chain(self.bullets.iter().map(|b| b.id))
             .chain(self.fields.iter().map(|f| f.id))
-            .chain(self.drops.iter().map(|d| d.id))
             .chain(self.pickups.iter().map(|p| p.id))
             .chain(self.defenses.iter().map(|d| d.id))
         {
@@ -286,8 +287,13 @@ impl Snapshot {
                 return Err("ID de objeto LAN inválido ou repetido".into());
             }
         }
-        if self.uid == 0
-            || self.partner.is_some_and(|id| !actor_ids.contains(&id))
+        let humans: BTreeSet<_> = self.humans.iter().flatten().copied().collect();
+        if humans.len() != self.humans.iter().flatten().count()
+            || !humans.is_subset(&actor_ids)
+            || self.partner.is_some_and(|id| !humans.contains(&id))
+            || self.partner.is_none() && !humans.is_empty()
+            || !g.teams && (humans.len() > 1 || self.party_bots)
+            || self.uid == 0
             || self
                 .scores
                 .keys()
@@ -461,7 +467,6 @@ impl Snapshot {
                     || (d.kind != DefenseKind::Pot && d.max_hp == 0.)
             })
             || self.pickups.iter().any(|p| !local_pos(p.pos))
-            || self.drops.iter().any(|d| !local_pos(d.pos))
         {
             return Err("Estado de partida LAN inválido".into());
         }
@@ -534,6 +539,8 @@ impl Game {
                 .zip(&dynamic)
                 .any(|(a, b)| !same_obstacle(a, b));
 
+        self.guest_ids = s.humans;
+        self.party_bots = s.party_bots;
         self.uid = s.uid;
         self.time = s.time;
         self.score = s.score;
@@ -544,7 +551,6 @@ impl Game {
         self.vanguard = s.vanguard;
         self.artifacts = s.artifacts;
         self.fields = s.fields;
-        self.drops = s.drops;
         self.pickups = s.pickups;
         self.defenses = s.defenses;
         self.mission = s.mission;
@@ -562,8 +568,8 @@ impl Game {
         }
         self.enemies = s.enemies;
         self.allies = s.allies;
-        if self.teams && self.partner_id.is_some() {
-            let cooperative = self.allies.iter().any(|z| Some(z.id) == self.partner_id);
+        if self.teams && (self.party_bots || self.partner_id.is_some()) {
+            let cooperative = !self.symmetric_bots();
             self.d = if cooperative {
                 content::solo_team_difficulty(self.config.difficulty)
             } else {

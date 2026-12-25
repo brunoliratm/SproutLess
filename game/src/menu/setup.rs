@@ -17,384 +17,386 @@ fn cast_name(p: &mut Paint, name: &str, identity: &str, x: f32, y: f32, width: f
 }
 
 impl Menu {
-    pub(super) fn setup(&mut self, p: &mut Paint, profile: &Profile) {
-        let online = self.page == Page::Lan;
-        let config = online.then(|| self.lan.config.clone());
-        let c = config.as_ref().unwrap_or(&profile.config);
-        let tab = if online { self.lan.tab } else { self.tab };
-        let rule = mode(c);
-        let player = hero(c);
-        let arena = world(c);
-        let frame = p.frame;
-        let side_width = match tab {
-            Tab::Mode => 462.,
-            Tab::Character => 565.,
-            Tab::Arena => 649.,
-        };
-        self.split(p, side_width);
-        p.block(r(frame.x, frame.y, frame.w, 91. - frame.y), DEEP.a(0.96));
-        self.back(p);
-        for (i, (tab, label, value, icon)) in [
-            (Tab::Mode, "Modo", rule.short.as_str(), rule.icon.as_str()),
-            (
-                Tab::Character,
-                if undead(c) { "Zumbi" } else { "Planta" },
-                player.name.as_str(),
-                if undead(c) { "skull" } else { "sprout" },
-            ),
-            (Tab::Arena, "Mapa", arena.name.as_str(), "map"),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let d = r(180. + i as f32 * 349., 5., 332., 80.);
-            let t = self.hit(d, self.setup_action(Act::Tab(tab)));
-            let selected = tab == if online { self.lan.tab } else { self.tab };
-            let ink = if selected {
-                GOLD
-            } else if t > 0.25 {
-                LIME
-            } else {
-                CREAM
-            };
-            if selected || t > 0.05 {
-                p.slant(
-                    r(d.x, 86., d.w * if selected { 1. } else { t }, 5.),
-                    2.,
-                    ink,
-                );
-                p.gradient(d, ink.a(0.), ink.a(0.07), true);
-            }
-            p.icon(icon, d.x + 34., 44., 31., ink);
-            p.body(label, d.x + 65., 28., 16., PALE);
-            p.fit_title(value, d.x + 65., 56., 25., d.w - 67., ink);
-        }
-        match tab {
-            Tab::Mode => {
-                let modes: Vec<_> = if online {
-                    lan::MODES
-                        .iter()
-                        .filter_map(|id| data().modes.iter().find(|m| m.id == *id))
-                        .collect()
-                } else {
-                    data().modes.iter().collect()
-                };
-                let stride: f32 = if online || cfg!(target_arch = "wasm32") { 48.5 } else { 68. };
-                let height = stride.min(56.);
-                for (i, mode) in modes.into_iter().enumerate() {
-                    let picked = rule.id == mode.id;
-                    let y = 107. + (i as f32 + 0.5) * stride;
-                    let h = self.hit(
-                        r(36., y - height * 0.5, 393., height),
-                        self.setup_action(Act::Pick(i)),
-                    );
-                    let ink = if picked {
-                        INK
-                    } else if h > 0.23 {
-                        GOLD
-                    } else {
-                        CREAM
-                    };
-                    let x = 63. + if self.reduced { 0. } else { h * 7. };
-                    let ribbon = r(29., y - height * 0.5, 415., height);
-                    if picked {
-                        p.sprite("ribbon", ribbon, GOLD)
-                    }
-                    // The torn end is transparent. Keep the team size anchored
-                    // in the solid area even while the title slides on hover.
-                    let mut end = ribbon.end() - 46.;
-                    if mode.teams {
-                        p.right("4×4", end, y, 16., ink.a(0.87));
-                        let icon = end - p.width("4×4", 16., true) - 15.;
-                        p.icon("person", icon, y, 20., ink.a(0.87));
-                        end = icon - 22.;
-                    }
-                    p.icon(&mode.icon, x, y, 25., if picked { INK } else { LIME });
-                    p.fit_title(
-                        &mode.name,
-                        x + 32.,
-                        y,
-                        if mode.teams { 23. } else { 24. },
-                        end - (x + 32.),
-                        ink,
-                    );
-                }
-                p.gradient(
-                    r(454., 369., frame.end() - 454., 244.),
-                    DEEP.a(0.),
-                    DEEP.a(0.95),
-                    true,
-                );
-                p.fit_title(&rule.name, 518., 503., 41., 660., CREAM);
-                p.para(&rule.text, r(520., 546., 675., 72.), 20., WHITE);
-                if online {
-                    p.icon("monitor", 62., 362., 28., LIME);
-                    p.title("Criar sala em rede", 86., 362., 28., CREAM);
-                    p.para("Escolha um modo para dois jogadores. Selecione o personagem e a arena acima antes de abrir a sala.", r(45., 403., 376., 92.), 20., PALE);
-                }
-                if side_choice(c) {
-                    self.side(p, 507., 106., undead(c));
-                }
-            }
-            Tab::Character => {
-                let zombie = undead(c);
-                if side_choice(c) {
-                    self.side(p, 47., 111., zombie)
-                } else {
-                    p.title("Plantas", 49., 133., 32., LIME);
-                }
-                let options = if zombie {
-                    &data().fighters
-                } else {
-                    &data().plants
-                };
-                self.roster(
-                    p,
-                    options.iter().map(|h| (h.id.as_str(), h.name.as_str())),
-                    &player.id,
-                    165.,
-                    80.,
-                );
-                if zombie {
-                    p.title("Zumbis jogáveis", 43., 532., 23., VIOLET);
-                    p.para(
-                        if online {
-                            "Seu amigo poderá jogar ao seu lado ou na equipe rival."
-                        } else {
-                            if cfg!(target_arch = "wasm32") {
-                                "Escolha plantas ou zumbis em Batalha e Escolta."
-                            } else {
-                                "Escolha plantas ou zumbis em Treino, Batalha, Escolta e Domínio."
-                            }
-                        },
-                        r(43., 556., 472., 52.),
-                        17.,
-                        CREAM,
-                    );
-                }
-                p.gradient(
-                    r(573., 307., frame.end() - 573., 310.),
-                    DEEP.a(0.),
-                    DEEP.a(0.95),
-                    true,
-                );
-                self.hero_text(p, player, 601., 416., 614.);
-                self.surge_text(p, &player.id, &profile.settings);
-                let power = ballistics::range(&player.id);
-                let d = r(1077., 135., 181., 260.);
-                p.gradient(d, DEEP.a(0.82), DEEP.a(0.43), false);
-                p.icon("heart", d.x + 30., 162., 25., RED);
-                p.title(&format!("{}", &player.hp), d.x + 53., 161., 27., WHITE);
-                p.body("Vida", d.x + 55., 184., 16., CREAM);
-                let melee = broto_sim::melee(&player.id).is_some();
-                if melee {
-                    p.icon("duel", d.x + 30., 223., 25., LIME);
-                    p.fit_title(
-                        &format!("{:.2} s", player.rate).replace('.', ","),
-                        d.x + 53.,
-                        223.,
-                        25.,
-                        118.,
-                        WHITE,
-                    );
-                    p.body("Por golpe", d.x + 55., 246., 16., CREAM);
-                } else {
-                    p.icon("reload", d.x + 30., 223., 25., LIME);
-                    p.title(&player.ammo.to_string(), d.x + 53., 223., 27., WHITE);
-                    p.body("Munição", d.x + 55., 246., 16., CREAM);
-                }
-                p.icon("target", d.x + 30., 284., 25., GOLD);
-                p.title(
-                    &format!("{} m", power.full).replace('.', ","),
-                    d.x + 53.,
-                    283.,
-                    27.,
-                    WHITE,
-                );
-                p.body(
-                    if melee { "Alcance" } else { "Dano pleno" },
-                    d.x + 55.,
-                    307.,
-                    16.,
-                    CREAM,
-                );
-                let f = broto_sim::support(&player.id);
-                p.icon(f.icon(), d.x + 30., 345., 25., GOLD);
-                p.fit_title(
-                    &format!("{}  ·  Apoio", profile.settings.key(9)),
-                    d.x + 52.,
-                    344.,
-                    20.,
-                    118.,
-                    GOLD,
-                );
-                p.fit_title(player.support_name(), d.x + 16., 370., 17., d.w - 24., WHITE);
-            }
-            Tab::Arena => {
-                let choices = data().maps.iter().enumerate()
-                    .filter(|(_, m)| crate::profile::map_available(c, m));
-                let garden = rule.id == "defesa" && !cfg!(target_arch = "wasm32");
-                for (slot, (i, map)) in choices.enumerate() {
-                    let d = if garden {
-                        r(33. + (slot % 2) as f32 * 295., 114. + (slot / 2) as f32 * 159., 280., 145.)
-                    } else {
-                        r(33. + (slot % 3) as f32 * 197., 112. + (slot / 3) as f32 * 122., 184., 108.)
-                    };
-                    let picked = arena.id == map.id;
-                    let t = self.hit(d, self.setup_action(Act::Pick(i)));
-                    let ink = if picked { GOLD } else { LIME };
-                    if picked || t > 0.12 {
-                        p.block(d.grow(4.), ink)
-                    }
-                    let scene = data().arena(map, rule);
-                    p.crop(
-                        &scene.id,
-                        d,
-                        WHITE.a(if picked { 1. } else { 0.81 + t * 0.19 }),
-                    );
-                    p.gradient(r(d.x, d.bottom() - 64., d.w, 64.), DEEP.a(0.), DEEP, true);
-                    if rule.id == "escolta" {
-                        let long = data().escorts.contains_key(&map.id);
-                        let label = if long { "Longa" } else { "Curta" };
-                        p.slant(r(d.x + 5., d.y + 5., 55., 21.), 2., DEEP.a(0.94));
-                        p.center(
-                            label,
-                            d.x + 32.,
-                            d.y + 15.,
-                            15.,
-                            if long { GOLD } else { CREAM },
-                        );
-                    }
-                    if garden {
-                        let entrances = format!("{} entradas", scene.spawns.len());
-                        p.slant(r(d.x + 6., d.y + 6., 89., 22.), 2., DEEP.a(0.9));
-                        p.center(&entrances, d.x + 50., d.y + 17., 15., CREAM);
-                    }
-                    let sz = (if garden { 20.5f32 } else { 17.8 }).min((d.w - 11.) / p.width(&map.name, 1., true));
-                    p.center(
-                        &map.name,
-                        d.cx(),
-                        d.bottom() - 17.,
-                        sz,
-                        if picked { GOLD } else { WHITE },
-                    );
-                    if picked {
-                        p.disc(d.end() - 14., d.y + 14., 13., GOLD);
-                        p.icon("check", d.end() - 14., d.y + 14., 18., INK);
-                    }
-                }
-                p.gradient(
-                    r(644., 337., frame.end() - 644., 280.),
-                    DEEP.a(0.),
-                    DEEP.a(0.98),
-                    true,
-                );
-                p.fit_title(&arena.name, 698., 481., 40., 535., CREAM);
-                let current = data().arena(arena, rule);
-                let [x, z] = current.half;
-                let mut size = format!("{} × {} m", 2. * x, 2. * z);
-                if rule.id == "escolta" {
-                    let meters = data().routes[&arena.id].meters();
-                    size.push_str(&format!("    ·    {:.0} m de trilho", meters));
-                }
-                p.title(&size, 700., 436., 21., LIME);
-                if rule.id == "defesa" {
-                    let offset = p.width(&size, 21., true) + 30.;
-                    p.title("6 vasos", 700. + offset, 436., 21., GOLD);
-                }
-                p.para(&current.description, r(700., 527., 490., 40.), 18., CREAM);
-                let names = current
-                    .rooms
-                    .iter()
-                    .take(3)
-                    .map(|room| room.name.as_str())
-                    .collect::<Vec<_>>()
-                    .join("   ·   ");
-                if !names.is_empty() {
-                    p.fit_title(&names, 698., 582., 18., 537., GOLD);
-                }
-            }
-        }
-        p.block(
-            r(frame.x, 613., frame.w, frame.bottom() - 613.),
-            DEEP.a(0.98),
+    /// Keep the horizon and the floor visible between the controls.
+    pub(super) fn room_drawer(&self, p: &mut Paint, edge: f32, cast: bool) {
+        let f = p.frame;
+        p.gradient(
+            r(f.x, f.y, edge - f.x, f.h),
+            DEEP.a(0.95),
+            DEEP.a(0.73),
+            false,
         );
-        p.block(r(frame.x, 612., frame.w, 2.), CREAM.a(0.14));
-        if c.mode != "treino" {
-            p.body("Dificuldade", 47., 645., 17., PALE);
-            for (i, diff) in data().difficulties.iter().enumerate() {
-                let d = r(43. + i as f32 * 110., 663., 106., 37.);
-                let foc = self.hit(d, self.setup_action(Act::Difficulty(i)));
-                let ink = if i == c.difficulty {
-                    INK
-                } else if foc > 0.2 {
-                    GOLD
-                } else {
-                    CREAM
-                };
-                if c.difficulty == i {
-                    p.slant(d, 3., LIME);
-                }
-                p.center(&diff.name, d.cx(), d.cy(), 21., ink);
-            }
-            let record = profile.best();
-            if !online && record.score > 0 {
-                p.body("Recorde", 441., 647., 17., PALE);
-                p.title(&format!("{} pontos", record.score), 441., 678., 23., GOLD);
-            }
-        } else {
-            p.body("Treino livre", 45., 646., 18., PALE);
-            p.title(
-                "Vida e munição infinitas   ·   Surto se recarrega",
-                45.,
-                680.,
-                23.,
-                CREAM,
+        p.gradient(r(edge, f.y, 126., f.h), DEEP.a(0.73), DEEP.a(0.), false);
+        if cast {
+            p.gradient(r(822., f.y, 125., f.h), DEEP.a(0.), DEEP.a(0.83), false);
+            p.gradient(
+                r(947., f.y, f.end() - 947., f.h),
+                DEEP.a(0.83),
+                DEEP.a(0.94),
+                false,
             );
         }
-        if online {
-            p.icon("person", 673., 666., 24., LIME);
-            p.body("Sala para 2 jogadores", 699., 666., 19., PALE);
-            self.button(
-                p,
-                r(956., 631., 287., 70.),
-                "ABRIR SALA",
-                Act::Lan(LanAct::Host),
-                "next",
-                GOLD,
-            );
+        p.gradient(r(f.x, f.y, f.w, 155. - f.y), DEEP.a(0.79), DEEP.a(0.), true);
+        let floor = if cast { 471. } else { 292. };
+        p.gradient(
+            r(f.x, floor, f.w, f.bottom() - floor),
+            DEEP.a(0.),
+            DEEP.a(0.98),
+            true,
+        );
+    }
+
+    pub(super) fn room_back(&mut self, p: &mut Paint) {
+        let back = self.hit(r(27., 20., 183., 48.), Act::Back);
+        let ink = if back > 0.22 { GOLD } else { CREAM };
+        p.icon("back", 56. - back * 4., 44., 25., ink);
+        p.fit_title("Sua sala", 78., 44., 23., 131., ink);
+    }
+
+    pub(super) fn setup(&mut self, p: &mut Paint, profile: &Profile) {
+        let c = &profile.config;
+        if self.lan.editing.is_some() {
+            self.bot_picker(p, &profile.settings);
             return;
         }
-        let label = match tab {
-            Tab::Mode => "Modo aleatório",
-            Tab::Character => "Sortear personagem",
-            Tab::Arena => "Mapa aleatório",
+        if self.tab == Tab::Mode {
+            self.room_setup(p, c, profile);
+            return;
+        }
+
+        let cast = self.tab == Tab::Character;
+        let arena = world(c);
+        let player = hero(c);
+        self.room_drawer(p, if cast { 509. } else { 610. }, cast);
+        self.room_back(p);
+
+        // A single shortcut to the other drawer, in the same place as Join.
+        let (target, icon, value) = if cast {
+            (Tab::Arena, "map", &arena.name)
+        } else {
+            (
+                Tab::Character,
+                if undead(c) { "skull" } else { "sprout" },
+                &player.name,
+            )
         };
-        let fixed = self.tab == Tab::Arena
+        let d = r(937., 23., 305., 47.);
+        let t = self.hit(d, Act::Tab(target));
+        p.slant(d, 5., DEEP.a(0.58));
+        p.icon(icon, d.x + 28., d.cy(), 24., LIME);
+        p.fit_title(
+            value,
+            d.x + 53.,
+            d.cy(),
+            21.,
+            d.w - 90.,
+            if t > 0.16 { GOLD } else { CREAM },
+        );
+        p.icon("next", d.end() - 21., d.cy(), 18., CREAM);
+
+        if cast {
+            let zombie = undead(c);
+            if side_choice(c) {
+                self.side(p, 43., 103., zombie);
+            } else {
+                p.icon("sprout", 58., 126., 28., LIME);
+                p.title("Plantas", 83., 126., 29., LIME);
+            }
+            let roster = if zombie {
+                &data().fighters
+            } else {
+                &data().plants
+            };
+            self.roster(
+                p,
+                roster.iter().map(|h| (h.id.as_str(), h.name.as_str())),
+                &player.id,
+                165.,
+                80.,
+            );
+            self.room_hero(p, player, &profile.settings);
+        } else {
+            self.maps(p, c);
+        }
+
+        let fixed = !cast
             && data()
                 .maps
                 .iter()
                 .filter(|map| crate::profile::map_available(c, map))
-                .count()
-                < 2;
+                .nth(1)
+                .is_none();
         if fixed {
-            p.icon("map", 692., 666., 25., PALE);
-            p.body("Mapa deste modo", 715., 666., 18., CREAM);
+            p.icon("map", 59., 661., 25., PALE);
+            p.body("Mapa deste modo", 87., 661., 19., CREAM);
         } else {
-            let t = self.hit(r(652., 639., 270., 55.), Act::Random);
-            let ink = if t > 0.22 { GOLD } else { CREAM };
-            p.icon("dice", 692., 666., 26., ink);
-            p.body(label, 715., 666., 18., ink);
+            let label = if cast {
+                "Sortear personagem"
+            } else {
+                "Mapa aleatório"
+            };
+            let t = self.hit(r(30., 634., 265., 55.), Act::Random);
+            p.icon("dice", 59., 661., 26., LIME);
+            p.fit_title(
+                label,
+                87.,
+                661.,
+                21.,
+                209.,
+                if t > 0.19 { GOLD } else { CREAM },
+            );
         }
         self.button(
             p,
-            r(956., 631., 287., 70.),
-            "INICIAR",
-            Act::Start,
-            "play",
+            r(956., 626., 280., 66.),
+            "SELECIONAR",
+            Act::Tab(Tab::Mode),
+            "check",
             GOLD,
         );
     }
+
+    pub(super) fn room_hero(&self, p: &mut Paint, h: &broto_sim::Hero, s: &Settings) {
+        use crate::controls::Ability;
+        let x = super::room::FOCUS_X;
+        let color = hex(&h.color);
+        let w = (p.width(&h.name, 34., true) + p.width(&h.identity, 20., true) + 52.).min(376.);
+        let panel = around(x, 82., w, 47.);
+        p.slant(panel, 5., DEEP.a(0.89));
+        p.slant(r(panel.x - 4., panel.bottom() - 3., w, 3.), 0.35, color);
+        let role = (p.width(&h.role, 17., true) + 36.).min(361.);
+        p.slant(around(x, 46., role, 25.), 2.5, color);
+        p.center(&h.role, x, 46., 17., INK);
+        let name = p.width(&h.name, 34., true);
+        p.title(&h.name, panel.x + 19., 80., 34., CREAM);
+        p.fit_title(
+            &h.identity,
+            panel.x + 33. + name,
+            84.,
+            20.,
+            w - name - 51.,
+            PALE,
+        );
+
+        let melee = broto_sim::melee(&h.id).is_some();
+        let stats = [
+            ("heart", RED, h.hp.to_string(), "Vida"),
+            if melee {
+                (
+                    "duel",
+                    LIME,
+                    format!("{:.2} s", h.rate).replace('.', ","),
+                    "Por golpe",
+                )
+            } else {
+                ("reload", LIME, h.ammo.to_string(), "Munição")
+            },
+            (
+                "target",
+                GOLD,
+                format!("{} m", ballistics::range(&h.id).full).replace('.', ","),
+                if melee { "Alcance" } else { "Dano pleno" },
+            ),
+        ];
+        for (i, (icon, ink, value, label)) in stats.into_iter().enumerate() {
+            let center = x + (i as f32 - 1.) * 131.;
+            let width = p.width(&value, 25., true).min(92.) + 32.;
+            p.icon(icon, center - width / 2. + 12., 636., 23., ink);
+            p.fit_title(&value, center - width / 2. + 32., 636., 25., 92., CREAM);
+            p.mid(label, center, 665., 16., PALE);
+        }
+
+        let left = 941.;
+        let width = 304.;
+        let heading = |p: &mut Paint,
+                       y: f32,
+                       icon: &str,
+                       name: &str,
+                       ink: Color,
+                       binding: Option<Ability>| {
+            p.icon(icon, left + 12., y, 23., ink);
+            let mut end = left + width;
+            if let Some(key) = binding {
+                let label = s.key(key.key());
+                let w = (p.width(label, 16., true) + 15.).clamp(26., 80.);
+                p.slant(r(end - w, y - 11., w, 22.), 2., ink);
+                p.fit_title(label, end - w + 7., y, 16., w - 14., INK);
+                end -= w + 12.;
+            }
+            p.fit_title(name, left + 32., y, 22., end - left - 32., ink);
+        };
+        heading(
+            p,
+            118.,
+            if melee { "duel" } else { "target" },
+            &h.weapon,
+            GOLD,
+            None,
+        );
+        p.para(&h.text, r(left, 148., width, 80.), 17., CREAM);
+        heading(
+            p,
+            246.,
+            &h.icon,
+            &format!("{}  ·  {} s", h.skill, h.cool),
+            LIME,
+            Some(Ability::Power),
+        );
+        p.para(&h.power, r(left, 276., width, 87.), 17., CREAM);
+        heading(
+            p,
+            385.,
+            broto_sim::support(&h.id).icon(),
+            h.support_name(),
+            SKY,
+            Some(Ability::Sentry),
+        );
+
+        let spec = broto_sim::surge(&h.id);
+        let ink = if self.surge_progress > 0. {
+            GOLD
+        } else {
+            VIOLET
+        };
+        p.block(r(left, 418., width, 1.), PALE.a(0.2));
+        p.fit_title("Surto", left, 444., 17., width * 0.45, ink);
+        let hint = Self::surge_hint(s);
+        let hint_width = p.width(&hint, 16., true).min(width * 0.54);
+        p.fit_title(
+            &hint,
+            left + width - hint_width,
+            444.,
+            16.,
+            hint_width,
+            PALE,
+        );
+        heading(
+            p,
+            478.,
+            "bolt",
+            &format!("{}  ·  {} s", spec.name, spec.seconds),
+            ink,
+            None,
+        );
+        p.para(spec.description, r(left, 508., width, 99.), 17., CREAM);
+    }
+
+    fn maps(&mut self, p: &mut Paint, c: &broto_sim::Config) {
+        let arena = world(c);
+        let rule = mode(c);
+        let f = p.frame;
+        // Even snow and sand must leave the whole description legible.
+        p.gradient(
+            r(f.x, 313., f.w, f.bottom() - 313.),
+            DEEP.a(0.),
+            DEEP.a(0.85),
+            true,
+        );
+        p.icon(&rule.icon, 345., 44., 25., LIME);
+        p.fit_title(&rule.short, 370., 44., 22., 240., CREAM);
+        let choices = data()
+            .maps
+            .iter()
+            .enumerate()
+            .filter(|(_, m)| crate::profile::map_available(c, m));
+        let garden = rule.id == "defesa" && !cfg!(target_arch = "wasm32");
+        for (slot, (i, map)) in choices.enumerate() {
+            let d = if garden {
+                r(
+                    33. + (slot % 2) as f32 * 295.,
+                    114. + (slot / 2) as f32 * 159.,
+                    280.,
+                    145.,
+                )
+            } else {
+                r(
+                    33. + (slot % 3) as f32 * 197.,
+                    112. + (slot / 3) as f32 * 122.,
+                    184.,
+                    108.,
+                )
+            };
+            let picked = arena.id == map.id;
+            let t = self.hit(d, self.setup_action(Act::Pick(i)));
+            let ink = if picked { GOLD } else { LIME };
+            if picked || t > 0.12 {
+                p.block(d.grow(4.), ink)
+            }
+            let scene = data().arena(map, rule);
+            p.crop(
+                &scene.id,
+                d,
+                WHITE.a(if picked { 1. } else { 0.81 + t * 0.19 }),
+            );
+            p.gradient(r(d.x, d.bottom() - 64., d.w, 64.), DEEP.a(0.), DEEP, true);
+            if rule.id == "escolta" {
+                let long = data().escorts.contains_key(&map.id);
+                let label = if long { "Longa" } else { "Curta" };
+                p.slant(r(d.x + 5., d.y + 5., 55., 21.), 2., DEEP.a(0.94));
+                p.center(
+                    label,
+                    d.x + 32.,
+                    d.y + 15.,
+                    15.,
+                    if long { GOLD } else { CREAM },
+                );
+            }
+            if garden {
+                let entrances = format!("{} entradas", scene.spawns.len());
+                p.slant(r(d.x + 6., d.y + 6., 89., 22.), 2., DEEP.a(0.9));
+                p.center(&entrances, d.x + 50., d.y + 17., 15., CREAM);
+            }
+            let sz = (if garden { 20.5f32 } else { 17.8 })
+                .min((d.w - 11.) / p.width(&map.name, 1., true));
+            p.center(
+                &map.name,
+                d.cx(),
+                d.bottom() - 17.,
+                sz,
+                if picked { GOLD } else { WHITE },
+            );
+            if picked {
+                p.disc(d.end() - 14., d.y + 14., 13., GOLD);
+                p.icon("check", d.end() - 14., d.y + 14., 18., INK);
+            }
+        }
+
+        p.fit_title(&arena.name, 698., 481., 40., 535., CREAM);
+        let current = data().arena(arena, rule);
+        let [x, z] = current.half;
+        let mut size = format!("{} × {} m", 2. * x, 2. * z);
+        if rule.id == "escolta" {
+            let meters = data().routes[&arena.id].meters();
+            size.push_str(&format!("    ·    {:.0} m de trilho", meters));
+        }
+        p.title(&size, 700., 436., 21., LIME);
+        if rule.id == "defesa" {
+            let offset = p.width(&size, 21., true) + 30.;
+            p.title("6 vasos", 700. + offset, 436., 21., GOLD);
+        }
+        p.para(&current.description, r(700., 527., 490., 40.), 18., CREAM);
+        let names = current
+            .rooms
+            .iter()
+            .take(3)
+            .map(|room| room.name.as_str())
+            .collect::<Vec<_>>()
+            .join("   ·   ");
+        if !names.is_empty() {
+            p.fit_title(&names, 698., 582., 18., 537., GOLD);
+        }
+    }
+    fn surge_hint(s: &Settings) -> String {
+        if Self::preview_key(s).is_some() {
+            format!(
+                "Segure {} para ver",
+                s.key(crate::controls::Ability::Surge.key())
+            )
+        } else {
+            "Passe o mouse para ver".to_owned()
+        }
+    }
+
     pub(super) fn roster<'a>(
         &mut self,
         p: &mut Paint,
@@ -506,10 +508,7 @@ impl Menu {
     }
     pub(super) fn surge_panel(&self) -> Option<Rect> {
         match self.page {
-            Page::Setup if self.tab == Tab::Character => Some(r(601., 540., 614., 70.)),
-            Page::Lan if self.lan.view == LanView::Create && self.lan.tab == Tab::Character => {
-                Some(r(601., 540., 614., 70.))
-            }
+            _ if self.viewing_hero() => Some(r(929., 421., 326., 187.)),
             Page::Book if !self.book_zombie => Some(r(578., 541., 643., 70.)),
             Page::Book if self.book_playable() => Some(r(589., 518., 632., 70.)),
             _ => None,
@@ -542,14 +541,7 @@ impl Menu {
         let (x, y, width) = (panel.x, panel.y + 14., panel.w);
         let spec = broto_sim::surge(id);
         let accent = rgb(0xd9abff);
-        let hint = if Self::preview_key(s).is_some() {
-            format!(
-                "Segure {} para ver",
-                s.key(crate::controls::Ability::Surge.key())
-            )
-        } else {
-            "Passe o mouse para ver".to_owned()
-        };
+        let hint = Self::surge_hint(s);
         let hint_width = p.width(&hint, 16., true).min(223.);
         p.fit_title(
             &hint,

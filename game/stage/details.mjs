@@ -2,6 +2,7 @@
 // meshes. They are deliberately attached to existing collision obstacles or
 // kept at ground level, so the tactical shape of every map stays intact.
 import * as T from 'three';
+import { tufo } from './folhagem.mjs';
 
 const PI=Math.PI, TAU=PI*2;
 const box=new T.BoxGeometry(), ball=new T.SphereGeometry(1,8,5);
@@ -38,13 +39,15 @@ class Kit {
         let batch=this.batches.get(type);
         if(!batch){batch={p:[],n:[],c:[]};this.batches.set(type,batch);}
         const v=new T.Vector3(), c=new T.Color(tone), index=g.index;
+        const tint=g.attributes.color,paint=tint&&new T.Color();
         for(let i=0;i<(index?.count??g.attributes.position.count);i++){
             const n=index?.getX(i)??i;
             v.fromBufferAttribute(g.attributes.position,n).applyMatrix4(m);
             batch.p.push(...v.toArray());
             v.fromBufferAttribute(g.attributes.normal,n).applyNormalMatrix(nm);
             batch.n.push(...v.toArray());
-            batch.c.push(c.r,c.g,c.b);
+            const color=tint?paint.fromBufferAttribute(tint,n).multiply(c):c;
+            batch.c.push(color.r,color.g,color.b);
         }
     }
     box(p,s,c,r=[0,0,0],type='solid'){this.part(box,p,s,c,r,type);}
@@ -367,7 +370,11 @@ function village(k,world,id) {
             const x=k.rand(-23,23),z=k.rand(-23,23);
             if(Math.abs(x)>3.3&&safeGround(world,x,z,.45)){
                 k.disc(x,z,k.rand(.18,.56),k.rand(.19,.40),'#91bc5c',.004);
-                for(let j=0;j<3;j++)k.part(cone,[x+.11*(j-1),.06+k.rand(.01,.06),z+k.rand(-.10,.10)],[.035,.12,.035],k.choose(['#689e42','#a7cb63','#7db34a']),[.18,j,.23*(j-1)],'ground');
+                for(let j=0;j<3;j++){
+                    const h=k.rand(.31,.56);
+                    k.part(tufo,[x+.11*(j-1),0,z+k.rand(-.10,.10)],[.49,h,.46],
+                        k.choose(['#689e42','#a7cb63','#7db34a']),[0,j,.1*(j-1)],'ground');
+                }
             }
         }
         // Distinct shop emblems and rain gutters distinguish the front elevations

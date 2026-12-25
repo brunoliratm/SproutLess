@@ -6,18 +6,19 @@ use std::{
     collections::HashMap,
     f32::consts::{FRAC_PI_2, TAU},
 };
-mod orchard;
-mod vanguard;
 mod artifacts;
-mod mint;
 mod harpoon;
 mod impact;
+mod mint;
 mod munitions;
+mod orchard;
 mod powers;
 mod shells;
 mod shots;
 mod soundwave;
 mod strikes;
+mod trap;
+mod vanguard;
 use shots::{KegFlight, ProjectileVisual};
 
 const BALL: usize = 0;
@@ -37,6 +38,7 @@ const KEG_WOOD: usize = 13;
 const KEG_STEEL: usize = 14;
 const KEG_FUSE: usize = 15;
 const FLAME: usize = 16;
+const TRAP_LEAF: usize = 17;
 
 pub struct Instance {
     pub mesh: usize,
@@ -59,6 +61,26 @@ impl Instance {
 
     pub fn soft_edges(&self) -> bool {
         matches!(self.mesh, GLOW | CLOUD)
+    }
+}
+
+#[derive(Default, Clone, Copy)]
+pub struct EffectView {
+    pub first_person: bool,
+    pub low_detail: bool,
+    pub reduced_motion: bool,
+}
+
+impl EffectView {
+    fn external(reduced_motion: bool) -> Self {
+        Self {
+            reduced_motion,
+            ..Self::default()
+        }
+    }
+
+    fn simple(self) -> bool {
+        self.low_detail || self.reduced_motion
     }
 }
 
@@ -299,99 +321,6 @@ impl DrawList {
         }
     }
 
-    fn harvest_basket(&mut self, g: &Game, time: f32) {
-        let mission = &g.mission;
-        let sealing = mission.harvest_sealing();
-        let tint = if sealing && mission.blocked {
-            "#ff7861"
-        } else if sealing && mission.close {
-            "#b7ed65"
-        } else {
-            "#ffd448"
-        };
-        let tone = color(tint);
-        let p = g.core.pos;
-        let radius = if sealing { 3.25 } else { 2.65 };
-        self.marker(p, radius, tone, false, time);
-        self.shadow(p, 1.08);
-        if sealing {
-            // Keep the protection indicator on the soil, so both the basket
-            // and approaching enemies remain visible at eye level. Softly
-            // fill the progress marks as protection time accumulates.
-            self.fade(
-                DISC,
-                p + Vec3::Y * 0.130,
-                v(radius, 1.0, radius),
-                tone,
-                0.06,
-            );
-            let progress = mission.harvest_progress().clamp(0.0, 1.0);
-            for i in 0..24 {
-                let angle = i as f32 * TAU / 24.0;
-                let q = Quat::from_rotation_y(angle);
-                let filled = (progress * 24.0 - i as f32).clamp(0.0, 1.0);
-                self.add(
-                    PLUS,
-                    p + q * v(0.0, 0.152, radius - 0.23),
-                    v(0.58, 0.022, 0.065),
-                    tone,
-                    q,
-                    0.20 + 0.80 * filled,
-                );
-            }
-        }
-
-        // A shallow, open wicker basket leaves the contents visible. The
-        // tapered staves end under the hoops. A raised bed of straw supports
-        // each seed high enough to peek out above the rim.
-        let at = |h: f32| p + Vec3::Y * h;
-        self.draw(TUBE, at(0.17), v(0.61, 0.16, 0.61), "#87552d");
-        self.draw(TUBE, at(0.255), v(0.57, 0.037, 0.57), "#bc8546");
-        self.draw(TUBE, at(0.43), v(0.59, 0.34, 0.59), "#b98b4d");
-        for i in 0..16 {
-            let a = i as f32 * TAU / 16.0;
-            let q = Quat::from_rotation_y(a);
-            self.spin(
-                BOX,
-                p + q * v(0.0, 0.48, 0.68),
-                v(0.255, 0.49, 0.075),
-                if i % 2 == 0 { "#dba052" } else { "#ca8b41" },
-                q * Quat::from_rotation_x(0.34),
-            );
-        }
-        self.draw(TORUS, at(0.29), v(0.61, 0.26, 0.61), "#986433");
-        // One, two or three rattan bands distinguish the successive baskets.
-        let bands = match mission.harvest_letter() {
-            'B' => 2,
-            'C' => 3,
-            _ => 1,
-        };
-        for i in 0..bands {
-            let y = 0.42 + i as f32 * 0.085;
-            let r = 0.68 + (y - 0.48) * 0.34;
-            self.draw(TORUS, at(y), v(r, 0.23, r), "#a46a34");
-        }
-        self.draw(TORUS, at(0.72), v(0.78, 0.36, 0.78), "#9d642f");
-        self.draw(TORUS, at(0.753), v(0.78, 0.20, 0.78), "#f4ce8a");
-        self.draw(TORUS, at(0.69), v(0.765, 0.095, 0.765), tint);
-
-        // Each deposited seed takes a fixed slot in the current basket. No
-        // levitating glow or particles obscure the number of stored seeds.
-        let count = mission
-            .delivered
-            .saturating_sub(mission.captured * 5)
-            .min(5);
-        for i in 0..count {
-            let a = i as f32 * TAU / 5.0;
-            let pos = p + v(
-                a.sin() * 0.39,
-                0.80 + 0.025 * (a * 2.0).cos(),
-                a.cos() * 0.39,
-            );
-            self.seed_body(pos, 0.215, rot(0.12, a, 0.10));
-        }
-    }
-
     fn objective(&mut self, g: &Game, time: f32, sentries: &HashMap<u64, [Vec3; 2]>) {
         let mode = g.mode.as_str();
         for ally in [true, false] {
@@ -453,8 +382,6 @@ impl DrawList {
                 c,
                 0.6,
             );
-        } else if mode == "colheita" && g.mission.captured < 3 {
-            self.harvest_basket(g, time);
         }
         if matches!(mode, "escolta" | "dominio") {
             for o in &g.mission.zones {
@@ -754,15 +681,6 @@ impl DrawList {
                 0.85,
             );
         }
-        for o in &g.drops {
-            let p = o.pos;
-            self.marker(p, 0.38, color("#ffdf44"), false, time);
-            self.seed(
-                v(p.x, 0.52 + 0.08 * (time * 3.18 + o.id as f32).sin(), p.z),
-                0.26,
-                time + o.id as f32 * 0.2,
-            );
-        }
     }
 
     fn fields(&mut self, g: &Game, t: f32, reduced: bool, kegs: &HashMap<u64, KegFlight>) {
@@ -915,18 +833,19 @@ impl DrawList {
         &mut self,
         g: &Game,
         t: f32,
-        reduced: bool,
+        view: EffectView,
         projectiles: &mut HashMap<u64, ProjectileVisual>,
     ) {
+        let reduced = view.simple();
         for b in &g.bullets {
             let c = color(broto_sim::shot_color(&b.kind));
             let s = b.size;
-            let visual = projectiles.get_mut(&b.id);
+            let mut visual = projectiles.get_mut(&b.id);
             let pos = visual
                 .as_ref()
                 .map_or(b.pos, |shot| shot.position(g, b.pos, b.bounced));
             let tail = visual.as_ref().map_or_else(
-                || shots::clipped_end(g, pos, pos - b.v * 0.058),
+                || shots::clipped_end(g, pos, pos - (b.v * 0.034).clamp_length_max(1.2)),
                 |shot| shot.tail(g, b, pos),
             );
             let direction = visual.as_ref().map_or_else(
@@ -934,9 +853,6 @@ impl DrawList {
                 |shot| shot.direction(g, b, pos),
             );
             let q = Quat::from_rotation_arc(Vec3::Y, direction);
-            let keg = visual
-                .as_ref()
-                .and_then(|shot| shot.thrown_barrel(b, reduced));
             let external = visual.as_ref().is_some_and(|shot| shot.external())
                 || b.team_owner.is_some_and(|id| id != 0)
                 || b.enemy;
@@ -952,7 +868,7 @@ impl DrawList {
             } else {
                 None
             };
-            if let Some(shot) = visual {
+            if let Some(shot) = visual.as_mut() {
                 shot.last = b.pos;
             }
             let trail = if b.team_owner.is_some() {
@@ -961,12 +877,8 @@ impl DrawList {
                 c
             };
             if b.kind == "bomba" {
-                let (rotation, radius) = keg.unwrap_or_else(|| {
-                    (
-                        q * Quat::from_rotation_x(if reduced { 0. } else { t * 9. }),
-                        s,
-                    )
-                });
+                let (rotation, radius) =
+                    visual.map_or((q, s), |shot| shot.primary_barrel(b, q, view));
                 self.barrel(pos, rotation, radius, t);
                 let start = self.0.len();
                 self.shot_line(tail, pos, 0.035, trail, 0.65);
@@ -997,16 +909,15 @@ impl DrawList {
                     self.shot_line(mouth, middle, width * 0.43, pale, opacity * 0.45);
                     self.shot_line(middle, tail, width * 0.62, trail, opacity * 0.52);
                 }
-                self.shot_line(tail, pos, width, trail, 0.58);
-                self.shot_line(tail.lerp(pos, 0.55), pos, width * 0.42, pale, 0.71);
+                self.shot_wake(tail, pos, width, trail, pale, 0.70);
             } else {
-                self.shot_line(tail, pos, (s * 0.32).min(0.055), trail, 0.78);
-                self.shot_line(
-                    tail.lerp(pos, 0.55),
+                self.shot_wake(
+                    tail,
                     pos,
-                    (s * 0.15).min(0.024),
-                    Vec3::ONE,
-                    0.90,
+                    (s * 0.29).min(0.045),
+                    trail,
+                    c.lerp(Vec3::ONE, 0.58),
+                    0.85,
                 );
             }
             self.mark_emitters(start, external);
@@ -1307,7 +1218,10 @@ impl DrawList {
 
 impl Props {
     pub fn new() -> Self {
-        Self::with_meshes(decode(include_bytes!("../assets/props.gz")).meshes)
+        let mut meshes = decode(include_bytes!("../assets/props.gz")).meshes;
+        debug_assert_eq!(meshes.len(), TRAP_LEAF);
+        meshes.push(trap::leaf());
+        Self::with_meshes(meshes)
     }
 
     // The renderer uploads meshes once. A round transition only resets
@@ -1503,7 +1417,7 @@ impl Props {
             if weapon && matches!(e.style.as_str(), "chord" | "fire") && e.r > 0. {
                 sweep = soundwave::cone_rim(game, origin, e);
             } else if kind == "ring" && e.style == "shell_heat" {
-                sweep = game.shell_front(e.a, e.b-e.a, e.r);
+                sweep = game.shell_front(e.a, e.b - e.a, e.r);
             }
             let style = if weapon && e.style == "seed" && (actor == Some(0) || sentry.is_some()) {
                 if sentry.is_some() {
@@ -1511,6 +1425,9 @@ impl Props {
                 } else {
                     &game.hero.id
                 }
+            } else if weapon && e.style == "medico" && e.color == "#80ffc1" {
+                // give_aid uses this fixed tint for both teams, unlike a damaging round.
+                "healing"
             } else if kind == "slash" {
                 &e.name
             } else {
@@ -1594,7 +1511,8 @@ impl Props {
         }
     }
 
-    fn fx(&mut self, draw: &mut DrawList, game: &Game, dt: f32, reduced: bool) {
+    fn fx(&mut self, draw: &mut DrawList, game: &Game, dt: f32, view: EffectView) {
+        let reduced = view.simple();
         for e in &mut self.effects {
             let f = (e.life / e.ttl).clamp(0.0, 1.0);
             let u = 1.0 - f;
@@ -1620,8 +1538,13 @@ impl Props {
                     };
                     (point.distance_squared(e.a) < reach).then_some(point)
                 });
-                draw.weapon_effect(game, e, f, reduced, muzzle);
-            } else if matches!(e.kind.as_str(), "bite" | "slash" | "clash") {
+                draw.weapon_effect(game, e, f, view, muzzle);
+            } else if e.kind == "bite" {
+                // The external rig already closes its own jaws around the target.
+                if view.first_person && e.shooter == Some(0) {
+                    draw.close_attack(game, e, f, view.reduced_motion);
+                }
+            } else if matches!(e.kind.as_str(), "slash" | "clash") {
                 draw.close_attack(game, e, f, reduced);
             } else if draw.power_impact(game, e, f, reduced) {
                 // The impact geometry is supplied by the corresponding power.
@@ -1799,6 +1722,18 @@ impl Props {
         muzzle: Vec3,
         reduced: bool,
     ) -> Vec<Instance> {
+        self.frame_in_view(g, dt, events, muzzle, EffectView::external(reduced))
+    }
+
+    pub fn frame_in_view(
+        &mut self,
+        g: &Game,
+        dt: f32,
+        events: &[Event],
+        muzzle: Vec3,
+        view: EffectView,
+    ) -> Vec<Instance> {
+        let reduced = view.simple();
         self.set_muzzle(0, muzzle);
         for e in events {
             self.event(g, e, muzzle);
@@ -1817,14 +1752,14 @@ impl Props {
         draw.vanguard(g, t, reduced);
         draw.artifacts(g, t, reduced);
         draw.power_fields(g, t, reduced, &self.mortar_origins);
-        draw.bullets(g, t, reduced, &mut self.projectiles);
+        draw.bullets(g, t, view, &mut self.projectiles);
         self.projectiles
             .retain(|id, _| g.bullets.iter().any(|b| b.id == *id));
         if !reduced {
             self.weather(&mut draw, &g.config.map, t);
         }
         self.draw_shells(&mut draw, g, dt.min(0.1), reduced);
-        self.fx(&mut draw, g, dt.min(0.1), reduced);
+        self.fx(&mut draw, g, dt.min(0.1), view);
         draw.0
     }
 }
@@ -1911,62 +1846,5 @@ mod tests {
             .iter()
             .all(|i| i.transform.transform_point3(Vec3::ZERO).y > 2.2));
         assert!((list.0[0].transform.x_axis.length() - 0.85 * 1.06).abs() < 0.001);
-    }
-
-    #[test]
-    fn harvest_geometry_tracks_the_active_basket_and_its_contents() {
-        let mut game = Game::new(
-            broto_sim::Config {
-                mode: "colheita".into(),
-                ..Default::default()
-            },
-            12,
-        );
-        game.mission.captured = 1;
-        game.mission.delivered = 7;
-        game.mission.close = false;
-        game.mission.blocked = false;
-        game.core.pos = v(-8.0, 0.0, 7.0);
-        let draw = |g: &Game| {
-            let mut list = DrawList(Vec::new());
-            list.harvest_basket(g, 0.0);
-            list.0
-        };
-        let seeds = |items: &[Instance]| {
-            items
-                .iter()
-                .filter(|i| i.mesh == BALL && i.color == color("#ffc52c"))
-                .count()
-        };
-        let collecting = draw(&game);
-        assert_eq!(seeds(&collecting), 2);
-        assert_eq!(collecting[0].mesh, RING);
-        assert_eq!(collecting[0].color, color("#ffd448"));
-        assert!((collecting[0].transform.x_axis.length() - 2.65).abs() < 0.001);
-        let offset = v(15.0, 0.0, -13.0);
-        game.core.pos += offset;
-        for (old, new) in collecting.iter().zip(draw(&game)) {
-            let moved = new.transform.transform_point3(Vec3::ZERO)
-                - old.transform.transform_point3(Vec3::ZERO);
-            assert!(moved.distance(offset) < 0.001);
-        }
-        game.mission.delivered = 10;
-        assert_eq!(draw(&game)[0].color, color("#ffd448"));
-        game.mission.close = true;
-        game.mission.zones[1].progress = 0.5;
-        let protecting = draw(&game);
-        assert_eq!(seeds(&protecting), 5);
-        assert_eq!(protecting[0].color, color("#b7ed65"));
-        assert!((protecting[0].transform.x_axis.length() - 3.25).abs() < 0.001);
-        assert_eq!(protecting.iter().filter(|i| i.mesh == PLUS).count(), 24);
-        assert_eq!(
-            protecting
-                .iter()
-                .filter(|i| i.mesh == PLUS && i.opacity > 0.9)
-                .count(),
-            12
-        );
-        game.mission.blocked = true;
-        assert_eq!(draw(&game)[0].color, color("#ff7861"));
     }
 }

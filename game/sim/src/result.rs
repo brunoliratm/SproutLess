@@ -209,7 +209,7 @@ impl Game {
                 let (_, precision) = Self::shot_spread(&actor, aim.distance(muzzle), 0.);
                 self.team_tracer(&actor, muzzle, aim, precision, true);
             } else if let Target::Enemy(i) = who {
-                self.enemy_shot(i, foe, 0.);
+                self.enemy_shot(i, aim, 0.);
             }
         }
         self.npc_sound(

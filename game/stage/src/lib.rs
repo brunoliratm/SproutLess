@@ -5,7 +5,7 @@ use std::io::Read;
 
 mod props;
 mod track;
-pub use props::{Instance, Props};
+pub use props::{EffectView, Instance, Props};
 pub use track::track;
 
 pub struct Mesh {
@@ -46,6 +46,8 @@ struct Motion {
     bob: f32,
     drift: Vec3,
     casts: bool,
+    // 0: ordinary surface, 1: natural ground, 2: worn path.
+    soil: u8,
 }
 
 impl Motion {
@@ -116,6 +118,10 @@ impl World {
     /// Emissive surfaces can light other objects without casting a shadow.
     pub fn stationary(&self, i: usize) -> bool {
         !self.motions[i].moving()
+    }
+
+    pub fn soil(&self, i: usize) -> u8 {
+        self.motions[i].soil
     }
 
     pub fn casts_shadow(&self, i: usize) -> bool {
@@ -193,6 +199,7 @@ pub fn world(id: &str) -> World {
                 $(
                     concat!("defesa-", $garden) => include_bytes!(concat!("../assets/defesa-", $garden, ".gz")),
                 )*
+                "sala" => include_bytes!("../assets/sala.gz"),
                 "arena-longa-farol" => include_bytes!("../assets/arena-longa-farol.gz"),
                 "arena-longa-vulcao" => include_bytes!("../assets/arena-longa-vulcao.gz"),
                 "arena-longa-fungos" => include_bytes!("../assets/arena-longa-fungos.gz"),
@@ -383,10 +390,36 @@ mod tests {
         }
     }
 
+    fn check_soil(w: &World, id: &str) {
+        let natural = matches!(
+            id.rsplit('-').next().unwrap(),
+            "vila" | "fazenda" | "ruinas" | "farol" | "canais" | "outono"
+        );
+        let mut ground = 0;
+        let mut path = false;
+        for (i, mesh) in w.meshes.iter().enumerate() {
+            match w.soil(i) {
+                0 => continue,
+                1 => ground += 1,
+                2 => {
+                    path = true;
+                    assert!(mesh.vertices.iter().all(|v| v[1].abs() < 0.1), "{id}");
+                }
+                tag => panic!("{id}: unknown soil {tag}"),
+            }
+            assert!(natural && w.stationary(i) && !w.casts_shadow(i), "{id}");
+        }
+        assert_eq!(ground, usize::from(natural), "{id}");
+        if natural && !id.starts_with("defesa-") && !id.starts_with("arena-longa-") {
+            assert!(path, "{id}: no worn paths");
+        }
+    }
+
     #[test]
     fn baked_maps_have_valid_triangles_and_animated_scenery() {
         for map in data().arenas() {
             let w = world(&map.id);
+            check_soil(&w, &map.id);
             check_surroundings(&w, map);
             check_banks(&w, map);
             check_paving(&w, map);

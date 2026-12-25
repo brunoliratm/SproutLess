@@ -358,7 +358,7 @@ impl Menu {
                 );
                 p.mid(
                     if self.online {
-                        "Ao sair, a conexão com seu amigo será encerrada."
+                        "Ao sair, você se desconecta da sala."
                     } else {
                         "O progresso desta partida será perdido."
                     },
@@ -458,7 +458,7 @@ impl Menu {
                     self.button(
                         p,
                         r(450., 577., 380., 63.),
-                        "Voltar à rede local",
+                        "Voltar à sala",
                         Act::Go(Page::Lan),
                         "back",
                         GOLD,

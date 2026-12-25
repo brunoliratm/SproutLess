@@ -4,11 +4,10 @@ export const MODES = [
   {id:'infinito', name:'Sobrevivência', short:'Sobrevivência', goal:'Sobreviva às ondas', text:'Aguente o máximo de ondas que conseguir. A cada três ondas, surge um chefe. Você só tem uma vida.', icon:'infinity'},
   {id:'conquista', name:'Conquista', short:'Conquista', goal:'Capture os 3 pontos', text:'Ocupe cada um dos três círculos por 10 segundos. Expulse os zumbis para avançar antes que os três minutos acabem.', icon:'flag'},
   {id:'chefes', name:'Caça aos chefes', short:'Caça aos chefes', goal:'Derrote os 3 chefes', text:'Enfrente os três líderes da horda, um de cada vez. Esquive-se das áreas de perigo e escolha melhorias nos intervalos.', icon:'skull'},
-  {id:'colheita', name:'Colheita dourada', short:'Colheita', goal:'Entregue 15 sementes', text:'Recolha sementes dos zumbis derrotados e volte ao cesto. Você carrega até cinco por vez e tem três minutos.', icon:'seed'},
   {id:'escolta', name:'Escolta', short:'Escolta', goal:'Acompanhe o carrinho', text:'Leve o carrinho por três paradas em quatro minutos. Fique no círculo e elimine os zumbis que bloqueiam o caminho.', icon:'cart'},
   {id:'tempo', name:'Contra o tempo', short:'Contra o tempo', goal:'Elimine 50 zumbis', text:'Derrote 50 zumbis em 90 segundos. Cada eliminação com um tiro na cabeça devolve um segundo ao relógio.', icon:'clock'},
   {id:'treino', name:'Campo de treino', short:'Treino', goal:'Teste suas habilidades', text:'Experimente ataques e poderes sem perder vida ou gastar munição. Troque de alvo à vontade. Pause para sair.', icon:'target'},
-  {id:'equipes', name:'Batalha 4 × 4', short:'Batalha 4 × 4', goal:'Marque 25 eliminações', text:'Escolha o lado. Você e três aliados enfrentam quatro adversários. Vence a equipe que fizer 25 eliminações ou liderar após quatro minutos.', icon:'skull',teams:true},
+  {id:'equipes', name:'Batalha 4 × 4', short:'Batalha 4 × 4', goal:'Marque 40 eliminações', text:'Escolha o lado. Você e três aliados enfrentam quatro adversários. Vence a equipe que fizer 40 eliminações ou liderar após cinco minutos.', icon:'skull',teams:true},
   {id:'dominio', name:'Domínio', short:'Domínio', goal:'Controle as bandeiras', text:'Dispute três bandeiras em equipes de quatro. Cada bandeira gera um ponto por segundo para quem a controla. A primeira equipe a marcar 150 vence.', icon:'flag',teams:true}
 ];
 export const DIFFICULTIES = [

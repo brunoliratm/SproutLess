@@ -118,7 +118,6 @@ fn setup(mode: &str, zone: usize) -> Game {
         "equipes" => ("vila", "abacaxi"),
         "dominio" => ("neve", "melancia"),
         "infinito" => ("fungos", "milho"),
-        "colheita" => ("fazenda", "pimenta"),
         "treino" => ("deserto", "abacaxi"),
         _ => unreachable!(),
     };
@@ -132,7 +131,6 @@ fn setup(mode: &str, zone: usize) -> Game {
         .map(|seed| Game::new(cfg.clone(), seed))
         .find(|g| match mode {
             "escolta" => g.mission.cart.attacking,
-            "colheita" => g.core.pos.x < 0.,
             _ => true,
         })
         .unwrap();
@@ -183,26 +181,6 @@ fn setup(mode: &str, zone: usize) -> Game {
                 g.add_enemy(kind, at(x, z));
             }
         }
-        "colheita" => {
-            let basket = g.core.pos;
-            g.player.pos = basket + at(4.8, 0.8);
-            g.player.yaw = -FRAC_PI_2;
-            g.mission.delivered = 2;
-            for (i, (x, z)) in [(2.5, 0.65), (1.5, 1.4), (0.5, 1.)].into_iter().enumerate() {
-                g.drops.push(broto_sim::Drop {
-                    id: 1000 + i as u64,
-                    pos: basket + at(x, z),
-                });
-            }
-            g.enemies.clear();
-            for (kind, x, z) in [
-                ("marujo", -6., -2.),
-                ("escudo", -7., 1.4),
-                ("sprinter", -9., -2.),
-            ] {
-                g.add_enemy(kind, basket + at(x, z));
-            }
-        }
         "treino" => {
             g.player.pos = at(-1.6, 2.85);
             for (bot, spot) in g
@@ -221,10 +199,6 @@ fn setup(mode: &str, zone: usize) -> Game {
 
 fn controls(g: &mut Game, frame: usize) -> Input {
     let mut input = Input::default();
-    if g.mode == "colheita" && g.mission.delivered < 5 {
-        input.forward = 0.48;
-        return input;
-    }
     if g.mode == "escolta" {
         let d = g.mission.cart.pos + at(-1.35, 2.15) - g.player.pos;
         let front = space::direction(g.player.yaw, 0.);
@@ -315,11 +289,6 @@ fn camera(g: &Game, zone: usize, t: f32) -> (Vec3, Vec3, f32) {
             let aim = boss.lerp(g.player.pos, 0.36) + Vec3::Y * 1.42;
             (v(3.93, 3.7 - 2. * t, 5.8 - 3.1 * t), aim, 53.)
         }
-        "colheita" => (
-            center + v(3.9 - 6.7 * t, 3.55 - 1.9 * t, -5.2),
-            center + v(1.7 - 2.6 * t, 0.93, 0.),
-            51.,
-        ),
         "treino" => (
             v(1.85 - 2.45 * t, 3.7 - 0.85 * t, 6.65),
             v(0., 0.86, 0.35 - 0.6 * t),
@@ -336,7 +305,7 @@ pub(super) fn run(a: &mut App, gl: &Device, path: &Path) -> io::Result<()> {
     std::fs::create_dir_all(&dir)?;
     let only = env::args().nth(3);
     let modes = [
-        "defesa", "escolta", "equipes", "dominio", "infinito", "colheita", "treino",
+        "defesa", "escolta", "equipes", "dominio", "infinito", "treino",
     ];
     if only.as_deref().is_some_and(|id| !modes.contains(&id)) {
         return Err(io::Error::new(

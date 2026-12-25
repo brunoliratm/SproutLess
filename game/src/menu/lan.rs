@@ -2,11 +2,8 @@ use super::*;
 use crate::controls::Scancode as Key;
 use broto_sim::Config;
 
-pub(super) const MODES: [&str; 4] = ["defesa", "equipes", "dominio", "escolta"];
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum LanView {
-    Main,
     Create,
     Join,
     Connecting,
@@ -19,16 +16,16 @@ pub enum LanView {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum LanAct {
-    Create,
     Join,
-    Tab(Tab),
     Pick(usize),
-    Side(bool),
     Ally(bool),
-    Difficulty(usize),
+    Slot(usize, usize),
+    InviteMenu(bool),
+    EditBot,
+    Bot(Option<usize>),
+    Invite(bool),
     Address,
     Code,
-    Host,
     Connect,
     Ready,
     Start,
@@ -37,7 +34,6 @@ pub enum LanAct {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LanCmd {
     None,
-    Home,
     Host,
     Connect,
     Ready,
@@ -49,9 +45,22 @@ pub struct Lobby {
     pub view: LanView,
     pub config: Config,
     pub friend: Option<Config>,
+    /// Shared by the room. Empty entries are guests still choosing a character.
+    pub guests: Vec<Option<Config>>,
+    /// One (host-relative side, seat) per connected guest, including pending picks.
+    pub seats: Vec<(usize, usize)>,
+    pub(super) invited_seat: Option<(usize, usize)>,
+    pub guest_index: Option<usize>,
+    /// Host-relative free slots. Empty strings let the squad draft fill gaps.
+    pub bots: [Vec<String>; 2],
+    pub garden_bot: Option<String>,
+    local_bots: Option<[Vec<String>; 2]>,
+    pub invitation_ally: bool,
+    pub invite_open: bool,
+    pub invite_choice: Option<(usize, usize)>,
     pub address: String,
     pub code: String,
-    pub(super) tab: Tab,
+    pub(super) editing: Option<(usize, usize)>,
     field: Option<LanAct>,
 }
 
@@ -63,64 +72,94 @@ impl Default for Lobby {
 
 impl Lobby {
     pub fn new(config: &Config) -> Self {
-        let mut config = config.clone();
-        if !MODES.contains(&config.mode.as_str()) {
-            config.mode = "defesa".into();
-        }
-        config.map = world(&config).id.clone();
-        if !mode(&config).teams || config.side != "zombie" {
-            config.side = "plant".into();
-        }
+        let config = crate::profile::match_config(config);
         Self {
-            view: LanView::Main,
+            view: LanView::Create,
             config,
             friend: None,
+            guests: Vec::new(),
+            guest_index: None,
+            invited_seat: None,
+            local_bots: None,
+            seats: Vec::new(),
+            bots: Default::default(),
+            garden_bot: None,
+            invitation_ally: true,
+            invite_open: false,
+            invite_choice: None,
             address: String::new(),
             code: String::new(),
-            tab: Tab::Mode,
+            editing: None,
             field: Some(LanAct::Address),
         }
     }
 
+    pub fn reset(&mut self, config: &Config) {
+        let bots = self
+            .local_bots
+            .take()
+            .unwrap_or_else(|| std::mem::take(&mut self.bots));
+        let garden_bot = self.garden_bot.take();
+        *self = Self::new(config);
+        self.garden_bot = garden_bot;
+        self.bots = bots;
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn apply_roster(&mut self, bots: [Vec<String>; 2]) {
+        if self.local_bots.is_none() {
+            self.local_bots = Some(std::mem::take(&mut self.bots));
+        }
+        self.bots = bots;
+    }
     pub fn act(&mut self, action: LanAct) -> LanCmd {
         match (self.view, action) {
-            (LanView::Main, LanAct::Create) => {
-                self.view = LanView::Create;
-                self.tab = Tab::Mode;
-            }
-            (LanView::Main, LanAct::Join) => {
+            (LanView::Create, LanAct::Join) => {
                 self.view = LanView::Join;
                 self.field = Some(LanAct::Address);
             }
-            (LanView::Create, LanAct::Tab(tab)) => self.tab = tab,
-            (LanView::Create, LanAct::Pick(i)) => match self.tab {
-                Tab::Mode => {
-                    if let Some(id) = MODES.get(i) {
-                        self.config.mode = (*id).into();
-                        self.config.map = world(&self.config).id.clone();
-                        if *id == "defesa" {
-                            self.config.side = "plant".into();
-                        }
-                    }
-                }
-                Tab::Character => self.pick(i),
-                Tab::Arena => {
-                    if let Some(map) = data()
-                        .maps
-                        .get(i)
-                        .filter(|m| crate::profile::map_available(&self.config, m))
-                    {
-                        self.config.map = map.id.clone();
-                    }
-                }
-            },
-            (LanView::Create, LanAct::Side(zombie)) if mode(&self.config).teams => {
-                self.config.side = if zombie { "zombie" } else { "plant" }.into();
+            (_, LanAct::InviteMenu(ally)) if self.can_invite() => {
+                let side = usize::from(!ally && mode(&self.config).teams);
+                self.invite_choice = Some(if self.config.mode == "defesa" {
+                    (0, 0)
+                } else {
+                    self.invited_seat
+                        .filter(|&(s, i)| s == side && self.free(s, i))
+                        .unwrap_or_else(|| (side, self.next_seat(side)))
+                });
             }
-            (LanView::Create, LanAct::Difficulty(i)) if i < data().difficulties.len() => {
-                self.config.difficulty = i;
+            (LanView::Create | LanView::Hosting | LanView::Ready, LanAct::Slot(side, i))
+                if self.editable(side, i) =>
+            {
+                if self.can_invite() || self.bot(side, i).is_some() {
+                    self.invite_choice = Some((side, i));
+                } else {
+                    self.editing = Some((side, i));
+                }
             }
-            (LanView::Create, LanAct::Host) => return LanCmd::Host,
+            (_, LanAct::EditBot) if self.invite_choice.is_some() => {
+                self.editing = self.invite_choice.take();
+            }
+            (LanView::Create | LanView::Hosting | LanView::Ready, LanAct::Bot(choice)) => {
+                let seat = match choice {
+                    None => self.invite_choice.take().or_else(|| self.editing.take()),
+                    Some(_) => self.editing.take(),
+                };
+                if let Some((side, i)) = seat {
+                    self.set_bot(side, i, choice);
+                }
+            }
+            (LanView::Create | LanView::Hosting | LanView::Ready, LanAct::Invite(ally))
+                if self.can_invite() =>
+            {
+                self.invitation_ally = ally || self.config.mode == "defesa";
+                if let Some(seat) = self.invite_choice.take().or_else(|| self.editing.take()) {
+                    self.invited_seat = Some(seat);
+                }
+                self.invite_open = true;
+                if self.view == LanView::Create {
+                    return LanCmd::Host;
+                }
+            }
             (LanView::Join, LanAct::Address | LanAct::Code) => self.field = Some(action),
             (LanView::Join, LanAct::Connect) => return LanCmd::Connect,
             (LanView::Pick, LanAct::Ally(ally)) if mode(&self.config).teams => {
@@ -142,6 +181,28 @@ impl Lobby {
         LanCmd::None
     }
 
+    fn set_bot(&mut self, side: usize, i: usize, choice: Option<usize>) {
+        if !self.editable(side, i) {
+            return;
+        }
+        let id = match choice {
+            Some(n) => match self.bot_roster(side).get(n) {
+                Some(hero) => Some(hero.id.clone()),
+                None => return,
+            },
+            None => None,
+        };
+        if self.config.mode == "defesa" {
+            self.garden_bot = id;
+        } else {
+            let entries = &mut self.bots[side];
+            if entries.len() <= i {
+                entries.resize(i + 1, String::new());
+            }
+            entries[i] = id.unwrap_or_default();
+        }
+    }
+
     fn pick(&mut self, i: usize) {
         if undead(&self.config) {
             if let Some(hero) = data().fighters.get(i) {
@@ -152,14 +213,21 @@ impl Lobby {
         }
     }
 
+    pub fn has_invitation(&self) -> bool {
+        self.invite_open || self.invite_choice.is_some()
+    }
+
+    pub fn is_editing(&self) -> bool {
+        self.editing.is_some()
+    }
     pub fn back(&mut self) -> LanCmd {
-        match self.view {
-            LanView::Main => LanCmd::Home,
-            LanView::Create | LanView::Join => {
-                self.view = LanView::Main;
-                LanCmd::None
-            }
-            _ => LanCmd::Disconnect,
+        if self.invite_open {
+            self.invite_open = false;
+            LanCmd::None
+        } else if self.invite_choice.take().is_some() || self.editing.take().is_some() {
+            LanCmd::None
+        } else {
+            LanCmd::Disconnect
         }
     }
 
@@ -224,12 +292,34 @@ impl Lobby {
 impl Menu {
     /// Refresh the controls when the network state changes.
     pub fn lan_focus(&mut self) {
+        if self.mode_preview.is_some() {
+            // A guest joining mid-read must not focus Start behind the drawer.
+            return;
+        }
+        if !self.lan.is_editing() {
+            self.hovered_bot = None;
+        }
         self.hits.clear();
         self.active.clear();
         self.keyboard = true;
+        if let Some((side, i)) = self.lan.invite_choice {
+            self.focus = Some(Act::Lan(if self.lan.bot(side, i).is_some() {
+                LanAct::EditBot
+            } else {
+                LanAct::Invite(side == 0)
+            }));
+            return;
+        }
         self.focus = Some(match self.lan.view {
-            LanView::Main => Act::Lan(LanAct::Create),
-            LanView::Create => Act::Lan(LanAct::Host),
+            _ if self.lan.invite_open => Act::Back,
+            _ if self.lan.editing.is_some() => {
+                let (side, i) = self.lan.editing.unwrap();
+                let selected = self.lan.bot(side, i).and_then(|bot| {
+                    self.lan.bot_roster(side).iter().position(|h| h.id == bot.id)
+                });
+                Act::Lan(LanAct::Bot(Some(selected.unwrap_or(0))))
+            }
+            _ if self.room_setup_enabled() => Act::Start,
             LanView::Join => {
                 self.lan.field = Some(LanAct::Address);
                 Act::Lan(LanAct::Address)
@@ -260,165 +350,52 @@ impl Menu {
     }
 
     pub(super) fn setup_action(&self, action: Act) -> Act {
-        if self.page != Page::Lan {
-            return action;
+        match action {
+            Act::Pick(i) if self.lan.editing.is_some() => Act::Lan(LanAct::Bot(Some(i))),
+            Act::Pick(i) if self.page == Page::Lan && self.lan.view == LanView::Pick => {
+                Act::Lan(LanAct::Pick(i))
+            }
+            _ => action,
         }
-        Act::Lan(match action {
-            Act::Tab(tab) => LanAct::Tab(tab),
-            Act::Pick(i) => LanAct::Pick(i),
-            Act::Side(zombie) => LanAct::Side(zombie),
-            Act::Difficulty(i) => LanAct::Difficulty(i),
-            _ => return action,
-        })
     }
 
-    fn lan_header(&mut self, p: &mut Paint, label: &str) {
-        p.block(
-            r(p.frame.x, p.frame.y, p.frame.w, 91. - p.frame.y),
-            DEEP.a(0.96),
-        );
-        self.back(p);
-        p.icon("monitor", 205., 44., 34., LIME);
-        p.title(label, 236., 45., 37., CREAM);
-        p.right("REDE LOCAL  /  2 JOGADORES", 1233., 44., 20., LIME);
-        p.block(r(p.frame.x, 90., p.frame.w, 2.), CREAM.a(0.16));
+    pub fn room_setup_enabled(&self) -> bool {
+        self.page == Page::Setup
+            || self.page == Page::Lan
+                && self.lan.view == LanView::Hosting
+                && self.lan.guests.is_empty()
     }
 
     pub(super) fn lan_screen(&mut self, p: &mut Paint, profile: &Profile) {
         match self.lan.view {
-            LanView::Create => self.setup(p, profile),
-            LanView::Main => self.lan_main(p),
+            _ if self.lan.editing.is_some() => self.bot_picker(p, &profile.settings),
+            _ if self.room_setup_enabled() => self.setup(p, profile),
             LanView::Join | LanView::Connecting => self.lan_join(p),
-            LanView::Pick => self.lan_pick(p),
-            _ => self.lan_wait(p),
-        }
-    }
-
-    fn lan_card(index: usize) -> Rect {
-        r(144. + index as f32 * 509., 270., 482., 355.)
-    }
-
-    pub(super) fn lan_backdrop(&self, plan: &mut Backdrop<'static>) {
-        plan.blur = 7.;
-        plan.tint = 0.88;
-        for (i, (id, action, yaw)) in [
-            ("abacaxi", LanAct::Create, 0.32),
-            ("marujo", LanAct::Join, -0.39),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let d = Self::lan_card(i);
-            let focus = if self.reduced {
-                0.
-            } else {
-                self.active.get(&Act::Lan(action)).copied().unwrap_or(0.)
-            };
-            let mut figure = Figure::at(
-                id,
-                d.cx(),
-                d.y + 108. - focus * 4.,
-                220.,
-                175. + focus * 8.,
-                yaw * (1. - focus * 0.55),
-            );
-            figure.state.phase = i as f32 * 2.4;
-            plan.figures.push(figure);
-        }
-    }
-
-    fn lan_main(&mut self, p: &mut Paint) {
-        let frame = p.frame;
-        p.gradient(
-            r(frame.x, frame.y, frame.w, 270. - frame.y),
-            DEEP.a(0.96),
-            DEEP.a(0.),
-            true,
-        );
-        self.lan_header(p, "Jogar em rede");
-        p.center("Uma partida, dois jogadores", 640., 162., 42., CREAM);
-        p.mid(
-            "Conecte dois computadores na mesma rede Wi-Fi ou cabeada.",
-            640.,
-            211.,
-            21.,
-            PALE,
-        );
-        for (i, (name, text, action, accent, icon)) in [
-            (
-                "CRIAR SALA",
-                "Escolha o modo, o mapa e seu personagem. Depois, convide um amigo.",
-                LanAct::Create,
-                LIME,
-                "crown",
-            ),
-            (
-                "ENTRAR NA SALA",
-                "Use o endereço e o código de uma sala criada por seu amigo.",
-                LanAct::Join,
-                SKY,
-                "key",
-            ),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let d = Self::lan_card(i);
-            let hover = self.hit(d, Act::Lan(action));
-            let selected = self.focus == Some(Act::Lan(action));
-            let border = if selected || hover > 0.24 {
-                GOLD
-            } else {
-                accent.a(0.46)
-            };
-            // Keep the upper panel open for the 3D character in the backdrop.
-            let top = d.y + 207.;
-            p.slant(r(d.x - 4.5, top, d.w, d.bottom() - top), 3.5, INK);
-            p.gradient(
-                r(d.x + 6., d.y, d.w - 9., 207.),
-                accent.a(0.09),
-                accent.a(0.),
-                true,
-            );
-            let corners = [
-                Vec2::new(d.x + 8., d.y),
-                Vec2::new(d.end() + 8., d.y),
-                Vec2::new(d.end() - 8., d.bottom()),
-                Vec2::new(d.x - 8., d.bottom()),
-            ];
-            for j in 0..4 {
-                p.line(corners[j], corners[(j + 1) % 4], 3., border);
-            }
-            p.icon(icon, d.x + 41., d.y + 36., 29., accent);
-            p.para(text, r(d.x + 50., d.y + 223., d.w - 100., 57.), 20., CREAM);
-            p.sprite(
-                "ribbon",
-                r(d.x + 19., d.bottom() - 64., d.w - 38., 55.),
-                if selected { GOLD } else { accent },
-            );
-            p.center(name, d.cx(), d.bottom() - 37., 28., INK);
+            LanView::Pick => self.lan_pick(p, &profile.settings),
+            _ => self.room_wait(p),
         }
     }
 
     fn lan_join(&mut self, p: &mut Paint) {
-        p.block(p.frame, DEEP.a(0.78));
-        self.lan_header(p, "Entrar na sala");
+        self.room_drawer(p, 574., false);
+        self.back(p);
+        p.icon("monitor", 61., 130., 27., LIME);
+        p.title("Rede local", 87., 130., 20., LIME);
         let connecting = self.lan.view == LanView::Connecting;
-        p.slant(r(319., 132., 642., 470.), 12., DEEP.a(0.97));
         p.title(
             if connecting {
                 "Conectando…"
             } else {
-                "Dados da sala"
+                "Entrar na sala"
             },
-            362.,
-            183.,
+            46.,
+            173.,
             38.,
             CREAM,
         );
         p.para(
-            "Peça os dados que aparecem na tela de quem criou a sala.",
-            r(362., 221., 552., 48.),
+            "Peça o endereço e o código ao anfitrião.",
+            r(47., 214., 511., 51.),
             19.,
             PALE,
         );
@@ -440,7 +417,7 @@ impl Menu {
         ];
         for (i, (label, example, value, action, icon)) in fields.into_iter().enumerate() {
             let y = 289. + 108. * i as f32;
-            let d = r(360., y + 20., 560., 58.);
+            let d = r(47., y + 20., 511., 58.);
             p.body(label, d.x, y, 20., CREAM);
             let t = if connecting {
                 0.
@@ -472,58 +449,68 @@ impl Menu {
             }
         }
         if connecting {
-            p.icon("clock", 501., 553., 26., LIME);
-            p.center("Aguarde a resposta", 640., 553., 25., CREAM);
+            p.icon("clock", 61., 554., 26., LIME);
+            p.title("Aguarde a resposta", 88., 554., 25., CREAM);
         } else {
             self.button(
                 p,
-                r(492., 519., 296., 64.),
+                r(45., 546., 299., 65.),
                 "CONECTAR",
                 Act::Lan(LanAct::Connect),
                 "next",
                 GOLD,
             );
-            p.mid(
+            p.para(
                 "Tab ou Enter alterna os campos. A porta é opcional.",
-                640.,
-                633.,
-                19.,
+                r(47., 650., 520., 54.),
+                17.,
                 PALE,
             );
         }
     }
 
-    fn lan_pick(&mut self, p: &mut Paint) {
+    pub(super) fn invitation_side(
+        &mut self,
+        p: &mut Paint,
+        x: f32,
+        y: f32,
+        ally: bool,
+        action: fn(bool) -> LanAct,
+    ) {
+        for (i, (label, icon, accent)) in [("Aliado", "shield", SKY), ("Rival", "duel", RED)]
+            .into_iter()
+            .enumerate()
+        {
+            let friendly = i == 0;
+            let d = r(x + 190. * i as f32, y, 181., 45.);
+            let t = self.hit(d, Act::Lan(action(friendly)));
+            let picked = ally == friendly;
+            let fg = if picked {
+                INK
+            } else if t > 0.24 {
+                accent
+            } else {
+                CREAM
+            };
+            p.slant(d, 4., if picked { accent } else { DEEP.a(0.62) });
+            p.icon(icon, d.x + 31., d.cy(), 25., fg);
+            p.title(label, d.x + 57., d.cy(), 24., fg);
+        }
+    }
+
+    fn lan_pick(&mut self, p: &mut Paint, s: &Settings) {
         let config = self.lan.config.clone();
         let selected = hero(&config);
-        self.split(p, 565.);
-        self.lan_header(p, "Escolha seu personagem");
+        self.room_drawer(p, 509., true);
+        self.back(p);
+        p.fit_title("Escolha seu personagem", 181., 44., 24., 338., CREAM);
         let ally = self
             .lan
             .friend
             .as_ref()
             .is_none_or(|host| host.side == config.side);
         if mode(&config).teams {
-            for (i, (label, icon, accent)) in [("Aliado", "shield", SKY), ("Rival", "duel", RED)]
-                .into_iter()
-                .enumerate()
-            {
-                let friendly = i == 0;
-                let d = r(43. + 190. * i as f32, 111., 181., 45.);
-                let action = Act::Lan(LanAct::Ally(friendly));
-                let t = self.hit(d, action);
-                let picked = ally == friendly;
-                let fg = if picked {
-                    INK
-                } else if t > 0.24 {
-                    accent
-                } else {
-                    CREAM
-                };
-                p.slant(d, 4., if picked { accent } else { DEEP.a(0.62) });
-                p.icon(icon, d.x + 31., d.cy(), 25., fg);
-                p.title(label, d.x + 57., d.cy(), 24., fg);
-            }
+            self.invitation_side(p, 43., 111., ally, LanAct::Ally);
         } else {
             p.icon("sprout", 58., 133., 29., LIME);
             p.title("Aliados · Plantas", 81., 133., 28., LIME);
@@ -549,39 +536,30 @@ impl Menu {
             p.slant(r(425., 112., 90., 44.), 4., color);
             p.center(label, 470., 134., 21., INK);
         }
-        p.gradient(
-            r(568., 306., p.frame.end() - 568., 311.),
-            DEEP.a(0.),
-            DEEP.a(0.97),
-            true,
-        );
-        self.hero_text(p, selected, 601., 415., 614.);
-        p.icon("heart", 618., 571., 25., RED);
-        p.title(&format!("{} de vida", selected.hp), 642., 571., 22., CREAM);
-        p.block(
-            r(p.frame.x, 612., p.frame.w, p.frame.bottom() - 612.),
-            DEEP.a(0.98),
-        );
-        p.block(r(p.frame.x, 612., p.frame.w, 2.), CREAM.a(0.16));
+        self.room_hero(p, selected, s);
         p.body("Partida escolhida pelo anfitrião", 45., 637., 17., PALE);
         p.fit_title(
             &format!(
                 "{} · {} · {}",
                 mode(&config).short,
                 world(&config).name,
-                data().difficulties[config.difficulty].name
+                if mode(&config).teams {
+                    "4 × 4"
+                } else {
+                    &data().difficulties[config.difficulty].name
+                }
             ),
             45.,
             669.,
             26.,
-            825.,
+            464.,
             CREAM,
         );
         if let Some(host) = &self.lan.friend {
-            p.slant(r(1010., 109., 246., 94.), 5., DEEP.a(0.88));
-            p.sprite(&hero(host).id, r(1019., 117., 76., 76.), WHITE);
-            p.body("Anfitrião", 1102., 140., 17., PALE);
-            p.fit_title(&hero(host).name, 1102., 170., 23., 145., CREAM);
+            p.slant(r(960., 16., 282., 63.), 5., DEEP.a(0.70));
+            p.sprite(&hero(host).id, r(970., 18., 59., 59.), WHITE);
+            p.body("Anfitrião", 1041., 34., 16., PALE);
+            p.fit_title(&hero(host).name, 1040., 58., 23., 183., CREAM);
         }
         self.button(
             p,
@@ -592,161 +570,6 @@ impl Menu {
             GOLD,
         );
     }
-
-    fn lan_wait(&mut self, p: &mut Paint) {
-        let config = self.lan.config.clone();
-        let host_local = matches!(self.lan.view, LanView::Hosting | LanView::Ready);
-        let ready = self.lan.view == LanView::Ready;
-        let guest_wait = self.lan.view == LanView::Waiting;
-        p.block(p.frame, DEEP.a(0.72));
-        self.lan_header(
-            p,
-            if host_local {
-                "Sua sala"
-            } else {
-                "Sala do amigo"
-            },
-        );
-        let map = world(&config);
-        let rule = mode(&config);
-        let d = r(54., 124., 477., 202.);
-        p.crop(&data().arena(map, rule).id, d, WHITE);
-        p.gradient(r(d.x, d.y + 106., d.w, 96.), DEEP.a(0.), DEEP, true);
-        p.icon(&rule.icon, d.x + 29., d.bottom() - 48., 29., GOLD);
-        p.fit_title(
-            &rule.name,
-            d.x + 55.,
-            d.bottom() - 48.,
-            29.,
-            d.w - 65.,
-            CREAM,
-        );
-        p.body(
-            &format!(
-                "{}  ·  {}",
-                map.name,
-                data().difficulties[config.difficulty].name
-            ),
-            d.x + 55.,
-            d.bottom() - 19.,
-            19.,
-            LIME,
-        );
-        p.slant(r(54., 349., 477., 212.), 6., DEEP.a(0.95));
-        p.body("Endereço da sala", 78., 374., 19., PALE);
-        p.fit_title(&self.lan.address, 78., 409., 35., 431., CREAM);
-        p.block(r(78., 443., 429., 1.), PALE.a(0.24));
-        p.body("Código de acesso", 78., 468., 19., PALE);
-        p.title(&self.lan.code, 78., 513., 46., GOLD);
-        let you = Some(&config);
-        let other = self.lan.friend.as_ref();
-        for (i, (player, label, accent)) in [
-            (
-                you,
-                if host_local {
-                    "Você · Anfitrião"
-                } else {
-                    "Você · Convidado"
-                },
-                SKY,
-            ),
-            (
-                other,
-                if host_local {
-                    "Amigo · Convidado"
-                } else {
-                    "Amigo · Anfitrião"
-                },
-                LIME,
-            ),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let card = r(573., 124. + i as f32 * 224., 650., 213.);
-            p.slant(
-                card,
-                9.,
-                accent.a(if player.is_some() { 0.63 } else { 0.23 }),
-            );
-            p.slant(card.grow(-3.), 8., DEEP.a(0.98));
-            if let Some(player) = player {
-                let h = hero(player);
-                p.sprite(&h.id, r(card.x + 15., card.y + 8., 194., 194.), WHITE);
-                p.title(label, card.x + 219., card.y + 39., 25., accent);
-                p.fit_title(&h.name, card.x + 219., card.y + 92., 42., 398., CREAM);
-                let faction = if undead(player) { "Zumbis" } else { "Plantas" };
-                let relation = if i == 0 {
-                    h.role.as_str()
-                } else if player.side == config.side {
-                    "Aliado"
-                } else {
-                    "Rival"
-                };
-                p.body(
-                    &format!("{faction}  ·  {relation}"),
-                    card.x + 219.,
-                    card.y + 131.,
-                    20.,
-                    CREAM,
-                );
-                p.icon("check", card.x + 234., card.y + 169., 24., LIME);
-                p.title("Pronto", card.x + 257., card.y + 169., 23., LIME);
-            } else {
-                p.disc(card.x + 110., card.cy(), 73., PALE.a(0.08));
-                p.icon("person", card.x + 110., card.cy(), 63., PALE.a(0.42));
-                p.title("Convidado", card.x + 219., card.y + 73., 35., PALE);
-                p.body(
-                    "Aguardando conexão e seleção…",
-                    card.x + 219.,
-                    card.y + 126.,
-                    21.,
-                    PALE,
-                );
-            }
-        }
-        p.block(
-            r(p.frame.x, 597., p.frame.w, p.frame.bottom() - 597.),
-            DEEP.a(0.98),
-        );
-        p.block(r(p.frame.x, 596., p.frame.w, 2.), LIME.a(0.19));
-        if ready {
-            p.icon("check", 76., 650., 35., LIME);
-            p.title("Amigo pronto para jogar!", 111., 649., 29., CREAM);
-            self.button(
-                p,
-                r(942., 622., 279., 69.),
-                "INICIAR",
-                Act::Lan(LanAct::Start),
-                "play",
-                GOLD,
-            );
-        } else {
-            p.icon("clock", 76., 651., 34., LIME);
-            p.title(
-                if guest_wait {
-                    "Aguardando o anfitrião iniciar"
-                } else {
-                    "Aguardando seu amigo"
-                },
-                111.,
-                635.,
-                28.,
-                CREAM,
-            );
-            p.body(
-                if guest_wait {
-                    "Seu personagem está confirmado."
-                } else {
-                    "Compartilhe o endereço e o código com seu amigo."
-                },
-                111.,
-                673.,
-                20.,
-                PALE,
-            );
-        }
-    }
 }
 
 #[cfg(test)]
@@ -754,56 +577,175 @@ mod tests {
     use super::*;
 
     #[test]
-    fn lobby_keeps_offline_config_and_locks_after_opening() {
-        let offline = Config {
-            mode: "treino".into(),
-            side: "zombie".into(),
-            ..Config::default()
-        };
-        let mut lobby = Lobby::new(&offline);
-        assert_eq!(lobby.config.mode, "defesa");
-        assert_eq!(lobby.config.side, "plant");
-        assert_eq!(lobby.act(LanAct::Create), LanCmd::None);
-        lobby.act(LanAct::Pick(1));
-        lobby.act(LanAct::Side(true));
-        assert_eq!(lobby.config.mode, "equipes");
-        assert_eq!(lobby.config.side, "zombie");
-        assert_eq!(lobby.act(LanAct::Host), LanCmd::Host);
-        lobby.view = LanView::Hosting;
-        lobby.act(LanAct::Side(false));
-        lobby.act(LanAct::Pick(0));
-        assert_eq!(lobby.act(LanAct::Start), LanCmd::None);
-        assert_eq!(lobby.config.mode, "equipes");
-        assert_eq!(lobby.config.side, "zombie");
-        assert_eq!(offline.mode, "treino");
-        assert_eq!(offline.side, "zombie");
+    fn solo_and_lan_share_the_mode_limits_without_overwriting_wave_difficulty() {
+        for rule in &data().modes {
+            let mut pref = Config {
+                mode: rule.id.clone(),
+                difficulty: 0,
+                side: "zombie".into(),
+                ..Config::default()
+            };
+            let mut room = Lobby::new(&pref);
+            let limit = if rule.teams {
+                4
+            } else if rule.id == "defesa" {
+                2
+            } else {
+                1
+            };
+            assert_eq!(room.config.player_limit(), limit);
+            assert_eq!(room.config.difficulty, if rule.teams { 2 } else { 0 });
+            assert_eq!(room.can_invite(), limit > 1);
+            let mut count = 0;
+            for map in &data().maps {
+                pref.map.clone_from(&map.id);
+                room.sync(&pref);
+                let available = crate::profile::map_available(&pref, map) && limit > 1;
+                assert_eq!(room.config.valid_for_lan(), available);
+                count += usize::from(available);
+            }
+            if rule.id == "defesa" {
+                assert_eq!(count, 6);
+            }
+            pref.mode = "infinito".into();
+            room.sync(&pref);
+            assert_eq!(room.config.difficulty, 0);
+            assert_eq!(room.act(LanAct::Invite(true)), LanCmd::None);
+            assert!(!room.can_invite());
+        }
     }
 
     #[test]
-    fn gardens_use_the_same_six_maps_online_and_solo() {
-        let initial = Config {
+    fn a_draft_survives_switching_teams_and_canceling_an_invitation() {
+        let mut c = Config {
             mode: "equipes".into(),
-            map: "porto".into(),
+            side: "plant".into(),
             ..Config::default()
         };
-        let mut lobby = Lobby::new(&initial);
-        lobby.act(LanAct::Create);
-        lobby.act(LanAct::Pick(0));
-        assert_eq!(lobby.config.mode, "defesa");
-        assert!(data().gardens.contains_key(&lobby.config.map));
-        lobby.act(LanAct::Tab(Tab::Arena));
-        let mut choices = 0;
-        for (i, map) in data().maps.iter().enumerate() {
-            let old = lobby.config.map.clone();
-            lobby.act(LanAct::Pick(i));
-            if data().gardens.contains_key(&map.id) {
-                choices += 1;
-                assert_eq!(lobby.config.map, map.id);
-            } else {
-                assert_eq!(lobby.config.map, old);
+        let mut room = Lobby::new(&c);
+        for (side, slot, hero) in [(0, 1, 3), (1, 3, 2)] {
+            room.act(LanAct::Slot(side, slot));
+            room.act(LanAct::EditBot);
+            room.act(LanAct::Bot(Some(hero)));
+        }
+        let draft = room.bots.clone();
+        assert_eq!(draft[1][3], data().fighters[2].id);
+        assert_eq!(draft[0][1], data().plants[3].id);
+        c.side = "zombie".into();
+        room.sync(&c);
+        assert_eq!(room.active_bots()[0].len(), 3);
+        assert_eq!(room.bots_for_wire()[0].len(), 3);
+        c.side = "plant".into();
+        room.sync(&c);
+        assert_eq!(room.active_bots(), draft);
+        for invalid in [LanAct::Slot(2, 0), LanAct::Slot(0, 3), LanAct::Slot(1, 4)] {
+            room.act(invalid);
+            assert!(!room.is_editing());
+        }
+        room.act(LanAct::Slot(0, 1));
+        assert_eq!(room.act(LanAct::Invite(true)), LanCmd::Host);
+        room.reset(&c);
+        assert_eq!(room.active_bots(), draft);
+        room.apply_roster(Default::default());
+        room.reset(&c);
+        assert_eq!(room.active_bots(), draft);
+    }
+
+    #[test]
+    fn removing_one_bot_reopens_only_its_seat_on_both_teams() {
+        let c = Config { mode: "escolta".into(), ..Config::default() };
+        let mut room = Lobby::new(&c);
+        for side in 0..2 {
+            for i in 0..3 {
+                room.act(LanAct::Slot(side, i));
+                room.act(LanAct::EditBot);
+                room.act(LanAct::Bot(Some(i)));
             }
         }
-        assert_eq!(choices, 6);
+        let mut expected = room.active_bots();
+        for side in 0..2 {
+            room.act(LanAct::Slot(side, 1));
+            assert_eq!(room.invite_choice, Some((side, 1)));
+            room.act(LanAct::Bot(None));
+            expected[side][1].clear();
+            assert_eq!(room.active_bots(), expected);
+            assert_eq!(room.bots_for_wire(), expected);
+            assert!(!room.is_editing() && room.bot(side, 1).is_none());
+            room.act(LanAct::Slot(side, 1));
+            assert_eq!(room.invite_choice, Some((side, 1)));
+            assert_eq!(room.back(), LanCmd::None);
+        }
+    }
+
+    #[test]
+    fn invite_closes_and_reopens_without_losing_the_host_or_starting_a_match() {
+        let mut menu = Menu::default();
+        menu.lan = Lobby::new(&Config {
+            mode: "equipes".into(),
+            ..Config::default()
+        });
+        let room = &mut menu.lan;
+        assert_eq!(room.act(LanAct::InviteMenu(false)), LanCmd::None);
+        assert_eq!(room.invite_choice, Some((1, 0)));
+        assert!(!room.invite_open);
+        assert_eq!(room.back(), LanCmd::None);
+        room.act(LanAct::Slot(1, 2));
+        assert_eq!(room.act(LanAct::Invite(false)), LanCmd::Host);
+        room.view = LanView::Hosting;
+        room.address = "192.168.1.10:31788".into();
+        room.code = "012345".into();
+        assert!(room.invite_open);
+        assert_eq!(room.act(LanAct::Invite(true)), LanCmd::None);
+        assert_eq!(room.act(LanAct::Invite(false)), LanCmd::None);
+        assert_eq!(room.back(), LanCmd::None);
+        assert_eq!(room.invited_seat, Some((1, 2)));
+        assert!(!room.invite_open);
+        room.act(LanAct::InviteMenu(false));
+        assert_eq!(room.act(LanAct::Invite(false)), LanCmd::None);
+        room.place_guest(0, false);
+        room.guests.push(Some(room.config.clone()));
+        room.view = LanView::Ready;
+        menu.open(Page::Lan);
+        assert_eq!(menu.focus, Some(Act::Back));
+        assert!(menu.lan.invite_open);
+        assert_eq!(menu.lan.back(), LanCmd::None);
+        assert_eq!(menu.lan.seats, [(1, 2)]);
+        assert_eq!(menu.lan.guests.len(), 1);
+        assert_eq!(menu.lan.address, "192.168.1.10:31788");
+        assert_eq!(menu.lan.code, "012345");
+        menu.lan_focus();
+        assert_eq!(menu.focus, Some(Act::Lan(LanAct::Start)));
+        assert_eq!(menu.lan.back(), LanCmd::Disconnect);
+    }
+
+    #[test]
+    fn guardians_bot_uses_its_own_slot_without_hosting() {
+        let mut c = Config {
+            mode: "defesa".into(),
+            ..Config::default()
+        };
+        let mut room = Lobby::new(&c);
+        room.act(LanAct::Slot(0, 0));
+        assert_eq!(room.invite_choice, Some((0, 0)));
+        assert_eq!(room.act(LanAct::EditBot), LanCmd::None);
+        assert!(room.is_editing());
+        assert_eq!(room.act(LanAct::Bot(Some(1))), LanCmd::None);
+        assert_eq!(room.view, LanView::Create);
+        assert_eq!(room.garden_bot.as_ref(), Some(&data().plants[1].id));
+        assert!(room.bots[0].is_empty());
+        c.mode = "equipes".into();
+        room.sync(&c);
+        room.act(LanAct::Slot(0, 0));
+        room.act(LanAct::EditBot);
+        room.act(LanAct::Bot(Some(2)));
+        c.mode = "defesa".into();
+        room.reset(&c);
+        assert_eq!(room.garden_bot.as_ref(), Some(&data().plants[1].id));
+        room.act(LanAct::Slot(0, 0));
+        assert_eq!(room.invite_choice, Some((0, 0)));
+        room.act(LanAct::Bot(None));
+        assert!(room.garden_bot.is_none());
+        assert_eq!(room.bots[0][0], data().plants[2].id);
     }
 
     #[test]
@@ -811,6 +753,7 @@ mod tests {
         let host = Config {
             mode: "equipes".into(),
             side: "zombie".into(),
+            difficulty: 2,
             ..Config::default()
         };
         let mut lobby = Lobby::new(&host);
@@ -819,8 +762,7 @@ mod tests {
         lobby.act(LanAct::Ally(false));
         assert_eq!(lobby.config.side, "plant");
         lobby.act(LanAct::Pick(1));
-        lobby.act(LanAct::Difficulty(0));
-        lobby.act(LanAct::Tab(Tab::Arena));
+        assert_eq!(lobby.act(LanAct::Invite(true)), LanCmd::None);
         assert_eq!(lobby.config.plant, data().plants[1].id);
         assert_eq!(lobby.config.map, host.map);
         assert_eq!(lobby.config.mode, host.mode);

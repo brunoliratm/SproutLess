@@ -27,8 +27,8 @@ impl Game {
         {
             return;
         }
-        if self.partner.is_some() && self.partner_id == Some(owner) && !self.guest_phase() {
-            return self.guest_power_damage(victim, amount, from);
+        if self.is_human_id(owner) {
+            return self.guest_power_damage(owner, victim, amount, from);
         }
         match victim {
             Target::Defense(id) => self.damage_defense(id, amount),

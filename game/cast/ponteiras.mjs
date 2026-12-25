@@ -184,7 +184,7 @@ function chilliBud(m,p){
   // the neck and curling back from the hot centre.
   for(let i=0;i<5;i++){
     const a=PI*2*(i+.5)/5;
-    budBlade(m,a,.05,[[-.302,.042,.003],[-.345,.050,.021],[-.389,.068,.027],
+    budBlade(m,a,.05,[[-.342,.023,.003],[-.365,.052,.021],[-.389,.068,.027],
       [-.433,.082,.020],[-.45,.071,.001]],
       {base:i%2?'#db722f':'#e99134',root:'#cb4126',edge:'#ffd063',vein:'#ffb34b',back:'#a83a21',
        cup:.009,thick:.007,relief:.0025,ruffle:.40});
@@ -270,8 +270,8 @@ function watermelonBud(m,p){
   }
   // Two leaves hug the lower sides; most of the melon remains exposed.
   for(const a of [1.9,4.1]){
-    budBlade(m,a,.024,[[.129,.072,.002],[.080,.139,.031],[-.012,.164,.040],
-      [-.091,.172,.031],[-.166,.157,.006]],
+    budBlade(m,a,.024,[[.100,.105,.002],[.056,.155,.031],[-.012,.168,.040],
+      [-.091,.171,.031],[-.166,.156,.001]],
       {base:'#559f4c',root:'#447a3e',edge:'#a4d063',vein:'#bfdc81',back:'#2f683d',texture:'leaf',
        cup:.005,thick:.004,relief:.003,pivot:'weapon-leaf'});
   }
@@ -297,7 +297,7 @@ function lilyBud(m,p){
     },56,7);
   for(let i=0;i<3;i++){
     const a=(i*2+.5)*PI/3;
-    budBlade(m,a,.033,[[.083,.063,.002],[.008,.086,.043],[-.114,.080,.046],
+    budBlade(m,a,.033,[[.083,.063,.002],[.008,.099,.043],[-.114,.088,.046],
       [-.219,.075,.038],[-.293,.073,.016],[-.315,.068,.001]],
       {base:'#8ec8dd',root:'#6ca9c2',edge:'#c1f5f7',vein:'#d2fcfa',back:'#609fc2',
        cup:.007,thick:.004,relief:.002,texture:'lily',speckle:'#6daac6',fixed:true});
@@ -377,7 +377,7 @@ function orchidBud(m,p){
   // Three sepals are narrow and swept back. Two broad ruffled petals sit
   // at the sides, with a distinct, cupped throat lip below their center.
   for(const a of [.04,2.27,4.06]){
-    budBlade(m,a,.035,[[.068,.059,.002],[-.031,.089,.032],[-.151,.093,.039],
+    budBlade(m,a,.035,[[.068,.059,.002],[-.031,.103,.032],[-.151,.093,.039],
       [-.270,.112,.027],[-.328,.130,.008],[-.335,.130,.001]],
       {base:'#ce62ab',root:'#9d4988',edge:'#f5addb',vein:'#f5a5d5',back:'#914875',
        texture:'orchid',speckle:'#af4288',cup:.010,thick:.005,relief:.004,ruffle:.30,fixed:true});
@@ -503,47 +503,26 @@ function mintBud(m,p){
 `;
 
 const onion = String.raw`
-function onionBud(m,p){
-  fpsStem(m,p,.082);
-  const s=budSection,ivory=color('#f6d9ed'),purple=color('#70478a'),pink=color('#e4a5c3');
-  // Bulb scales close concentrically around the stem. Deep purple lines
-  // between broad fleshy folds and fine translucent streaks catch the light.
-  budLoft(m,[s(.178,.029,.030,.014,'#b690c3'),s(.133,.092,.082,.017,'#996eb1'),
-    s(.072,.132,.114,.023,'#bb88c8'),s(-.014,.147,.126,.030,'#c298d6'),
-    s(-.111,.123,.111,.033,'#ae78ca'),s(-.188,.093,.085,.034,'#a873c7'),
-    s(-.252,.060,.056,.036,'#c39ed1'),s(-.302,.044,.041,.038,'#e2c9d9'),
-    s(-.337,.039,.038,.038,'#e8dcd6'),s(-.369,.043,.039,.038,'#c6dc9a'),
-    s(-.426,.046,.042,.038,'#abc77c')],(a,t,z,paint)=>{
-      const w=a+.16*Math.sin(t*4)+.035*Math.cos(t*23),fold=(.5+.5*Math.cos(w*9))**.55;
-      const join=(.5-.5*Math.cos(w*9))**10,vein=(.5+.5*Math.cos(w*36+.45))**7;
-      const scale=budEase(z,-.331,-.245);
-      paint.lerp(purple,(.48*join+.09*(1-fold))*scale)
-        .lerp(ivory,(.38*vein+.15*fold)*scale)
-        .lerp(pink,.16*budBell(t-.24,.35)*budEase(Math.cos(a+.45),0,.9));
-      paint.multiplyScalar(1+.045*Math.sin(a*31+z*25)*scale);
-      return {radius:1+scale*(.063*fold-.035*join+.009*vein)};
-    },105,7);
-  // Papery outer layers peel along a seam, with a curled pale edge. They
-  // run parallel with the surface, starting at the shoulder of the bulb.
-  for(const [a,w] of [[1.18,.038],[4.60,.036],[2.9,.031]]){
-    budBlade(m,a,.025,[[.134,.086,.001],[.073,.123,w*.7],[-.023,.150,w],
-      [-.108,.132,w*.77],[-.199,.105,w*.45],[-.245,.077,.001]],
-      {base:'#9e68b9',root:'#795493',edge:'#eed3e7',vein:'#f2cee3',back:'#9465a9',
-       cup:-.008,thick:.003,relief:.0025,ruffle:.7,fixed:true});
+function onionBud(m,p,side){
+  budArm(m,side,false);
+  const s=budSection,purple=color('#6f437d'),pearl=color('#f2d5ea');
+  // The open tips of the two onion shoots. Keep their purple skin all
+  // the way up to the pale lip and the lime-green inner leaf.
+  budLoft(m,[s(.156,.045,.048,-.016,'#b486c4'),s(.11,.071,.073,.01,'#ab7fc8'),
+    s(.016,.089,.091,.022,'#c397d3'),s(-.144,.084,.084,.033,'#a579bd'),
+    s(-.210,.089,.085,.037,'#d7b3db'),s(-.244,.079,.078,.039,'#efd8eb'),
+    s(-.256,.067,.066,.039,'#a8bf75')],(a,t,z,paint)=>{
+      const w=a+.12*Math.sin(t*3),fold=(.5+.5*Math.cos(w*9))**.58;
+      const vein=(.5+.5*Math.cos(w*36+.43))**7;
+      paint.lerp(purple,.24*(1-fold)).lerp(pearl,.23*vein+.12*fold);
+      return {radius:1+.036*fold+.009*vein};
+    },90,8);
+  for(const a of [.48,2.77,4.61]){
+    budBlade(m,a,.022,[[.147,.047,.002],[.09,.092,.044],[.016,.103,.04],[-.075,.113,.024],[-.152,.128,.001]],
+      {base:'#b888c6',edge:'#efc8eb',root:'#9067aa',vein:'#f5dcea',back:'#9f71b7',
+       compact:true,thick:.005,cup:.009});
   }
-  // Two tender sprouts split out of the bulb's pale neck. Their cut ends
-  // pinch into tapered tips, leaving the hollow central one as the bore.
-  for(const sign of [-1,1]){
-    const x=sign*1;
-    budLoft(m,[s(-.206,.028,.029,.046,'#c3cda0',x*.043),s(-.257,.031,.030,.061,'#9cbf71',x*.064),
-      s(-.316,.027,.025,.084,'#85b46e',x*.090),s(-.369,.019,.021,.096,'#a9cc86',x*.094),
-      s(-.405,.010,.011,.086,'#d1e4a0',x*.075),s(-.414,.001,.001,.079,'#d4e5a0',x*.067)],
-      (a,t,z,paint)=>{
-        const ribs=(.5+.5*Math.cos(a*8))**4;
-        paint.multiplyScalar(.90+.16*ribs);return {radius:1+.055*ribs};
-      },36,5,1);
-  }
-  budThroat(m,0,.038,-.472,.047,'#93b96e','#e1edaf','#53633b',5);
-  return [0,.038,-.468];
+  budThroat(m,0,.039,-.282,.065,'#a1b673','#e1eda8','#55763b',5);
+  return [0,.039,-.282];
 }
 `;

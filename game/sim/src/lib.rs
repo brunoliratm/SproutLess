@@ -149,6 +149,8 @@ pub struct Player {
     pub swing: Swing,
     pub draw: f32,
     pub rhythm: u32,
+    /// Trigger pulls, independent of ammo, pellet count and score freezes.
+    pub(crate) releases: u32,
     pub(crate) trace: forms::TunnelTrace,
     #[serde(skip)]
     jump_held: bool,
@@ -206,6 +208,12 @@ pub struct Player {
     pub boost_owner: Option<u64>,
 }
 impl Player {
+    pub fn shot_index(&self) -> u32 {
+        self.releases.saturating_sub(1)
+    }
+    pub fn primary_side(&self, melee: bool) -> bool {
+        if melee { self.swing.combo != 1 } else { self.shot_index() % 2 == 0 }
+    }
     /// Keep the local keyboard camera and LAN prediction in sync.
     pub fn turn_from_keys(&mut self, i: &Input, dt: f32) {
         let sensitivity = 1. - self.aim * 0.6;
@@ -313,7 +321,7 @@ pub struct Enemy {
     pub poison: f32,
     pub burn: f32,
     #[serde(skip)]
-    pub(crate) guest_burn: bool,
+    pub(crate) burn_owner: u64,
     pub dot: f32,
     pub(crate) acid_until: f32,
     pub show_hp: f32,
@@ -354,7 +362,8 @@ pub struct Enemy {
     // A proxy receives these requests between its two human control phases.
     #[serde(skip)]
     gift: techniques::Gift,
-    /// Side chosen for this swing, shared by the rig and the contact arc.
+    /// Side chosen for a bot swing or the last human primary attack.
+    /// Kept on the proxy so a late camera can recover the correct hand.
     pub melee_side: bool,
     pub awareness: Awareness,
     pub tactic: Tactic,
@@ -425,11 +434,6 @@ impl Pickup {
             && pos.distance_squared(self.pos) < 1.45 * 1.45
             && visible_segment(boxes, pos + Vec3::Y, self.pos + Vec3::Y * 0.69, 0.015)
     }
-}
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-pub struct Drop {
-    pub id: u64,
-    pub pos: Vec3,
 }
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Bullet {
@@ -511,8 +515,6 @@ pub struct Mission {
     pub total: usize,
     pub zones: Vec<Zone>,
     pub cart: Cart,
-    pub carry: u32,
-    pub delivered: u32,
     pub captured: u32,
     pub training_index: usize,
     pub moving: bool,
@@ -606,6 +608,7 @@ pub struct Game {
     pub hero: &'static Hero,
     pub d: &'static Difficulty,
     solo_team_level: Option<usize>,
+    party_bots: bool,
     pub nav: Navigation,
     pub uid: u64,
     pub time: f32,
@@ -617,7 +620,6 @@ pub struct Game {
     pub vanguard: vanguard::Vanguard,
     pub artifacts: artifacts::Artifacts,
     pub fields: Vec<Field>,
-    pub drops: Vec<Drop>,
     pub events: Vec<Event>,
     pub perks: Vec<String>,
     pub choices: Option<Vec<&'static Perk>>,
@@ -630,8 +632,12 @@ pub struct Game {
     pub pickups: Vec<Pickup>,
     pub core: Core,
     pub player: Player,
-    // Only a host simulates a second input. Replicas retain the public actor ID.
-    partner: Option<Box<lan::Partner>>,
+    // Guest indices never move, even when an earlier connection closes.
+    guests: [Option<Box<lan::Partner>>; 3],
+    guest_ids: [Option<u64>; 3],
+    host_proxy: Option<Box<Enemy>>,
+    active_guest: Option<usize>,
+    first_human: usize,
     partner_id: Option<u64>,
     pub mission: Mission,
     seed: u32,
@@ -720,6 +726,7 @@ impl Game {
             hero,
             d,
             solo_team_level,
+            party_bots: false,
             nav: Navigation::with_bounds(world.half),
             uid: 1,
             time: 0.,
@@ -731,7 +738,6 @@ impl Game {
             vanguard: Default::default(),
             artifacts: Default::default(),
             fields: vec![],
-            drops: vec![],
             events: vec![],
             perks: vec![],
             choices: None,
@@ -749,7 +755,11 @@ impl Game {
                 hit: 0.,
             },
             player,
-            partner: None,
+            guests: Default::default(),
+            guest_ids: [None; 3],
+            host_proxy: None,
+            active_guest: None,
+            first_human: 0,
             partner_id: None,
             mission: Mission::default(),
             seed: seed as u32,
@@ -1076,7 +1086,7 @@ impl Game {
         let relentless = self.relentless(&self.enemies[index]);
         let human = self.is_partner(Target::Enemy(index));
         let from = origin.unwrap_or(self.player.pos);
-        let block = human && self.partner_guards(from);
+        let block = human && self.partner_guards(Target::Enemy(index), from);
         let signal = self.teams && !human && !self.hidden();
         let z = &mut self.enemies[index];
         if let Some(muzzle) = origin.filter(|_| signal) {
@@ -1117,7 +1127,7 @@ impl Game {
             z.show_hp = 1.2;
             self.score_shield_absorbed(Target::Enemy(index), shield_before, absorbed);
             if human {
-                self.partner_hurt(from, 0.);
+                self.partner_hurt(Target::Enemy(index), from, 0.);
             }
             return 0.;
         }
@@ -1145,7 +1155,7 @@ impl Game {
             self.enemies[index].respawn_wait = self.respawn_delay(false);
         }
         if human {
-            self.partner_hurt(from, actual);
+            self.partner_hurt(Target::Enemy(index), from, actual);
         }
         if (armored || block) && self.teams {
             self.credit_block(
@@ -1159,7 +1169,7 @@ impl Game {
         }
         if source == "bot" {
             if dead {
-                self.on_kill(pos);
+                self.on_kill();
                 self.burst(pos + Vec3::Y, 9, color);
             }
             return actual;
@@ -1228,7 +1238,7 @@ impl Game {
                     ..Default::default()
                 },
             );
-            self.on_kill(pos);
+            self.on_kill();
         }
         actual
     }
@@ -1241,7 +1251,7 @@ impl Game {
             return;
         }
         if self.duo_garden() && target == Target::Ally(0) {
-            self.harm_partner(amount, from, ice);
+            self.harm_partner(target, amount, from, ice);
             return;
         }
         let amount = amount * self.d.damage;
@@ -1818,7 +1828,7 @@ impl Game {
             if self.result_left <= 0. {
                 self.update_sentry(tick);
             }
-            if self.partner.is_some() && self.result_left <= 0. {
+            if self.partner_id.is_some() && self.result_left <= 0. {
                 self.tick_partner_burn(tick);
             }
             if !self.teams && self.result_left <= 0. {

@@ -1,7 +1,7 @@
 #version 330 core
 in vec3 p,n,albedo,emit,shadowCoord;
 in vec3 rest;
-uniform int surface;
+uniform int surface,ground;
 in float alpha;
 flat in float particleTag;
 uniform vec3 fxView;
@@ -13,7 +13,7 @@ uniform vec2 fogRange;
 uniform sampler2DShadow shadowMap,mobileShadow;
 uniform sampler3D ambientVolume,bounceVolume;
 uniform bool bounce;
-uniform bool shadows,studio,actor,paint,mobile,softShadows;
+uniform bool shadows,studio,actor,hand,paint,mobile,softShadows;
 uniform float exposure,hitLight;
 uniform float shadowTexel,opacity;
 out vec4 pixel;
@@ -23,9 +23,21 @@ float hash(vec2 p){
     q+=dot(q,q.yzx+33.33);
     return fract((q.x+q.y)*q.z);
 }
+// Reuse the exact lattice neighbours for colour and surface gradients.
+#ifdef GL_ES
+vec4 corners(vec2 cell){
+    return vec4(hash(cell),hash(cell+vec2(1,0)),hash(cell+vec2(0,1)),hash(cell+1.));
+}
+#else
+uniform sampler2D grainAtlas;
+vec4 corners(vec2 cell){
+    return texelFetch(grainAtlas,ivec2(cell)&(textureSize(grainAtlas,0)-1),0);
+}
+#endif
 float grain(vec2 x){
     vec2 q=floor(x),f=fract(x);f=f*f*(3.-2.*f);
-    return mix(mix(hash(q),hash(q+vec2(1,0)),f.x),mix(hash(q+vec2(0,1)),hash(q+1.),f.x),f.y);
+    vec4 v=corners(q);
+    return mix(mix(v.x,v.y,f.x),mix(v.z,v.w,f.x),f.y);
 }
 // Interpolate between slices of noise in world space. A single oblique
 // projection used to stretch the grain into stripes on long vertical walls.
@@ -73,8 +85,8 @@ vec2 visibility(vec3 q){
 vec3 grainSlope(vec2 x){
     vec2 cell=floor(x),f=fract(x);
     vec2 u=f*f*(3.-2.*f),du=6.*f*(1.-f);
-    float a=hash(cell),b=hash(cell+vec2(1,0));
-    float c=hash(cell+vec2(0,1)),d=hash(cell+1.);
+    vec4 v=corners(cell);
+    float a=v.x,b=v.y,c=v.z,d=v.w;
     float low=mix(a,b,u.x),high=mix(c,d,u.x);
     return vec3(mix(low,high,u.y),mix(b-a,d-c,u.y)*du.x,(high-low)*du.y);
 }
@@ -86,6 +98,61 @@ vec4 grainSlope3(vec3 x){
     float u=f*f*(3.-2.*f);
     vec3 r=mix(a,b,u);
     return vec4(r.x,r.y,(b.x-a.x)*6.*f*(1.-f),r.z);
+}
+// Terrain is tagged by the map painter. Work in metres so the soil crosses
+// mesh boundaries, and filter small marks out before they can shimmer.
+vec3 topsoil(vec3 base, inout vec3 normal){
+    vec2 x=p.xz;
+    float pixelSize=max(length(dFdx(x)),length(dFdy(x)));
+    float fine=1.-smoothstep(.012,.046,pixelSize);
+    mat2 turn=mat2(.8,.6,-.6,.8);
+    float broad=grain(turn*x*.52);
+    float broken=grain(x*1.67+vec2(1.62,-.81)*broad);
+    vec3 clod=grainSlope(turn*x*5.6);
+    float grit=pixelSize>=.026?0.:(grain(x*34.)-.5)*(1.-smoothstep(.008,.026,pixelSize));
+    float rough=clod.x-.5+grit*.69;
+    float patchiness=.55*broad+.26*broken+.19*clod.x+.12*grit;
+    vec3 earth=mix(vec3(.275,.131,.057),vec3(.52,.31,.128),clamp(.28+.37*broken+.47*rough,0.,1.));
+    float dirt;
+    if(ground==1){
+        vec3 green=base*mix(vec3(.52,.72,.59),vec3(1.06,1.12,.80),broken);
+        float rim=smoothstep(.44,.69,patchiness);
+        green=mix(green,vec3(.46,.318,.093),rim*.64);
+        dirt=smoothstep(.53,.63,patchiness);
+        base=mix(green,earth,dirt);
+    }else{
+        // The dark shoulders of a path wear into the surrounding turf.
+        float edge=1.-smoothstep(-.056,.021,p.y+.032*rough);
+        float wear=clamp(.22+.32*patchiness+.24*rough+edge*.25,0.,1.);
+        base=mix(base,earth,wear);
+        dirt=1.-edge*smoothstep(.36,.78,1.-patchiness);
+        base=mix(vec3(.245,.329,.065),base,dirt);
+    }
+    base*=1.+.19*rough;
+    if(paint && pixelSize<.027){
+        // Flecks of straw on grass and little stones in the worn patches.
+        vec2 q=turn*x*4.3,cell=floor(q);
+        float seed=hash(cell),scale=hash(cell+13.);
+        vec2 center=.23+.54*vec2(hash(cell-18.),hash(cell+37.));
+        vec2 offset=fract(q)-center;
+        vec2 axis=normalize(vec2(scale-.5,seed-.47)+vec2(.01,.03));
+        offset=mat2(axis,vec2(-axis.y,axis.x))*offset;
+        vec2 size=mix(vec2(.026,.14),vec2(.116,.078),dirt)*(.36+.88*scale);
+        vec2 local=offset/size;
+        float d=max(length(local),dot(abs(local),vec2(.69,.84)));
+        float fade=(1.-smoothstep(.006,.027,pixelSize))*smoothstep(.53,.84,seed);
+        float aa=clamp(28.*pixelSize,.11,.85);
+        float light=1.-smoothstep(1.-aa,1.+aa,d);
+        float shade=1.-smoothstep(.75,1.7,length((offset-vec2(.014,.021))/size));
+        vec3 chip=mix(vec3(.57,.55,.115),vec3(.54,.362,.208),dirt);
+        chip*=.7+.34*scale+.18*smoothstep(-.2,.1,local.y+.35*local.x);
+        base=mix(base*(1.-.30*shade*fade),chip,.86*light*fade);
+    }
+    if(paint){
+        vec2 slope=clod.yz*turn;
+        normal=normalize(normal-vec3(slope.x,0.,slope.y)*(.055+.05*dirt)*fine);
+    }
+    return base;
 }
 // Match the material tags exported by cast/export.mjs. Programmed relief
 // is sampled in the same part-local coordinates as the painted finish. Fade
@@ -103,14 +170,14 @@ Finish pigment(vec3 base){
     if(amount<.002)return result;
     float wash=grain3(rest*6.5)-.5;
     float fine=1.-smoothstep(.0025,.0085,pixelSize);
-    vec4 speckData=grainSlope3(rest*37.);
+    vec4 speckData=fine>0.?grainSlope3(rest*37.):vec4(0.);
     float speck=speckData.x-.5;
     vec3 speckSlope=speckData.yzw*37.;
     vec3 variation=vec3(0.);
     if(surface==1){ // leaf and stem
         float fibres=1.-smoothstep(.0018,.006,pixelSize);
         vec3 scale=vec3(88.,62.,11.);
-        vec4 fibreData=grainSlope3(rest*scale);
+        vec4 fibreData=fibres>0.?grainSlope3(rest*scale):vec4(0.);
         float fibre=fibreData.x-.5;
         variation=vec3(.32,.18,-.08)*wash+fine*.075*speck+fibres*.105*fibre;
         result.gradient=.0007*fine*speckSlope+.0012*fibres*fibreData.yzw*scale;
@@ -139,7 +206,7 @@ Finish pigment(vec3 base){
     }else if(surface==5){ // directional brushed metal
         float brushFade=1.-smoothstep(.0016,.0055,pixelSize);
         vec3 scale=vec3(24.,103.,10.);
-        vec4 brushData=grainSlope3(rest*scale);
+        vec4 brushData=brushFade>0.?grainSlope3(rest*scale):vec4(0.);
         float brush=brushData.x-.5;
         variation=vec3(.065*wash+.075*fine*speck+.095*brushFade*brush);
         result.gradient=.00030*fine*speckSlope+.00062*brushFade*brushData.yzw*scale;
@@ -149,6 +216,18 @@ Finish pigment(vec3 base){
         result.gradient=.0011*fine*speckSlope;
         result.uneven=.36*wash+.16*fine*speck;
     }
+    // Close-up detail in part space, anchored to the leaf as the hand
+    // moves. Filter it independently of the coarser third-person pattern.
+    if(hand && pixelSize<.0045 && (surface==1 || surface==2)){
+        float detail=1.-smoothstep(.0014,.0045,pixelSize);
+        vec3 scale=surface==1 ? vec3(204.,168.,36.) : vec3(148.);
+        vec4 small=grainSlope3(rest*scale+vec3(3.4,1.6,8.));
+        float relief=small.x-.5;
+        float fleck=surface==1 ? .05*relief : -.12*smoothstep(.19,.42,relief);
+        variation+=detail*(.098*relief+fleck);
+        result.gradient+=detail*.00034*small.yzw*scale;
+        result.uneven+=detail*.20*relief;
+    }
     result.base=base*(1.+amount*variation);
     result.gradient*=amount;
     result.uneven*=amount;
@@ -157,7 +236,7 @@ Finish pigment(vec3 base){
 // Perturb only the lighting normal, leaving the geometry and shadow receiver
 // untouched. Transport the analytic local gradient along the interpolated
 // surface using screen derivatives of the spatial coordinates themselves.
-// No tangents, texture reads or new attributes are needed, even on the gun.
+// Reuse the sampled gradient without adding tangent or UV attributes.
 vec3 reliefNormal(vec3 geometric,vec3 gradient){
     vec3 px=dFdx(p),py=dFdy(p);
     vec3 rx=cross(py,geometric),ry=cross(geometric,px);
@@ -218,6 +297,7 @@ void main(){
     }
     vec3 geometric=normal;
     vec3 base=albedo*tint;
+    if(ground!=0)base=topsoil(base,normal);
     float uneven=0.;
     bool material=actor && surface>0 && surface<=7;
     if(material && (studio || paint)){
@@ -240,10 +320,10 @@ void main(){
         c+=base*vec3(1.,.78,.36)*rim*.84;
         c+=vec3(1.,.86,.53)*pow(rim,4.)*.10;
     } else {
-        if(paint && !actor){
+        if(paint && !actor && ground==0){
             float footprint=max(length(dFdx(p)),length(dFdy(p)));
             float fine=1.-smoothstep(.013,.045,footprint);
-            base*=1.+.134*(grain3(p*2.25)-.5)+.051*fine*(grain3(p*25.)-.5);
+            base*=1.+.134*(grain3(p*2.25)-.5)+(fine>0.?.051*fine*(grain3(p*25.)-.5):0.);
         }
         vec3 q=(p+geometric*(actor?.055:.22)).xzy/ambientExtent+vec3(.5,.5,0.);
         vec2 vis=visibility(q);

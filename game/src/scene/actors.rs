@@ -23,6 +23,7 @@ pub(super) struct Stride {
     feet: [PlantedFoot; 2],
     winding: bool,
     last_attack: f32,
+    bite: BiteMotion,
     s: State,
 }
 #[derive(Clone, Copy, Default)]
@@ -80,6 +81,7 @@ impl Stride {
             feet: [PlantedFoot::default(); 2],
             winding: false,
             last_attack: 0.,
+            bite: BiteMotion::default(),
             s: State {
                 form: z.form as f32,
                 phase: z.phase,
@@ -383,6 +385,59 @@ fn slipping(game: &Game, at: Vec3, yaw: Quat, amount: f32, height: f32, side: f3
     (yaw * tilt, at + Vec3::Y * lift)
 }
 
+// A wind-up direction is a pose hint. Only the actor's own contact event
+// can stop the leaves on a body, even if a LAN proxy still reports wind-up.
+#[derive(Clone, Copy, Default)]
+pub(super) struct BiteMotion {
+    preparation: Option<Vec3>,
+    contact: Option<Vec3>,
+    fresh_contact: bool,
+}
+
+impl BiteMotion {
+    pub(super) fn step(
+        &mut self,
+        events: &[Event],
+        actor: u64,
+        winding: bool,
+        recovering: bool,
+        focus: impl FnOnce() -> Option<Vec3>,
+    ) {
+        let hit = events
+            .iter()
+            .find(|e| e.kind == "bite" && e.actor == Some(actor));
+        self.fresh_contact = hit.is_some();
+        if let Some(hit) = hit {
+            self.contact = Some(hit.b);
+            self.preparation = None;
+        } else if winding {
+            self.contact = None;
+            // Keep the last direction if the enemy ducks away. The stem
+            // retracts along that path, with an empty snap on release.
+            self.preparation = focus().or(self.preparation);
+        } else if !recovering {
+            *self = Self::default();
+        }
+    }
+
+    fn apply(&self, state: &mut State, transform: Mat4) {
+        // A new hit may arrive before the LAN pose. The contact retained
+        // through cooldown only guides retraction, never a second lunge.
+        if self.fresh_contact && (state.windup > 0. || state.attack <= 0.) {
+            state.windup = 0.;
+            state.attack = 1.;
+        } else if state.windup > 0. {
+            // The LAN proxy can still carry recoil from the last swing.
+            state.attack = 0.;
+        }
+        state.bite_point = self
+            .contact
+            .or(self.preparation)
+            .map(|at| transform.inverse().transform_point3(at));
+        state.bite_missed = self.contact.is_none() && state.attack > 0.;
+    }
+}
+
 impl Scene {
     pub(super) fn local_body(
         &mut self,
@@ -419,6 +474,16 @@ impl Scene {
             tow_yaw: -weapon_state.tow_yaw,
             ..*weapon_state
         };
+        if game.hero.id == "dioneia" {
+            let swing = p.swing;
+            state.windup = if state.swing < 1. { state.swing } else { 0. };
+            state.attack = if state.swing >= 1. {
+                (1. - (swing.elapsed - swing.impact) * 4.).max(0.)
+            } else {
+                0.
+            };
+            self.motion.bite.apply(&mut state, transform);
+        }
         state.sway = Some(self.local_flex.step(
             game.scene_time(),
             dt,
@@ -453,9 +518,10 @@ impl Scene {
     // Solve each pose once. The same muzzle, shadow and lit body must
     // agree even while the character turns or changes equipment.
     pub(super) fn spear_out(&self, owner: u64, events: &[Event]) -> bool {
-        self.effects.props.tether_rendering(owner) || events.iter().any(|e| {
-            e.actor == Some(owner) && matches!(e.style.as_str(), "tether_wall" | "tether_pull")
-        })
+        self.effects.props.tether_rendering(owner)
+            || events.iter().any(|e| {
+                e.actor == Some(owner) && matches!(e.style.as_str(), "tether_wall" | "tether_pull")
+            })
     }
 
     pub(super) fn poses<'a>(
@@ -484,6 +550,19 @@ impl Scene {
                 .entry(z.id)
                 .or_insert_with(|| Stride::new(z, game.scene_time() - dt));
             track.sample(z, dt);
+            // A hidden interval can contain the end of one swing and the
+            // start of the next. Update contact before camera culling.
+            if z.kind == "dioneia" {
+                if z.hp <= 0. || z.death > 0. {
+                    track.bite = BiteMotion::default();
+                } else {
+                    track
+                        .bite
+                        .step(events, z.id, z.wind > 0., z.attack > 0., || {
+                            game.bot_bite_focus(z)
+                        });
+                }
+            }
             let (proj, d) = self.camera.project(z.center());
             let pad = z.d.height / d.max(0.1);
             let visible = d >= -z.d.radius
@@ -510,8 +589,8 @@ impl Scene {
             }
             self.require(&z.kind);
             let actor = &self.cast[&z.kind];
-            let spear = z.kind == "mergulhador"
-                && (z.tow_target.is_some() || self.spear_out(z.id, events));
+            let spear =
+                z.kind == "mergulhador" && (z.tow_target.is_some() || self.spear_out(z.id, events));
             let track = self.strides.get_mut(&z.id).unwrap();
             if z.frozen <= 0. && actor.model.flexible() {
                 track.s.sway = Some(track.flex.step(
@@ -524,6 +603,9 @@ impl Scene {
             }
             track.ground_feet(z, &actor.model);
             let mut state = track.s;
+            if game.is_human_id(z.id) {
+                state.attack_side = if z.melee_side { 1. } else { -1. };
+            }
             state.reduced_motion = reduced;
             state.surge = actor_surge(z, reduced);
             state.detached_harpoon = spear;
@@ -561,7 +643,6 @@ impl Scene {
                 state.hurt = state.hurt.max(0.55 * slip);
             }
             let time = track.anim_time;
-            let pose = actor.model.pose(time, &state);
             let dead = state.dead;
             let shrink = 1. - 0.98 * ((dead - 0.54) / 0.46).clamp(0., 1.).powi(2);
             let pos = z.pos - Vec3::Y * dead * dead * 0.33;
@@ -575,6 +656,10 @@ impl Scene {
             );
             let transform =
                 Mat4::from_scale_rotation_translation(Vec3::splat(shrink), orientation, pos);
+            if z.kind == "dioneia" && z.death <= 0. {
+                track.bite.apply(&mut state, transform);
+            }
+            let pose = actor.model.pose(time, &state);
             if pose.muzzle != Vec3::ZERO {
                 self.effects
                     .props
@@ -615,22 +700,37 @@ impl Scene {
             let a = ghost.pose;
             let rig = &self.cast["pitaya"];
             let stride = game.scene_time() * 10.;
-            let pose = rig.model.pose(game.scene_time(), &State {
-                movement: a.moving,
-                forward: a.moving,
-                gait: stride,
-                phase: stride,
-                ranged: true,
-                ..Default::default()
-            });
+            let pose = rig.model.pose(
+                game.scene_time(),
+                &State {
+                    movement: a.moving,
+                    forward: a.moving,
+                    gait: stride,
+                    phase: stride,
+                    ranged: true,
+                    ..Default::default()
+                },
+            );
             let size = Vec3::new(1., 1. - a.crouch * 0.17, 1.);
             let root = Mat4::from_scale_rotation_translation(
-                size, Quat::from_rotation_y(PI - a.yaw), a.pos,
+                size,
+                Quat::from_rotation_y(PI - a.yaw),
+                a.pos,
             );
             let fade = (1. - ghost.life / 0.16).clamp(0., 1.);
-            let tint = if ghost.friendly { Vec3::new(0.60, 0.91, 1.) } else { Vec3::ONE };
+            let tint = if ghost.friendly {
+                Vec3::new(0.60, 0.91, 1.)
+            } else {
+                Vec3::ONE
+            };
             self.solid.float("hitLight", 0.);
-            rig.draw_palette(&self.solid, root, &pose, tint, Vec3::new(0.32, 0.07, 0.22) * fade);
+            rig.draw_palette(
+                &self.solid,
+                root,
+                &pose,
+                tint,
+                Vec3::new(0.32, 0.07, 0.22) * fade,
+            );
         }
         for body in bodies.iter().filter(|b| b.visible) {
             let (tint, status) = body.palette(game.time);
@@ -679,6 +779,26 @@ impl Scene {
         }
     }
     fn moving_shadows(&self, bodies: &[Body], game: &Game, local: Option<&LocalBody>) {
+        self.project_shadows(|light| {
+            self.sentry.draw(
+                &self.depth,
+                game,
+                Some(light),
+                &self.cast,
+                &self.sentry_poses,
+            );
+            for b in bodies {
+                let transform = light * b.transform;
+                self.cast[&b.z.kind].draw_depth(&self.depth, "mvp", transform, &b.pose);
+            }
+            if let Some(body) = local {
+                let transform = light * body.transform;
+                self.cast[&game.hero.id].draw_depth(&self.depth, "mvp", transform, &body.pose);
+            }
+        });
+    }
+
+    pub(super) fn project_shadows(&self, draw: impl FnOnce(Mat4)) {
         let env = self.level.as_ref().unwrap();
         let g = &self.g;
         self.mobile_depth.begin();
@@ -692,21 +812,7 @@ impl Scene {
             g.polygon_offset(1.2, 1.3);
         }
         self.depth.bind();
-        self.sentry.draw(
-            &self.depth,
-            game,
-            Some(env.light_mat),
-            &self.cast,
-            &self.sentry_poses,
-        );
-        for b in bodies {
-            let transform = env.light_mat * b.transform;
-            self.cast[&b.z.kind].draw_depth(&self.depth, "mvp", transform, &b.pose);
-        }
-        if let Some(body) = local {
-            let transform = env.light_mat * body.transform;
-            self.cast[&game.hero.id].draw_depth(&self.depth, "mvp", transform, &body.pose);
-        }
+        draw(env.light_mat);
         for (i, (mesh, pose)) in env
             .meshes
             .iter()
@@ -728,6 +834,73 @@ impl Scene {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bite_contact_belongs_to_one_actor_and_one_swing() {
+        let event = Event {
+            kind: "bite".into(),
+            actor: Some(17),
+            b: Vec3::X * 2.,
+            ..Default::default()
+        };
+        let frame = std::slice::from_ref(&event);
+        let mut motion = BiteMotion::default();
+        motion.step(frame, 0, false, true, || None);
+        assert_eq!(motion.contact, None);
+        // The event can precede the updated wind-up clock on a LAN proxy.
+        motion.step(frame, 17, true, false, || Some(Vec3::Z));
+        let mut state = State {
+            windup: 0.9,
+            ..Default::default()
+        };
+        motion.apply(&mut state, Mat4::IDENTITY);
+        assert_eq!(state.bite_point, Some(event.b));
+        assert_eq!((state.windup, state.attack), (0., 1.));
+        // Retraction ends before the swing cooldown. Its last frames are idle.
+        for attack in [0.4, 0., 0.] {
+            motion.step(&[], 17, false, true, || None);
+            let mut retract = State {
+                attack,
+                ..Default::default()
+            };
+            motion.apply(&mut retract, Mat4::IDENTITY);
+            assert_eq!(retract.attack, attack);
+            assert_eq!(retract.bite_point, Some(event.b));
+        }
+
+        // No model poses while off camera. Even with residual kick through
+        // the next wind-up, a miss must not revive the old victim.
+        motion.step(&[], 17, true, true, || None);
+        state.windup = 0.3;
+        motion.apply(&mut state, Mat4::IDENTITY);
+        assert_eq!(state.attack, 0.);
+        motion.step(&[], 17, false, true, || Some(Vec3::Z));
+        state.windup = 0.;
+        state.attack = 1.;
+        motion.apply(&mut state, Mat4::IDENTITY);
+        assert_eq!(state.bite_point, None);
+        assert!(state.bite_missed);
+    }
+
+    #[test]
+    fn bite_miss_keeps_only_the_visual_retraction_path() {
+        let mut motion = BiteMotion::default();
+        let at = Vec3::new(2., 1., 0.7);
+        motion.step(&[], 17, true, false, || Some(at));
+        motion.step(&[], 17, true, false, || None);
+        motion.step(&[], 17, false, true, || panic!("retarget on miss"));
+        let mut state = State {
+            attack: 1.,
+            ..Default::default()
+        };
+        motion.apply(&mut state, Mat4::IDENTITY);
+        assert_eq!(state.bite_point, Some(at));
+        assert!(state.bite_missed);
+        motion.step(&[], 17, false, false, || None);
+        assert_eq!(motion.preparation, None);
+        assert_eq!(motion.contact, None);
+    }
+
     #[test]
     fn surto_usa_tempo_da_simulacao_e_respeita_estado_do_personagem() {
         let mut z = Enemy::default();

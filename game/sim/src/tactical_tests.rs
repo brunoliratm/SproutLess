@@ -334,6 +334,94 @@ fn visual_contact_does_not_see_behind_or_through_walls() {
 }
 
 #[test]
+fn low_cover_exposes_only_the_head_and_requires_a_clear_muzzle() {
+    let mut g = teams();
+    arena(&mut g, vec![]);
+    g.player.pos = Vec3::Z * 10.;
+    let observer = bot("cuspidor", false, Vec3::ZERO);
+    let foe = Target::Player;
+    assert!(g.sees(&observer, foe, 20.));
+    let aim = |g: &Game| g.team_firing_point(&observer, observer.pos, foe);
+    assert_eq!(aim(&g), Some(g.target_body(foe)));
+
+    g.world.obstacles.push(wall(0., 8., 2., 0.4, 0., 1.35));
+    assert!(!line_of_sight(
+        &g.world.obstacles,
+        Game::observer_eye(&observer),
+        g.target_body(foe)
+    ));
+    assert!(g.perceive(&observer, &[foe], 20.).has_visual);
+    assert_eq!(aim(&g), Some(g.eye()));
+
+    g.world.obstacles[0].h = 3.;
+    assert!(!g.sees(&observer, foe, 20.));
+    assert!(aim(&g).is_none());
+}
+
+#[test]
+fn low_cover_cones_hit_one_exposed_part_per_victim_for_humans() {
+    for kind in ["pimenta", "roqueiro"] {
+        let mut g = teams();
+        arena(&mut g, vec![wall(0., -8., 3., 0.4, 0., 1.35)]);
+        g.hero = data()
+            .plants
+            .iter()
+            .chain(&data().fighters)
+            .find(|h| h.id == kind)
+            .unwrap();
+        g.player.pos = Vec3::ZERO;
+        g.player.yaw = 0.;
+        g.player.pitch = 0.;
+        g.enemies.push(bot("marujo", false, Vec3::NEG_Z * 10.));
+        let hp = g.enemies[0].hp;
+        assert!(!g.between(g.eye(), g.enemies[0].center()));
+        g.shoot();
+        assert!(g.enemies[0].hp < hp, "{kind} missed an exposed target");
+        g.world.obstacles[0].h = 3.;
+        let hp = g.enemies[0].hp;
+        g.shoot();
+        assert_eq!(g.enemies[0].hp, hp);
+    }
+}
+
+#[test]
+fn low_cover_near_the_gunner_prompts_a_reachable_firing_position() {
+    let mut g = teams();
+    arena(&mut g, vec![wall(0., 2., 1.5, 0.4, 0., 1.48)]);
+    g.time = 10.;
+    g.player.pos = Vec3::Z * 10.;
+    let mut gunner = bot("cuspidor", false, Vec3::ZERO);
+    let foe = Target::Player;
+    gunner.awareness = g.perceive(&gunner, &[foe], 20.);
+    assert!(gunner.awareness.has_visual);
+    g.time = gunner.awareness.react_at;
+    assert!(g.team_firing_point(&gunner, gunner.pos, foe).is_none());
+    let (order, flank) = g
+        .combat_spacing(&gunner, &gunner.awareness, Some(foe))
+        .unwrap();
+    assert_eq!(order, Tactic::Flank);
+    assert!(g
+        .world
+        .walk_segment(gunner.pos, flank, gunner.d.radius, gunner.d.height));
+    assert!(g.team_firing_point(&gunner, flank, foe).is_some());
+}
+
+#[test]
+fn eye_contact_respects_both_bots_heights_and_elevation() {
+    let mut g = teams();
+    arena(&mut g, vec![wall(0., 8., 2., 0.4, 0., 1.43)]);
+    let mut observer = bot("marujo", false, Vec3::ZERO);
+    g.allies.push(bot("abacaxi", true, Vec3::Z * 10.));
+    assert!(g.sees(&observer, Target::Ally(0), 20.));
+    g.allies[0].d.height = 1.45;
+    assert!(!g.sees(&observer, Target::Ally(0), 20.));
+    g.allies[0].pos.y = 0.4;
+    assert!(g.sees(&observer, Target::Ally(0), 20.));
+    observer.d.height = 1.1;
+    assert!(!g.sees(&observer, Target::Ally(0), 20.));
+}
+
+#[test]
 fn hearing_estimates_old_location_and_expires_without_visual_tracking() {
     let mut g = training();
     arena(&mut g, vec![wall(0., 4., 6., 0.6, 0., 4.)]);
@@ -776,13 +864,10 @@ fn pitaya_breaks_pursuit_without_feeding_sound_or_aim() {
 }
 
 fn horde_lane(obstacles: Vec<Obstacle>) -> Game {
-    let mut g = Game::new(
-        Config {
-            mode: "colheita".into(),
-            ..Default::default()
-        },
-        19,
-    );
+    // Mobile training targets make tactical retreats, while the two wave
+    // modes deliberately keep their pressure even at low health.
+    let mut g = training();
+    g.mission.moving = true;
     arena(&mut g, obstacles);
     g.core.pos = Vec3::ZERO;
     g.time = 8.;
@@ -1116,7 +1201,7 @@ fn pressure_survival_attacks_at_low_health_and_bosses_never_flee() {
             continue;
         }
         for mode in if def.boss {
-            &["infinito", "defesa", "colheita"][..]
+            &["infinito", "defesa"][..]
         } else {
             &["infinito"][..]
         } {
@@ -1369,32 +1454,6 @@ fn bite_and_sound_land_once_on_contact_and_do_not_heal_through_protection() {
     }
     assert_eq!(g.player.hp, 92.);
     assert_eq!(g.enemies[0].shield, 32.);
-}
-
-#[test]
-fn harvest_deadline_is_enforced_in_tunnel() {
-    let mut g = Game::new(
-        Config {
-            mode: "colheita".into(),
-            plant: "dioneia".into(),
-            ..Default::default()
-        },
-        53,
-    );
-    g.player.pos = g.core.pos;
-    g.mission.carry = 1;
-    g.mission.delivered = 14;
-    g.mission.remaining = 0.06;
-    g.step(
-        0.1,
-        &Input {
-            power: true,
-            ..Default::default()
-        },
-    );
-    assert!(g.buried());
-    assert_eq!(g.mission.delivered, 14);
-    assert!(g.over.as_ref().is_some_and(|o| !o.won));
 }
 
 #[test]

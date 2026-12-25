@@ -295,14 +295,25 @@ function pineappleScales(m,cx,cy,cz,sx,sy,sz,skipFace=false,rows=8,count=14){`);
   change("foliage(b,p,[-.22,1.49,-.1],[.00,2.05,-.02]",
     "foliage(b,p,[-.29,1.45,-.138],[.00,2.05,-.02]");
 
-  // Bamboo: eyes and mouth follow the shoot, and its crown has a softer node.
-  change(`      organicFace(m,p,yy+.04,z+r*.96,.23,.065,.09,'sleepy',xx);
+  // Capture the actual internode before the node rings are added. A face
+  // projected on a separate round cheek would stick out in profile.
+  change('const n=Math.round(height/.31), base=.17;', 'const n=Math.round(height/.31), base=.17; let faceSurface;');
+  change("rod(m,a,b,r*(1-t*.25),i%2===0?p.body:'#a7cc60','skin',r*(1-u*.25));",
+    `rod(m,a,b,r*(1-t*.25),i%2===0?p.body:'#a7cc60','skin',r*(1-u*.25));
+      if(main && y0<=height-.43 && y1>height-.43) faceSurface=plantSurface(m,z+r*.8);`);
+  change(`      ball(m,xx,yy,z+r*.27,r*.97,.22,r*.81,p.body,'skin');
+      organicFace(m,p,yy+.04,z+r*.96,.23,.065,.09,'sleepy',xx);
       mouth(m,p,xx,yy-.117,z+r*.985,.066);`,
-    `      const fit=plantSurface(m,z+r*.96);
-      organicFace(m,p,yy+.04,z+r*.96,.198,.059,.09,'sleepy',xx,0,false,fit);
-      mouth(m,p,xx,yy-.117,z+r*.985,.066,'thoughtful',fit);`);
+    `      organicFace(m,p,yy+.017,z+r*.80,.146,.046,.077,'sleepy',xx,0,false,faceSurface);
+      mouth(m,p,xx,yy-.070,z+r*.80,.048,'thoughtful',faceSurface);`);
   change("ball(m,...a,r*(1-t*.25)*1.12,.034,r*(1-t*.25)*1.12,p.dark,'skin');\n      ball(m,...a,r*(1-t*.25)*1.15,.017,r*(1-t*.25)*1.15,p.light,'skin');",
     "ball(m,...a,r*(1-t*.25)*1.075,.027,r*(1-t*.25)*1.075,p.dark,'skin');\n      ball(m,...a,r*(1-t*.25)*1.095,.012,r*(1-t*.25)*1.095,p.light,'skin');");
+
+  // Angle the end cap with the last internode. A level cap cuts through
+  // the outer wall where a young stalk leans away from the centre.
+  change("ball(m,x+bend,height,z,r*.77,.04,r*.77,p.dark,'skin');",
+    `const tip=quat(0,0,-Math.atan2(bend*(2-1/n),height-base));
+    ball(m,x+bend,height,z,r*.764,.030,r*.764,p.dark,'skin',tip);`);
 
   // The dark bore sits behind the lip and overlaps the tube's wall.
   change("ball(m,.51,.81,.479,.077,.077,.014,p.dark,'skin');",
@@ -317,7 +328,7 @@ function pineappleScales(m,cx,cy,cz,sx,sy,sz,skipFace=false,rows=8,count=14){`);
   mouth(m,p,0,.774,.557,.145,'smile',fit);
   for(const s of [-1,1]) ball(m,s*.34,.88,fit(s*.34,.88)+.003,.055,.029,.013,'#e6a16a','skin',quat(0,s*.34));`);
   change("  stripFruit(m,.63,.48,.34,.26,.25,.24,'#87ba5b','#3c8a54',6,.01);",
-    "  growth(m,[[.35,.22,.07],[.48,.30,.18],[.60,.43,.30]],[.085,.067,.075],p.leaf,'skin',.04,true);\n  stripFruit(m,.63,.48,.34,.26,.25,.24,'#87ba5b','#3c8a54',6,.01);");
+    "  growth(m,[[.27,.318,.07],[.48,.30,.18],[.60,.43,.30]],[.085,.067,.075],p.leaf,'skin',.04,true);\n  stripFruit(m,.63,.48,.34,.26,.25,.24,'#87ba5b','#3c8a54',6,.01);");
 
   // Tip, raised midrib and freckles must share a blade when it bends.
   change("      leaf(b,[x*.13,cy+y*.13,-.05],[x*.67,cy+y*.67,.02],",
@@ -475,8 +486,29 @@ function mint(m,p) {
   organicFace(m,p,1.26,.432,.34,.094,.106,'confident',0,0,false,fit);
   mouth(m,p,0,1.062,.454,.105,'slant',fit);`);
 
-  change("leaf(m,[s*.64,.43,.35],[s*.75,.51,.64],.07,'#d5e992',.09,.4,[0,1,0]);",
-    "leaf(m,[s*.56,.335,.125],[s*.75,.51,.64],.07,'#d5e992',.09,.4,[0,1,0]);");
+  // Mirror the paired pulp blades on the cactus, pivoting at the stem
+  // rather than on the loose scales of the fruit.
+  change(`    leaf(m,[s*.36,.32,.11],[s*.72,.55,.48],.13,'#65a65b',.13,.38,[0,1,0]);
+    leaf(m,[s*.64,.43,.35],[s*.75,.51,.64],.07,'#d5e992',.09,.4,[0,1,0]);`,
+    `    const shoulder=[s*.292,.79,.135],wrist=[s*.624,.775,.496];
+    anchored(m,s<0?'claw-a':'claw-b',shoulder,[s*.634,1.018,.899],b=>{
+      growth(b,[shoulder,[s*.49,.696,.197],[s*.582,.675,.317],wrist],
+        [.078,.067,.058,.065],'#407854','skin',.12,true);
+      growth(b,[wrist,[s*.64,.819,.562],[s*.646,.875,.623],[s*.645,.903,.665]],
+        [.054,.121,.118,.069],'#d93586','skin',.09,true);
+      for(const a of [-1,1]){
+        leaf(b,wrist,[s*.643+a*.115,.855,.606],.055,'#91bf4c',.05,.18,[a,0,-.6],'skin',true);
+        const blade=[[s*.643+a*.041,.868,.607],[s*.651+a*.064,.923,.699],
+          [s*.646+a*.082,.977,.794],[s*.62+a*.098,1.049,.895]];
+        growth(b,blade,[.041,.056,.036,.001],'#cd3b78','skin',.018,true);
+        growth(b,blade.map(([x,y,z],i)=>[x,y+.017*(1-i*.21),z+.011]),
+          [.026,.048,.032,.001],'#ffe7d8','skin',0,true);
+        for(let i=0;i<3;i++){
+          const t=i/3;
+          ball(b,s*.65+a*(.066+t*.019),.982+.036*t,.69+.114*t,.009,.008,.013,'#50283b','skin');
+        }
+      }
+    });`);
 
   // Onion: retain the ribbed skin without a separate cap across its shoulders.
   change("  ball(m,0,1.09,-.005,.36,.30,.30,p.body,'skin');",
@@ -578,10 +610,11 @@ function mint(m,p) {
         // The inward blades of the short shoots face the open side of
         // the neighbouring tall shoot instead of its internodes.
         const inwardLeft=x<-.3&&j===1, inwardRight=height<1.3&&j===4;
-        const reach=inwardLeft||inwardRight?.30:.42;
-        const depth=inwardLeft?-.165:inwardRight?.23:.30*Math.cos(a);
-        const tip=height<1.3&&j===3
-          ?[x+bend-.10,height+.22,z-.235]
+        const reach=inwardLeft?.30:.42, depth=inwardLeft?-.165:.30*Math.cos(a);
+        // The short front shoot fans out in Surge. Let its inner leaf
+        // droop below the face even at the widest point of its sway.
+        const tip=inwardRight ? [x+bend-.186,height+.053,z+.126]
+          :height<1.3&&j===3 ? [x+bend-.10,height+.22,z-.235]
           :[x+bend+reach*Math.sin(a),height+.20+.09*Math.cos(j),z+depth];
         foliage(b,p,crown,tip,.09,.03,j%2?p.dark:p.light,[0,1,0]);
       }
