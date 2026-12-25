@@ -33,9 +33,13 @@ let wasm_bindgen = (function(exports) {
          * @param {boolean} down
          * @param {number} x
          * @param {number} y
+         * @param {number} clicks
          */
-        button(button, down, x, y) {
-            wasm.sproutless_button(this.__wbg_ptr, button, down, x, y);
+        button(button, down, x, y, clicks) {
+            wasm.sproutless_button(this.__wbg_ptr, button, down, x, y, clicks);
+        }
+        clip_blocked() {
+            wasm.sproutless_clip_blocked(this.__wbg_ptr);
         }
         /**
          * @returns {boolean}
@@ -334,6 +338,12 @@ let wasm_bindgen = (function(exports) {
                 const ret = arg0.createVertexArray();
                 return isLikeNone(ret) ? 0 : addToExternrefTable0(ret);
             },
+            __wbg_cullFace_208151a46885a1fa: function(arg0, arg1) {
+                arg0.cullFace(arg1 >>> 0);
+            },
+            __wbg_cullFace_9eaca57652d7ed37: function(arg0, arg1) {
+                arg0.cullFace(arg1 >>> 0);
+            },
             __wbg_deleteBuffer_673584ba5a55669d: function(arg0, arg1) {
                 arg0.deleteBuffer(arg1);
             },
@@ -573,7 +583,7 @@ let wasm_bindgen = (function(exports) {
                 const ret = new Array();
                 return ret;
             },
-            __wbg_now_a45076f870e9b42e: function() {
+            __wbg_now_a1720cd66fc1406b: function() {
                 const ret = performance.now();
                 return ret;
             },
@@ -591,7 +601,7 @@ let wasm_bindgen = (function(exports) {
                 const ret = arg0.push(arg1);
                 return ret;
             },
-            __wbg_random_7ca2c9e9e8641ade: function() {
+            __wbg_random_502062fd5baca969: function() {
                 const ret = Math.random();
                 return ret;
             },
@@ -619,6 +629,9 @@ let wasm_bindgen = (function(exports) {
             __wbg_size_772812b17f38f9bf: function(arg0) {
                 const ret = arg0.size;
                 return ret;
+            },
+            __wbg_sproutModeClip_388e48440b67f62b: function(arg0, arg1, arg2, arg3, arg4, arg5, arg6) {
+                sproutModeClip(getStringFromWasm0(arg0, arg1), arg2, arg3, arg4, arg5, arg6 !== 0);
             },
             __wbg_static_accessor_GLOBAL_THIS_003ee833af9699fc: function() {
                 const ret = typeof globalThis === 'undefined' ? undefined : globalThis;

@@ -317,11 +317,6 @@ const data = {
       "goal": "Sobreviva às ondas"
     },
     {
-      "id": "colheita",
-      "name": "Colheita dourada",
-      "goal": "Entregue 15 sementes"
-    },
-    {
       "id": "escolta",
       "name": "Escolta",
       "goal": "Dispute o carrinho"
@@ -334,7 +329,7 @@ const data = {
     {
       "id": "equipes",
       "name": "Batalha",
-      "goal": "Marque 25 eliminações"
+      "goal": "Marque 40 eliminações"
     },
     {
       "id": "dominio",

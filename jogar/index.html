@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#081f20">
   <title>Sproutless — Prévia para navegador</title>
-  <meta name="description" content="Prévia de Sproutless para navegador de computador.">
+  <meta name="description" content="Prévia solo de Sproutless para navegador de computador.">
   <link rel="icon" href="dados/icone.png">
   <style>
     @font-face{font-family:Lilita;src:url(dados/lilita-one.ttf)}
@@ -16,6 +16,7 @@
     body{background:#061619;color:#fff8db;font:700 17px Nunito,system-ui,sans-serif;user-select:none}
     main{position:relative;display:grid;place-items:center}
     canvas{display:block;width:100%;height:100%;max-width:260vh;max-height:85vw;outline:0;touch-action:none}
+    #mode-video{position:fixed;pointer-events:none;object-fit:fill}
     .layer{position:absolute;inset:0;display:grid;justify-items:center;align-content:center;text-align:center;padding:1rem}
     #splash{isolation:isolate;background:#123d32 url(dados/vila.png) center/cover}
     #splash:before{content:'';position:absolute;inset:0;z-index:-1;background:linear-gradient(165deg,#13332f69,#081e23c4 76%),radial-gradient(ellipse at center,transparent,#03171c8c);backdrop-filter:blur(3px)}
@@ -26,7 +27,8 @@
     #edition{margin:0 0 8px;padding:6px 14px 7px;border:1px solid #b0e67f;border-radius:3px;background:#0b3029;color:#d4faa9;font-size:clamp(13px,2.5vh,16px);line-height:1.2;letter-spacing:.02em;text-shadow:none}
     #catalogue{margin:0;color:#fff8db;font-size:clamp(14px,2.7vh,20px);line-height:1.35}
     #full{font-size:clamp(13px,2.35vh,17px);max-width:min(95%,34em);margin:7px 0 clamp(12px,3vh,26px);color:#e2f2e9;line-height:1.35;text-wrap:balance}
-    #splash.game #catalogue,#splash.game #full{display:none}
+    #controls{font-size:clamp(13px,2.35vh,17px);margin:4px 0 0}
+    #splash.game #catalogue,#splash.game #controls,#splash.game #full{display:none}
     h1{font:400 clamp(21px,3.4vh,33px) Lilita,system-ui;color:#fffbe8;text-shadow:0 2px 2px #061619;margin:0}
     #meter{margin-top:14px;width:min(390px,68vw);height:14px;padding:3px;background:#061e1c;transform:skew(-10deg);box-shadow:0 1px #bad89d4d}
     #bar{background:linear-gradient(90deg,#78ce3e,#ccf873);width:100%;height:100%;transform-origin:left;transform:scaleX(0);transition:transform .18s ease-out}
@@ -53,11 +55,13 @@
       <svg aria-hidden="true" viewBox="0 0 20 26"><rect x="1.5" y="1.5" width="17" height="23" rx="8" stroke="currentColor" fill="none" stroke-width="2"/><path d="M9 3a6 6 0 0 0-6 6v2h6z"/></svg>
       <span id="fire">Esquerdo para atirar</span>
     </div>
-    <div class="layer" id="splash" role="region" aria-label="Carregamento da prévia" aria-describedby="catalogue full">
+    <video id="mode-video" muted loop playsinline preload="none" aria-hidden="true" hidden></video>
+    <div class="layer" id="splash" role="region" aria-label="Carregamento da prévia" aria-describedby="catalogue controls full">
       <img id="title" src="dados/titulo.png" alt="Sproutless">
-      <p id="edition">Prévia limitada</p>
+      <p id="edition"><span id="scope">Prévia limitada · Solo</span> · <span id="version">1.5.9</span></p>
       <p id="catalogue">12 personagens · 3 modos · 2 mapas</p>
-      <p id="full" data-full="30,7,12">Para a melhor experiência, jogue a versão completa no PC. São 30 personagens, 7 modos e 12 mapas, com partidas em rede local.</p>
+      <p id="controls">WASD para andar · Clique esquerdo para atirar · P para pausar</p>
+      <p id="full" data-full="30,6,12">A versão completa no PC tem 30 personagens, 6 modos e 12 mapas. Na rede local, até 4 pessoas jogam nos modos de equipe e 2 em Guardiões.</p>
       <h1 id="status" role="status">Abrindo a prévia</h1>
       <div id="meter" role="progressbar" aria-label="Carregamento" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div id="bar"></div></div>
       <p id="detail"></p>
@@ -77,10 +81,11 @@
       const text = {
         'pt-BR': {
           title:'Sproutless — Prévia para navegador',
-          description:'Prévia de Sproutless para navegador de computador.',
+          description:'Prévia solo de Sproutless para navegador de computador.',
           canvas:'Sproutless, prévia para navegador. Use o mouse e o teclado para jogar.',
-          splash:'Carregamento da prévia', edition:'Prévia limitada',
-          full:`Para a melhor experiência, jogue a versão completa no PC. São ${cast} personagens, ${modes} modos e ${maps} mapas, com partidas em rede local.`,
+          splash:'Carregamento da prévia', edition:'Prévia limitada · Solo',
+          controls:'WASD para andar · Clique esquerdo para atirar · P para pausar',
+          full:`A versão completa no PC tem ${cast} personagens, ${modes} modos e ${maps} mapas. Na rede local, até 4 pessoas jogam nos modos de equipe e 2 em Guardiões.`,
           catalogue:`${counts[0]} personagens · ${counts[1]} modos · ${counts[2]} mapas`,
           meter:'Carregamento', dragAim:'Arraste com o direito para mirar', fire:'Esquerdo para atirar',
           play:'Jogar prévia', retry:'Tentar novamente', opening:'Abrindo a prévia', loading:'Carregando a partida',
@@ -97,10 +102,11 @@
         },
         en: {
           title:'Sproutless — Browser preview',
-          description:'Sproutless preview for desktop browsers.',
+          description:'Solo Sproutless preview for desktop browsers.',
           canvas:'Sproutless, browser preview. Use the mouse and keyboard to play.',
-          splash:'Loading the preview', edition:'Limited preview',
-          full:`For the best experience, play the full game on PC with ${cast} characters, ${modes} modes, ${maps} maps and local multiplayer.`,
+          splash:'Loading the preview', edition:'Limited preview · Solo',
+          controls:'WASD to move · Left-click to fire · P to pause',
+          full:`The full game on PC has ${cast} characters, ${modes} modes and ${maps} maps. Local network matches support up to 4 players in team modes and 2 in Guardians.`,
           catalogue:`${counts[0]} characters · ${counts[1]} modes · ${counts[2]} maps`,
           meter:'Loading', dragAim:'Right-drag to aim', fire:'Left-click to fire',
           play:'Play preview', retry:'Try again', opening:'Opening the preview', loading:'Loading the match',
@@ -117,10 +123,11 @@
         },
         es: {
           title:'Sproutless — Vista previa para navegador',
-          description:'Vista previa de Sproutless para navegadores de escritorio.',
+          description:'Vista previa de Sproutless para un jugador en navegadores de escritorio.',
           canvas:'Sproutless, vista previa para navegador. Usa el ratón y el teclado para jugar.',
-          splash:'Cargando la vista previa', edition:'Vista previa limitada',
-          full:`Para disfrutar de la mejor experiencia, juega a la versión completa para PC con ${cast} personajes, ${modes} modos, ${maps} mapas y multijugador en red local.`,
+          splash:'Cargando la vista previa', edition:'Vista previa limitada · Un jugador',
+          controls:'WASD para moverte · Clic izquierdo para disparar · P para pausar',
+          full:`La versión completa para PC incluye ${cast} personajes, ${modes} modos y ${maps} mapas. En red local pueden jugar hasta 4 personas en los modos de equipo y 2 en Guardianes.`,
           catalogue:`${counts[0]} personajes · ${counts[1]} modos · ${counts[2]} mapas`,
           meter:'Cargando', dragAim:'Arrastra con el botón derecho para apuntar', fire:'Izquierdo para disparar',
           play:'Jugar vista previa', retry:'Intentar de nuevo', opening:'Abriendo la vista previa', loading:'Cargando la partida',
@@ -168,7 +175,7 @@
         attr($('game'),'aria-label',tr('canvas'));
         attr($('splash'),'aria-label',tr('splash'));
         attr($('meter'),'aria-label',tr('meter'));
-        for(const [id,key] of [['edition','edition'],['catalogue','catalogue'],['full','full'],['drag-aim','dragAim'],['fire','fire'],['retry','retry']]) {
+        for(const [id,key] of [['scope','edition'],['catalogue','catalogue'],['controls','controls'],['full','full'],['drag-aim','dragAim'],['fire','fire'],['retry','retry']]) {
           put($(id),tr(key));
         }
         renderStatus();
@@ -217,7 +224,7 @@
       globalThis.sproutUI.error('files');
     }
   </script>
-  <script src="dados/motor.js" onerror="missingFiles()"></script>
-  <script src="dados/jogo.js" onerror="missingFiles()"></script>
+  <script src="dados/motor.js?v=2d81f6121f80" onerror="missingFiles()"></script>
+  <script src="dados/jogo.js?v=4d657f05e62b" onerror="missingFiles()"></script>
 </body>
 </html>

@@ -142,7 +142,7 @@ h1 img{display:block;height:auto;width:clamp(398px,40vw,750px);transform:rotate(
 .teams button[aria-pressed=false]:hover:before{background:#d9d7c2}
 .portraits{display:grid;gap:10px;grid-template-columns:repeat(6,1fr);min-height:0;padding:0 5px;width:min(100%,617px)}
 .portraits button{position:relative;aspect-ratio:1/1;border-radius:7px;transform:skew(-5deg);border:2px solid #0d30282b;overflow:hidden;background:linear-gradient(145deg,var(--light),var(--accent));transition:transform .19s var(--pop)}
-.portraits.ready button:before{content:"";position:absolute;width:118%;height:118%;background:url(assets/atlas.png?v=9b102f8e17) var(--cx) var(--cy)/var(--w) var(--h) no-repeat;transform:skew(5deg);left:-9%;top:-5%}
+.portraits.ready button:before{content:"";position:absolute;width:118%;height:118%;background:url(assets/atlas.png) var(--cx) var(--cy)/var(--w) var(--h) no-repeat;transform:skew(5deg);left:-9%;top:-5%}
 .portraits button[aria-pressed=true]{background:var(--gold);border:3px solid var(--ink);box-shadow:0 4px var(--ink);transform:skew(-5deg) translateY(-4px)}
 .portraits button:hover{border-color:var(--ink);transform:translateY(-4px) skew(-5deg)}
 .stage{isolation:isolate;position:relative;grid-column:2;grid-row:1;display:grid;place-items:center;align-self:stretch;min-height:490px}

@@ -1,4 +1,4 @@
-// Recorte local do almanaque e das regras da versão 1.5.8.
+// Recorte local do almanaque e das regras da versão 1.5.9.
 const details = {
   abacaxi: {"category":"Ataque","frame":[5,6,128,128]},
   pimenta: {"category":"Ataque","frame":[141,6,128,128]},
@@ -32,12 +32,11 @@ const details = {
   ninja: {"category":"Ataque","frame":[1909,142,128,128]}
 };
 const rules = {
-  defesa: "Plante reforços nos vasos e aguente 20 ondas. A cada cinco, um chefe vem atrás do broto.",
+  defesa: "Defenda o broto por 20 ondas, sozinho, em dupla na rede local ou com um bot. Enfrente um chefe a cada cinco ondas.",
   infinito: "Uma vida e nenhum limite de ondas. A cada três, um chefe entra na arena.",
-  colheita: "Derrube zumbis, recolha as sementes e defenda cada cesto cheio. Você tem três minutos para completar os três.",
   escolta: "Uma rodada para atacar, outra para defender. Leve a carga mais longe que os rivais ou faça a entrega em menos tempo.",
   treino: "Acerte alvos parados ou em movimento. Teste as habilidades e o Surto com vida e munição infinitas.",
-  equipes: "Quatro contra quatro. A primeira equipe a chegar à meta vence. Se os quatro minutos acabarem, ganha quem estiver na frente.",
+  equipes: "Escolha seu personagem e entre no 4 contra 4. Vence a equipe que fizer 40 eliminações ou liderar após cinco minutos.",
   dominio: "Cada bandeira da sua equipe vale um ponto por segundo. Divida o time entre os três pontos e chegue a 150 primeiro."
 };
 
@@ -290,7 +289,7 @@ get('.stage .next').onclick=()=>showHero(current+1);
 const shots={
   defesa:'Guardioes/Onda-3',escolta:'Escolta/Escolta-disputa',equipes:'Combate/Boris-Investida',
   dominio:'Mapas/Vistas/ruinas-equipes',infinito:'Mapas/Vistas/fungos-rua',
-  colheita:'Mapas/Vistas/fazenda-rua',treino:'Habilidades/Dr-Ponto'
+  treino:'Habilidades/Dr-Ponto'
 };
 const modes=Object.keys(shots).map(id=>data.modes.find(m=>m.id===id));
 const still=get('#mode-fallback'), pauseModes=get('#toggle-modes');
