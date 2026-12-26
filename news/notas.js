@@ -8,15 +8,20 @@
         "title": "Pipô vira sentinela e Iara controla a correnteza",
         "summary": "Firme o Pipô no chão para disparar sem pausa ou junte os rivais no redemoinho da Iara.",
         "added": [
-          "Com Pipô, aperte Q para criar raízes por até 7 s. Mire em terceira pessoa e atire sem pausa. Enquanto estiver fixo, você recebe 15% a mais de dano. O Surto dispara a explosão de pipoca.",
+          "Pipô trocou a explosão do Q pelo modo sentinela. Firme as raízes e mire em terceira pessoa por até 7 s. Você dispara sem pausas e recebe 15% a mais de dano. A pipoca explode 0,75 s depois de ativar o Surto.",
           "Segure o botão direito para erguer o escudo de Iara ou Bóris, se proteger sob a terra com Dina ou manter a raiz de cura da Menta ligada a um aliado.",
-          "Depois de cair, acompanhe um aliado até voltar à partida."
+          "Depois de cair, acompanhe um aliado até voltar à partida.",
+          "Cinco Surtos ganharam efeitos automáticos. Naná dispara espinhos extras, Cauê devolve impactos frontais com a casca fechada, Fusco espalha estilhaços, Fumaça solta vapor e Kuro projeta um corte de sombra."
         ],
         "changed": [
-          "Os comandos padrão agora são Q para a habilidade, E para o impulso e C para o Surto. O atalho F foi removido.",
-          "O Q da Iara puxa inimigos para o centro do redemoinho. O da Menta planta um jardim de cura. Silvo mantém a flecha carregada até você soltar o botão.",
-          "Os espinhos da Naná seguem a inclinação da mira e deixam ácido. O buquê da Vanda chega mais longe.",
-          "Os barris do Fusco avisam pelo pavio. O raio do disparo é de 2,6 m e o do Q, de 3,8 m."
+          "Q ativa a habilidade, E dá impulso e C ativa o Surto com um toque. A ação do F saiu do jogo.",
+          "Iara trocou a folha no Q por um redemoinho. Mire no chão a até 8 m para reunir os rivais, causar 30 de dano e aplicar lentidão por 1,2 s. A folha passou para o botão direito.",
+          "Menta sempre planta o jardim com Q, mesmo quando há um aliado ferido. Segure o botão direito para curar pela raiz.",
+          "Lira causa dano e lentidão num raio de 3 m assim que o broto nasce. Use Q de novo em até 3,5 s para ligar os brotos com pulsos de gelo.",
+          "Naná lança os sete espinhos na inclinação da mira, em um leque mais fechado. O ácido causa 24 de dano em 3 s. Outro acerto renova a duração sem acumular o dano.",
+          "Vanda lança os botões mais longe pela rota. Cada um pode curar um aliado a até 2,4 m. Os que sobram florescem e curam em área.",
+          "Silvo segura a flecha na força máxima até você soltar o botão de ataque. O rastro de lodo do Gosmo deixa os adversários mais lentos.",
+          "Fusco avisa pelo pavio e pelas faíscas. Os círculos vermelhos saíram e as cargas menores agora caem mais perto do barril."
         ],
         "fixed": [
           "A mira do Pipô fica centralizada enquanto ele gira. Passar a mira por uma quina distante deixou de aproximar a câmera.",
@@ -27,15 +32,20 @@
         "title": "Pipô digs in and Iara turns the tide",
         "summary": "Root Pipô in place for sustained fire or pull a group of rivals into Iara’s vortex.",
         "added": [
-          "Press Q as Pipô to take root for up to 7 seconds. Aim in third person and fire without pausing. You take 15% more damage while rooted. Surge triggers a popcorn blast.",
+          "Pipô’s Q now turns him into a sentry for up to 7 s. Aim in third person and fire continuously while rooted. You take 15% more damage. The popcorn blast moved to Surge and goes off after 0.75 s.",
           "Hold right-click to raise a shield as Iara or Bóris, dig underground as Dina, or keep Menta’s healing root attached to an ally.",
-          "When you fall, follow a teammate until you respawn."
+          "When you fall, follow a teammate until you respawn.",
+          "Five Surges gain automatic effects. Naná fires extra thorns, Cauê reflects frontal hits with his shell closed, Fusco scatters shrapnel, Fumaça vents steam and Kuro sends out a shadow slash."
         ],
         "changed": [
-          "The default controls are Q for your ability, E to dash and C for Surge. The F action has been removed.",
-          "Iara’s Q pulls enemies into a vortex. Menta’s Q plants a healing garden. Silvo holds a fully drawn arrow until you release the button.",
-          "Naná’s thorns follow your aim up and down and leave acid on impact. Vanda’s bouquet reaches farther.",
-          "Watch the fuse on Fusco’s barrels. Primary shots have a 2.6 m blast radius and the Q barrel has a 3.8 m radius."
+          "Q uses your ability, E dashes and one press of C activates Surge. The F action has been removed.",
+          "Iara swapped her Q shield for a vortex. Aim at the ground up to 8 m away to pull rivals together, deal 30 damage and slow them for 1.2 s. Hold right-click to raise the leaf.",
+          "Menta always plants a healing garden with Q, even near an injured ally. Hold right-click to heal through the root.",
+          "Lira damages and slows enemies within 3 m as soon as the sprout appears. Press Q again within 3.5 s to link sprouts with pulses of ice.",
+          "Naná fires seven thorns in a tighter fan that follows your aim up or down. Acid deals 24 damage over 3 s. Further hits refresh the duration without stacking damage.",
+          "Vanda sends flower buds farther down the lane. Each bud can heal an ally within 2.4 m. Leftover buds bloom and heal nearby teammates.",
+          "Silvo holds a fully drawn arrow until you release the attack button. Gosmo’s slime trail slows enemies who cross it.",
+          "Fusco’s barrels now warn you with a burning fuse and sparks. The red circles are gone and smaller charges land closer to the barrel."
         ],
         "fixed": [
           "Pipô’s crosshair stays centered as you turn. Aiming past distant corners no longer pulls the camera forward.",
@@ -46,22 +56,37 @@
         "title": "Pipô echa raíces e Iara controla la corriente",
         "summary": "Fija a Pipô en el suelo para disparar sin pausa o reúne a tus rivales en el remolino de Iara.",
         "added": [
-          "Pulsa Q con Pipô para echar raíces hasta 7 s. Apunta en tercera persona y dispara sin pausa. Mientras estés inmóvil, recibes un 15 % más de daño. El Impulso supremo provoca una explosión de palomitas.",
+          "La Q de Pipô lo convierte en centinela hasta 7 s. Apunta en tercera persona y dispara sin pausas. Recibes un 15 % más de daño. Las palomitas ahora explotan 0,75 s después de activar el Impulso supremo.",
           "Mantén pulsado el botón derecho para levantar el escudo de Iara o Bóris, esconderte bajo tierra con Dina o mantener la raíz de Menta conectada a un aliado para curarlo.",
-          "Si caes, sigue a un compañero hasta que reaparezcas."
+          "Si caes, sigue a un compañero hasta que reaparezcas.",
+          "Cinco Impulsos supremos ganan efectos automáticos. Naná dispara espinas extra, Cauê devuelve impactos frontales con la cáscara cerrada, Fusco dispersa metralla, Fumaça suelta vapor y Kuro lanza un corte de sombra."
         ],
         "changed": [
-          "Los controles predeterminados son Q para la habilidad, E para esquivar y C para el Impulso supremo. Se eliminó la acción de la tecla F.",
-          "La Q de Iara atrae a los enemigos al centro del remolino. La de Menta planta un jardín de curación. Silvo mantiene la flecha cargada hasta que sueltas el botón.",
-          "Las espinas de Naná siguen la inclinación de la mira y dejan ácido. El ramo de Vanda llega más lejos.",
-          "Fíjate en la mecha de los barriles de Fusco. El radio de explosión es de 2,6 m en el disparo principal y de 3,8 m en la Q."
+          "Q usa la habilidad, E permite esquivar y C activa el Impulso supremo con un toque. Se eliminó la acción de F.",
+          "Iara cambia el escudo de la Q por un remolino. Apunta al suelo a un máximo de 8 m para reunir a los rivales, infligir 30 de daño y ralentizarlos durante 1,2 s. Mantén el botón derecho para alzar la hoja.",
+          "Menta siempre planta el jardín de curación con Q, incluso cerca de un aliado herido. Mantén el botón derecho para curar a través de la raíz.",
+          "Lira daña y ralentiza a los rivales a 3 m al plantar el brote. Vuelve a pulsar Q en 3,5 s para conectar los brotes con pulsos de hielo.",
+          "Naná lanza siete espinas en un abanico más estrecho que sigue la inclinación de la mira. El ácido inflige 24 de daño en 3 s. Otro impacto renueva la duración sin acumular daño.",
+          "Vanda lanza los capullos más lejos. Cada uno puede curar a un aliado a 2,4 m. Los que sobran florecen y curan en área.",
+          "Silvo mantiene la flecha a máxima potencia hasta que sueltas el botón de ataque. El rastro de lodo de Gosmo ralentiza a los enemigos.",
+          "La mecha y las chispas avisan de la explosión de los barriles de Fusco. Desaparecen los círculos rojos y las cargas pequeñas caen más cerca del barril."
         ],
         "fixed": [
           "La mira de Pipô se mantiene centrada al girar. Apuntar a una esquina lejana ya no acerca la cámara.",
           "La embestida de Bóris aparta a los rivales. Los brazos y las armas acompañan mejor el movimiento de cada personaje."
         ]
       },
-      "art": "sentry"
+      "art": "sentry",
+      "balance": [
+        [8, 14, "m", "Naná · Alcance da coroa", "Naná · Crown range", "Naná · Alcance de la corona"],
+        [0.76, 2.4, "m", "Vanda · Alcance de cura do botão", "Vanda · Bud healing range", "Vanda · Alcance de curación del capullo"],
+        [2.6, 3.8, "m", "Vanda · Raio da floração", "Vanda · Bloom radius", "Vanda · Radio de floración"],
+        [18, 14, "s", "Iara · Recarga do Q", "Iara · Q cooldown", "Iara · Recarga de la Q"],
+        [4.2, 2.6, "m", "Fusco · Raio do tiro principal", "Fusco · Primary blast radius", "Fusco · Radio del disparo principal"],
+        [6, 3.8, "m", "Fusco · Raio do Q do jogador", "Fusco · Player Q blast radius", "Fusco · Radio de la Q del jugador"],
+        [5, 3.8, "m", "Fusco · Raio do Q do bot", "Fusco · Bot Q blast radius", "Fusco · Radio de la Q del bot"],
+        [2.15, 1.55, "m", "Fusco · Raio de cada carga", "Fusco · Blast radius per charge", "Fusco · Radio de cada carga"]
+      ]
     },
     {
       "version": "1.5.9",
@@ -78,7 +103,8 @@
         "changed": [
           "Em Batalha, vença com 40 eliminações ou lidere o placar ao fim de cinco minutos. Em caso de empate, vale a morte súbita.",
           "Os bots se reagrupam perto dos objetivos e reagem aos disparos.",
-          "Com a saída de Colheita dourada, agora há seis modos de jogo."
+          "Com a saída de Colheita dourada, agora há seis modos de jogo.",
+          "Bóris alcança mais longe e cobre um arco maior com o martelo."
         ],
         "fixed": [
           "Quando uma barreira baixa bloqueia os tiros, os bots procuram outro ângulo para revidar.",
@@ -97,7 +123,8 @@
         "changed": [
           "In Battle, reach 40 eliminations or lead after five minutes to win. Ties go to sudden death.",
           "Bots regroup near objectives and react to incoming fire.",
-          "With Golden Harvest retired, six modes remain."
+          "With Golden Harvest retired, six modes remain.",
+          "Bóris can reach farther and hit rivals in a wider arc."
         ],
         "fixed": [
           "When low cover blocks their shots, bots look for a clear angle to return fire.",
@@ -116,14 +143,22 @@
         "changed": [
           "En Batalla, gana el equipo que consiga 40 eliminaciones o vaya en cabeza tras cinco minutos. Si hay empate, se pasa a muerte súbita.",
           "Los bots se reagrupan cerca de los objetivos y responden al fuego enemigo.",
-          "Ahora hay seis modos. Cosecha dorada ya no está disponible."
+          "Ahora hay seis modos. Cosecha dorada ya no está disponible.",
+          "Bóris alcanza más lejos y golpea en un arco más amplio."
         ],
         "fixed": [
           "Si un obstáculo bajo bloquea sus disparos, los bots buscan otro ángulo para devolver el fuego.",
           "Los bots con martillo ahora rodean los obstáculos que bloquean sus golpes."
         ]
       },
-      "art": "party"
+      "art": "party",
+      "balance": [
+        [2, 4, "", "Jogadores na LAN em modos 4 × 4", "LAN players in 4v4 modes", "Jugadores en LAN en modos 4 contra 4"],
+        [25, 40, "", "Batalha · Eliminações para vencer", "Battle · Eliminations to win", "Batalla · Eliminaciones para ganar"],
+        [4, 5, "min", "Batalha · Duração", "Battle · Time limit", "Batalla · Tiempo límite"],
+        [3.05, 3.6, "m", "Bóris · Alcance do martelo", "Bóris · Hammer reach", "Bóris · Alcance del martillo"],
+        [100, 120, "°", "Bóris · Arco do golpe", "Bóris · Swing arc", "Bóris · Arco del golpe"]
+      ]
     },
     {
       "version": "1.5.8",
@@ -181,7 +216,7 @@
     const meta = '<div class="news-byline"><span>' + id + '</span><time datetime="' + release.date + '"></time></div>';
     if (full) {
       article.innerHTML = '<div>' + cover + '</div><div class="changelog">' + meta +
-        '<h2 aria-live="polite"></h2><p></p><div class="changes"></div><a class="release-link" target="_blank" rel="noopener noreferrer" href="https://github.com/brunoliratm/SproutLess/releases/tag/' + id +
+        '<h2 aria-live="polite"></h2><p></p></div><div class="patch"><div class="changes"></div><a class="release-link" target="_blank" rel="noopener noreferrer" href="https://github.com/brunoliratm/SproutLess/releases/tag/' + id +
         '"><span></span><svg aria-hidden="true"><use href="#open"/></svg></a></div>';
     } else {
       article.innerHTML = '<a class="news-link" aria-haspopup="dialog" data-open-news="' + id + '" href="news/#' + id + '">' +
@@ -203,6 +238,36 @@
     return article;
   });
 
+  // Only compare consecutive public versions. The launch entry has no baseline.
+  function comparison(release, lang) {
+    const locale = {pt:0, en:1, es:2}[lang.split('-')[0]] ?? 1;
+    const previous = releases[releases.indexOf(release) + 1];
+    const format = new Intl.NumberFormat(lang);
+    const table = document.createElement('table');
+    table.className = 'balance';
+    const caption = table.createCaption();
+    caption.textContent = ['O que mudou', 'What changed', 'Qué cambió'][locale];
+    const row = table.createTHead().insertRow();
+    const name = ['Ajuste', 'Balance changes', 'Ajustes'][locale];
+    for (const text of [name, 'v' + previous.version, 'v' + release.version]) {
+      const th = document.createElement('th');
+      th.scope = 'col';
+      th.textContent = text;
+      row.append(th);
+    }
+    const body = table.createTBody();
+    for (const [before, after, unit, ...names] of release.balance) {
+      const line = body.insertRow();
+      const label = document.createElement('th');
+      label.scope = 'row';
+      label.textContent = names[locale];
+      line.append(label);
+      const suffix = unit && unit !== '°' ? ' ' + unit : unit;
+      for (const value of [before, after]) line.insertCell().textContent = format.format(value) + suffix;
+    }
+    return table;
+  }
+
   function fill(article, release) {
     const lang = document.documentElement.lang;
     const format = new Intl.DateTimeFormat(lang, {day:'numeric',month:'long',year:'numeric',timeZone:'UTC'});
@@ -214,6 +279,7 @@
     if (!changes) return;
     article.querySelector('.release-link span').textContent = t('Ver no GitHub');
     changes.replaceChildren();
+    if (release.balance) changes.append(comparison(release, lang));
     for (const [key, name] of Object.entries(categories)) {
       if (!copy[key].length) continue;
       const heading = document.createElement('h3');
@@ -221,7 +287,12 @@
       const items = document.createElement('ul');
       for (const description of copy[key]) {
         const item = document.createElement('li');
-        item.textContent = description;
+        const hero = /^(Naná|Lira|Iara|Menta|Vanda|Silvo|Fusco|Pipô|Bóris)(?= |’)/.exec(description);
+        if (hero) {
+          const name = document.createElement('strong');
+          name.textContent = hero[0];
+          item.append(name, description.slice(hero[0].length));
+        } else item.textContent = description;
         items.append(item);
       }
       changes.append(heading, items);

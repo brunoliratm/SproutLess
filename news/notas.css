@@ -49,7 +49,7 @@
 .editions{gap:10px;flex-wrap:wrap;margin-top:20px}
 .editions a{background:var(--white)}
 .editions a:is(:hover,:focus-visible){background:var(--lime)}
-:is(.news-page,#news-dialog) article{display:grid;grid-template-columns:42% minmax(0,1fr);gap:5%;padding:clamp(28px,4vw,70px) 0 clamp(38px,5vw,86px);outline:none}
+:is(.news-page,#news-dialog) article{display:grid;grid-template-columns:39% minmax(0,1fr);column-gap:4%;row-gap:22px;align-items:center;padding:clamp(28px,4vw,70px) 0 clamp(38px,5vw,86px);outline:none}
 .news-page article+article{border-top:2px solid #15483129}
 .news-page .news-art{position:sticky;top:calc(var(--bar) + 26px)}
 .news-page .news-byline{margin-top:0}
@@ -83,7 +83,7 @@
 #news-dialog .changes h3{font-size:24px;margin-top:.82em}
 #news-dialog .changes li{font-size:16px}
 @media(max-width:920px){
- :is(.news-page,#news-dialog) article{grid-template-columns:37% auto;gap:4%}
+ :is(.news-page,#news-dialog) article{grid-template-columns:37% minmax(0,1fr);column-gap:4%}
  .news-link>div+div{padding-right:0}
 }
 @media(max-width:700px){
@@ -108,4 +108,29 @@
  .news-heading h2{font-size:27px}
  .all-news{font-size:13px}
  .news-page .foot-base{flex-wrap:wrap}
+}
+.patch{grid-column:1/-1;min-width:0}
+.patch .changes{max-width:82ch}
+.patch .changes li{margin:.64em 0;line-height:1.48}
+.patch .changes strong{font-weight:1000;color:#186041}
+.balance{width:100%;border-collapse:collapse;font:800 17px/1.25 Nunito,sans-serif;margin-bottom:28px;text-align:left}
+.balance caption{text-align:left;font:400 26px/1.15 Lilita,sans-serif;margin:0 0 12px}
+.balance :is(th,td){padding:10px 14px;border-bottom:1px solid #143e3730}
+.balance thead{background:var(--ink);color:var(--white);font:400 20px/1.2 Lilita,sans-serif}
+.balance th{font-weight:inherit}
+.balance thead th:last-child{color:var(--lime)}
+.balance tr>:not(:first-child){text-align:center;width:21%;white-space:nowrap;font-variant-numeric:tabular-nums}
+.balance tbody td:first-of-type{color:#52645d}
+.balance tbody td:last-of-type{color:#145439;background:#b3f45040;font-weight:1000}
+.balance tbody tr:nth-child(even){background-color:#133c3108}
+.balance tbody tr:hover{background-color:#ffda402e}
+@media(max-width:700px){
+ .balance{font-size:15px}
+ .balance thead{font-size:17px}
+ .balance :is(th,td){padding:9px 6px}
+ #news-dialog article,.news-page article{row-gap:16px}
+}
+@media(max-width:400px){
+ .balance{font-size:14px}
+ .balance :is(th,td){padding:8px 4px}
 }
