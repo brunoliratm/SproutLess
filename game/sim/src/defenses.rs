@@ -1,20 +1,21 @@
-//! Temporary, destructible cover and support devices. Their boxes form the
+//! Temporary, destructible cover and garden plants. Their boxes form the
 //! suffix of this match's obstacles, so every sweep, shot and path test sees
 //! exactly the same geometry. A target stores an ID, never a shifting index.
 use super::*;
 use std::f32::consts::{FRAC_PI_2, PI};
 
-
 mod brotos;
 mod gate;
+
+pub const ICEBUD_RADIUS: f32 = 3.;
+pub const ICEBUD_PULSE_RADIUS: f32 = 2.2;
+const ICEBUD_PERIOD: f32 = 1.65;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum DefenseKind {
     Wall,
     Bloom,
-    Scrap,
     Dew,
-    Coil,
     Pot,
     Thorn,
     Pepper,
@@ -24,28 +25,11 @@ pub enum DefenseKind {
 }
 
 impl DefenseKind {
-    pub fn support(self) -> Option<Support> {
-        match self {
-            Self::Wall
-            | Self::Pot
-            | Self::Thorn
-            | Self::Pepper
-            | Self::Bamboo
-            | Self::Mint
-            | Self::Icebud => None,
-            Self::Bloom => Some(Support::Bloom),
-            Self::Scrap => Some(Support::Scrap),
-            Self::Dew => Some(Support::Dew),
-            Self::Coil => Some(Support::Coil),
-        }
-    }
     pub fn label(self) -> &'static str {
         match self {
             Self::Wall => "Portão de fibra",
             Self::Bloom => "Bromélia",
-            Self::Scrap => "Torre",
             Self::Dew => "Flor de orvalho",
-            Self::Coil => "Bobina",
             Self::Pot => "Vaso",
             Self::Thorn => "Espinheira",
             Self::Pepper => "Pimenta",
@@ -59,17 +43,16 @@ impl DefenseKind {
             Self::Wall => 9.,
             Self::Pot => 0.,
             Self::Icebud => 8.,
-            Self::Thorn | Self::Pepper | Self::Bamboo | Self::Mint => f32::INFINITY,
-            kind => kind.support().unwrap().duration(),
+            Self::Bloom | Self::Dew | Self::Thorn | Self::Pepper | Self::Bamboo | Self::Mint => {
+                f32::INFINITY
+            }
         }
     }
     pub fn health(self) -> f32 {
         match self {
             Self::Wall => 240.,
             Self::Bloom => 140.,
-            Self::Scrap => 155.,
             Self::Dew => 120.,
-            Self::Coil => 130.,
             Self::Pot => 0.,
             Self::Thorn => 215.,
             Self::Pepper => 150.,
@@ -80,13 +63,14 @@ impl DefenseKind {
     pub fn color(self) -> &'static str {
         match self {
             Self::Wall => "#efc575",
+            Self::Bloom => "#b9ff46",
+            Self::Dew => "#65fddd",
             Self::Pot => "#7ef9ca",
             Self::Thorn => "#edfc5c",
             Self::Pepper => "#ff8b26",
             Self::Bamboo => "#c7ef76",
             Self::Mint => "#75eec1",
             Self::Icebud => "#8ce7ff",
-            kind => kind.support().unwrap().color(),
         }
     }
     pub fn for_hero(id: &str) -> Option<Self> {
@@ -96,10 +80,6 @@ impl DefenseKind {
         }
     }
 }
-
-// Deserialization resolves a species in the static roster, without
-// borrowing any string from the incoming network buffer.
-type BloomSpecies = Option<&'static str>;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Defense {
@@ -120,20 +100,9 @@ pub struct Defense {
     next_pulse: f32,
     pub turret: Option<Turret>,
     pub potted: bool,
-    #[serde(with = "crate::snapshot::bloom_hero")]
-    bloom_hero: BloomSpecies,
     pub(crate) owner: u64,
 }
 impl Defense {
-    /// F summons keep the caster's species for their entire lifetime,
-    /// including after a bot dies or the player respawns.
-    pub fn bloom_hero(&self) -> Option<&'static str> {
-        if self.kind == DefenseKind::Bloom && !self.potted {
-            self.bloom_hero
-        } else {
-            None
-        }
-    }
     pub fn bounds(&self) -> Obstacle {
         if self.kind == DefenseKind::Wall {
             return self.gate_bounds(self.gate_open);
@@ -204,36 +173,19 @@ impl Defense {
             hit: 0.,
             gate_open: 0.,
             next_pulse: if kind == DefenseKind::Icebud {
-                0.85
+                ICEBUD_PERIOD
             } else {
                 0.45
             },
             pulse_age: 5.,
             turret: None,
             potted: kind == DefenseKind::Pot,
-            bloom_hero: None,
             owner,
         }
     }
 }
 
 impl Game {
-    fn bloom_hero(&self, d: &Defense) -> Option<&'static str> {
-        if d.kind != DefenseKind::Bloom || d.potted {
-            return None;
-        }
-        let id = match self.source_actor(d.owner, d.friendly)? {
-            Target::Player => self.hero.id.as_str(),
-            actor => self.bot(actor).kind.as_str(),
-        };
-        match id {
-            "abacaxi" => Some("abacaxi"),
-            "pimenta" => Some("pimenta"),
-            "milho" => Some("milho"),
-            "coco" => Some("coco"),
-            _ => None,
-        }
-    }
     pub(crate) fn defense(&self, id: u64) -> Option<&Defense> {
         self.defenses.iter().find(|d| d.id == id)
     }
@@ -263,15 +215,12 @@ impl Game {
         let yaw = facing.x.atan2(facing.z);
         let yaw = if kind == DefenseKind::Wall {
             (yaw / FRAC_PI_2).round() * FRAC_PI_2
-        } else if kind.support().is_some() {
-            facing.x.atan2(-facing.z)
         } else {
             yaw + PI
         };
         let distance =
             dist(origin, aim).clamp(1.25, if kind == DefenseKind::Wall { 5.5 } else { 9. });
         let mut d = Defense::new(kind, flat(origin) + facing * distance, yaw, friendly, owner);
-        d.bloom_hero = self.bloom_hero(&d);
         let start = d.pos;
         // Pull the object back towards the caster in tight spaces. Never
         // materialize in a doorway behind a wall, or on top of an actor.
@@ -408,40 +357,27 @@ impl Game {
         }
     }
     pub(crate) fn deploy(&mut self, mut d: Defense) {
-        d.bloom_hero = self.bloom_hero(&d);
-        // A character can have a Q and an F in play at the same time.
         if let Some(old) = self.defenses.iter_mut().find(|a| {
-            d.kind != DefenseKind::Icebud
-                && a.kind != DefenseKind::Icebud
-                && !a.potted
-                && a.owner == d.owner
-                && a.kind.support().is_some() == d.kind.support().is_some()
+            d.kind == DefenseKind::Wall && a.kind == DefenseKind::Wall && a.owner == d.owner
         }) {
             old.time = 0.;
             self.remove_spent_defenses();
         }
         d.id = self.id();
-        if matches!(d.kind, DefenseKind::Bloom | DefenseKind::Scrap) {
-            d.turret = Some(Turret::plant(d.id, d.pos, d.time, d.yaw));
-        }
         self.world.obstacles.push(d.bounds());
         self.burst(d.pos + Vec3::Y * 0.25, 20, d.kind.color());
         self.noise(
             d.pos,
-            if d.kind == DefenseKind::Wall {
-                8.
-            } else {
-                12.
-            },
+            if d.kind == DefenseKind::Wall { 8. } else { 12. },
             d.friendly,
         );
         self.noises.back_mut().unwrap().defense = Some(d.id);
         self.defense_sound(
             &d,
-            match d.kind {
-                DefenseKind::Wall => "timber",
-                DefenseKind::Scrap | DefenseKind::Coil => "assemble",
-                _ => "plant",
+            if d.kind == DefenseKind::Wall {
+                "timber"
+            } else {
+                "plant"
             },
             0.8,
         );
@@ -477,11 +413,14 @@ impl Game {
                 routes_changed |= self.update_gate(i, dt);
                 continue;
             }
+            if d.kind == DefenseKind::Icebud && self.follow_icebud(i) {
+                continue;
+            }
+            let d = &self.defenses[i];
             if matches!(
                 d.kind,
                 DefenseKind::Thorn
                     | DefenseKind::Dew
-                    | DefenseKind::Coil
                     | DefenseKind::Pepper
                     | DefenseKind::Bamboo
                     | DefenseKind::Mint
@@ -497,7 +436,8 @@ impl Game {
                     DefenseKind::Bamboo => self.bamboo_pulse(&device),
                     DefenseKind::Mint => self.mint_pulse(&device),
                     DefenseKind::Icebud => self.icebud_pulse(&device),
-                    _ => self.pulse_support(&device),
+                    DefenseKind::Dew => self.dew_pulse(&device),
+                    _ => unreachable!(),
                 };
                 // A failed search schedules another check. Only an actual
                 // action may rewind the visual pulse clock.
@@ -514,7 +454,7 @@ impl Game {
                         (true, DefenseKind::Pepper) => 1.45,
                         (true, DefenseKind::Bamboo) => 2.65,
                         (true, DefenseKind::Mint) => 1.65,
-                        (true, DefenseKind::Icebud) => 1.65,
+                        (true, DefenseKind::Icebud) => ICEBUD_PERIOD,
                         (true, _) => 1.35,
                     };
                 continue;
@@ -574,15 +514,7 @@ impl Game {
             self.refresh_routes();
             self.lose_contact(Target::Defense(d.id));
             self.burst(d.center(), 18, d.kind.color());
-            self.defense_sound(
-                &d,
-                if matches!(d.kind, DefenseKind::Coil | DefenseKind::Scrap) {
-                    "assemble"
-                } else {
-                    "timber"
-                },
-                0.82,
-            );
+            self.defense_sound(&d, "timber", 0.82);
         }
     }
     // A muzzle or pulse can start inside its own collider. Other devices
@@ -671,77 +603,25 @@ mod tests {
         }
     }
     #[test]
-    fn f_sentinels_retain_their_species_for_player_and_both_npc_teams() {
-        for hero in ["abacaxi", "pimenta", "milho", "coco"] {
-            let mut g = lane(hero);
-            let preview = g.support_preview().deployment.unwrap();
-            assert_eq!(preview.bloom_hero(), Some(hero));
-            g.use_support();
-            let d = g.support_device().unwrap();
-            assert_eq!(d.bloom_hero(), Some(hero));
-            assert_eq!(d.hp, 140.);
-            assert_eq!(
-                (d.bounds().w, d.bounds().d, d.bounds().h - d.pos.y),
-                (0.98, 0.98, 1.50)
-            );
-            assert!(!d.potted);
-
-            for friendly in [true, false] {
-                let id = g.id();
-                let pos = Vec3::X * if friendly { 7. } else { -7. };
-                let bot = Enemy {
-                    id,
-                    kind: hero.into(),
-                    pos,
-                    ally: friendly,
-                    ..Default::default()
-                };
-                if friendly {
-                    g.allies.push(bot);
-                } else {
-                    g.enemies.push(bot);
-                }
-                let (d, _) = g.placement(DefenseKind::Bloom, pos, pos + Vec3::Z * 2., friendly, id);
-                assert_eq!(d.bloom_hero(), Some(hero));
-                g.deploy(d);
-                // Identity is captured on deployment; the owner can disappear.
-                let bots = if friendly {
-                    &mut g.allies
-                } else {
-                    &mut g.enemies
-                };
-                bots.retain(|z| z.id != id);
-                let d = g.defenses.last().unwrap();
-                assert_eq!(d.bloom_hero(), Some(hero));
-                assert_eq!(d.friendly, friendly);
-            }
-
-            let mut potted = preview.clone();
-            potted.potted = true;
-            assert_eq!(potted.bloom_hero(), None);
-            let scrap = Defense::new(DefenseKind::Scrap, Vec3::ZERO, 0., true, 0);
-            assert_eq!(scrap.bloom_hero(), None);
-        }
-    }
-    #[test]
-    fn icebuds_grow_then_chill_and_can_be_destroyed_individually() {
+    fn icebuds_share_one_cooldown_and_survive_the_loss_of_the_first_pot() {
         let mut g = lane("lirio");
         g.player.yaw = -0.65;
         let preview = g.power_preview();
         assert!(preview.valid);
         assert_eq!(preview.centers.len(), 1);
+        assert_eq!(preview.radius, 3.);
+        let first = preview.center;
+        let i = g.add_enemy("marujo", first + Vec3::NEG_Z * 1.1);
+        let hp = g.enemies[i].hp;
         g.use_power();
         assert_eq!(g.defenses.len(), 1);
         assert_eq!(g.defenses[0].kind, DefenseKind::Icebud);
         assert_eq!(g.defenses[0].pos, preview.center);
         assert_eq!((g.defenses[0].hp, g.defenses[0].time), (52., 8.));
-        let first = g.defenses[0].pos;
-        let i = g.add_enemy("marujo", first + Vec3::NEG_Z * 1.1);
-        let hp = g.enemies[i].hp;
+        assert_eq!(g.enemies[i].hp, hp - 26.);
+        assert_eq!(g.enemies[i].slow, 1.2);
         g.update_defenses(0.8);
-        assert_eq!(g.enemies[i].hp, hp);
-        g.update_defenses(0.1);
-        assert!(g.enemies[i].hp < hp && g.enemies[i].slow > 0.);
+        assert_eq!(g.enemies[i].hp, hp - 26.);
 
         g.player.yaw = 0.65;
         let preview = g.power_preview();
@@ -755,21 +635,23 @@ mod tests {
         assert_eq!((g.defenses[1].hp, g.defenses[1].time), (52., remaining));
         assert!(g.garden_link(&g.artifacts.gardens[0]).is_some());
 
-        // Once joined, the pots do not deal independently pulsing damage.
+        assert_eq!(g.enemies[i].hp, hp - 26.);
+        g.update_defenses(0.7);
+        assert_eq!(g.enemies[i].hp, hp - 26.);
+        g.update_defenses(0.2);
+        assert_eq!(g.enemies[i].hp, hp - 40.);
+        assert!(g.defenses.iter().all(|d| d.pulse_age == 0.));
         let after = g.enemies[i].hp;
-        g.update_defenses(0.9);
-        assert_eq!(g.enemies[i].hp, after);
         g.damage_defense(g.defenses[0].id, 60.);
         g.remove_spent_defenses();
         assert_eq!(g.defenses.len(), 1);
         assert_eq!(g.world.obstacles.len(), 1);
         assert!(g.garden_link(&g.artifacts.gardens[0]).is_none());
-        g.enemies[i].pos = Vec3::NEG_Z * 12.;
+        g.enemies[i].pos = g.defenses[0].pos + Vec3::NEG_Z * 1.2;
         g.update_defenses(1.);
         assert_eq!(g.enemies[i].hp, after);
-        g.enemies[i].pos = g.defenses[0].pos + Vec3::NEG_Z * 1.2;
-        g.update_defenses(0.3);
-        assert!(g.enemies[i].hp < after);
+        g.update_defenses(0.7);
+        assert_eq!(g.enemies[i].hp, after - 8.);
         g.update_defenses(6.);
         assert!(g.defenses.is_empty() && g.world.obstacles.is_empty());
     }
@@ -819,7 +701,7 @@ mod tests {
                 shape: 0,
             },
         );
-        g.update_defenses(1.2);
+        g.update_defenses(1.7);
         assert_eq!(g.enemies[i].hp, hp);
         g.world.obstacles.remove(1);
         g.update_defenses(0.3);
@@ -828,7 +710,7 @@ mod tests {
 
     #[test]
     fn a_device_can_guard_a_capture_point_without_sealing_its_center() {
-        for kind in [DefenseKind::Wall, DefenseKind::Bloom] {
+        for kind in [DefenseKind::Wall, DefenseKind::Icebud] {
             for direction in [Vec3::Z, Vec3::X] {
                 let mut g = lane("coco");
                 g.mode = "dominio".into();
@@ -836,9 +718,11 @@ mod tests {
                 g.player.pos = direction * 3.;
                 let (d, valid) = g.placement(kind, g.player.pos, Vec3::ZERO, true, 0);
                 assert!(valid);
+                assert!(!d.contains(Vec3::ZERO, 0.12));
                 g.deploy(d);
                 assert!(g.at_zone(-g.player.pos, 1.8, Vec3::ZERO));
-                assert!(!g.at_zone(g.player.pos, 1.8, Vec3::ZERO));
+                // The sight line passes above the icebud but crosses the gate.
+                assert_eq!(g.at_zone(g.player.pos, 1.8, Vec3::ZERO), kind == DefenseKind::Icebud);
             }
         }
     }
@@ -942,7 +826,9 @@ mod tests {
         let mut g = lane("hortela");
         g.mode = "defesa".into();
         let pos = g.core.pos + Vec3::X * 2.;
-        g.deploy(Defense::new(DefenseKind::Dew, pos, 0., true, 0));
+        let mut flower = Defense::new(DefenseKind::Dew, pos, 0., true, 0);
+        flower.potted = true;
+        g.deploy(flower);
         g.update_defenses(0.5);
         assert!(g.defenses[0].pulse_age > 1.4);
         g.core.hp -= 4.;
@@ -951,27 +837,6 @@ mod tests {
         assert_eq!(g.defenses[0].pulse_age, 0.);
         g.update_defenses(1.6);
         assert!(g.defenses[0].pulse_age > 1.4);
-    }
-    #[test]
-    fn garden_upgrade_extends_real_support_and_forecast() {
-        for id in ["abacaxi", "hortela", "bambu", "maracuja", "cebola"] {
-            let mut g = lane(id);
-            g.player.turret_life += 4.;
-            g.player.charge = 100.;
-            let i = g.add_enemy("marujo", -Vec3::Z * 3.);
-            let seconds = support(id).duration() + 4.;
-            let preview = g.support_preview();
-            assert!(preview.valid, "{id}");
-            assert_eq!(preview.seconds, seconds, "{id}");
-            g.use_support();
-            assert_eq!(g.player.charge, 0.);
-            match support(id) {
-                Support::Gale => assert_eq!(g.player.team_boost, seconds),
-                Support::Roots => assert_eq!(g.player.shield_time, seconds),
-                Support::Pollen => assert_eq!(g.enemies[i].marked, seconds),
-                _ => assert_eq!(g.defenses[0].time, seconds),
-            }
-        }
     }
     #[test]
     fn destroyed_cover_cancels_an_existing_attack_lock() {
@@ -996,7 +861,7 @@ mod tests {
     fn replacing_or_removing_a_defense_preserves_other_casts() {
         let mut g = lane("abacaxi");
         g.deploy(Defense::new(DefenseKind::Wall, Vec3::ZERO, 0., true, 101));
-        g.deploy(Defense::new(DefenseKind::Bloom, Vec3::Z * 6., 0., true, 102));
+        g.deploy(Defense::new(DefenseKind::Wall, Vec3::Z * 6., 0., true, 102));
         let id = g.defenses[1].id;
         g.deploy(Defense::new(DefenseKind::Wall, Vec3::X * 8., 0., true, 101));
         assert!(g.target_alive(Target::Defense(id)));

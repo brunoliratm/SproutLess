@@ -286,7 +286,7 @@ impl Game {
     }
     pub(crate) fn target_body(&self, target: Target) -> Vec3 {
         match target {
-            Target::Player => self.player.pos + Vec3::Y * 1.18,
+            Target::Player => self.player.pos + Vec3::Y * (1.18 * self.player.stance.height(&self.hero.id, 1.8) / 1.8),
             Target::Core => self.core.pos + Vec3::Y * 0.7,
             Target::Defense(id) => self.defense(id).map_or(Vec3::ZERO, Defense::center),
             Target::Ally(i) => self.allies[i].center(),
@@ -302,11 +302,11 @@ impl Game {
         }
     }
     pub(crate) fn observer_eye(observer: &Enemy) -> Vec3 {
-        observer.pos + Vec3::Y * observer.d.height * 0.81
+        observer.pos + Vec3::Y * observer.hit_height() * 0.81
     }
     pub(crate) fn target_eye(&self, target: Target) -> Option<Vec3> {
         match target {
-            Target::Player => Some(self.player.pos + Vec3::Y * self.player.eye),
+            Target::Player => Some(self.eye()),
             Target::Ally(_) | Target::Enemy(_) => Some(Self::observer_eye(self.bot(target))),
             Target::Core | Target::Defense(_) => None,
         }
@@ -383,7 +383,7 @@ impl Game {
                                 let d = self.defense(id).unwrap();
                                 let focus = self.defense_focus(id);
                                 let pressure = match d.kind {
-                                    DefenseKind::Bloom | DefenseKind::Scrap => {
+                                    DefenseKind::Bloom => {
                                         match d.turret.as_ref() {
                                             Some(t)
                                                 if t.target == Some(observer.id)
@@ -406,13 +406,6 @@ impl Game {
                                     DefenseKind::Pepper if gap < garden::PEPPER_RADIUS => -6.,
                                     DefenseKind::Bamboo if d.pulse_age < 0.9 => -4.5,
                                     DefenseKind::Icebud if gap < 6. && d.pulse_age < 1.7 => -4.,
-                                    DefenseKind::Coil => {
-                                        if gap < 6. {
-                                            -6.
-                                        } else {
-                                            1.
-                                        }
-                                    }
                                     _ => 0.,
                                 };
                                 let crowded = focus >= 2 && state.contact != Some(f);

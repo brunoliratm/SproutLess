@@ -1,6 +1,6 @@
-//! Captures of two-hit boss combos, species-specific sentries and first-person attacks.
+//! Captures of two-hit boss combos, grounded poses and defenses and first-person attacks.
 use super::*;
-use crate::paint::{r, CREAM, DEEP, LIME};
+use crate::paint::{r, CREAM, DEEP};
 
 const OUTPUT: &str = "/tmp/broto-bravo-verificacao";
 
@@ -290,203 +290,174 @@ pub(super) fn combos(a: &mut App, gl: &Device, mode: &str) -> io::Result<()> {
     }
 }
 
-fn ease(t: f32) -> f32 {
-    let t = t.clamp(0., 1.);
-    t * t * (3. - 2. * t)
-}
-
-// Start with the owner, dolly into the emerging roots and pull out just
-// enough to place the miniature's full salvo and the victim in the frame.
-fn sentry_view(origin: Vec3, t: f32) -> (Vec3, Vec3, f32) {
-    let close = ease((t - 0.15) / 0.72);
-    let wide = ease((t - 1.60) / 1.45);
-    let eye = Vec3::new(4.3, 2.15, -2.2)
-        .lerp(Vec3::new(2.85, 1.48, 2.60), close)
-        .lerp(Vec3::new(3.35, 1.95, 5.2), wide);
-    let focus = Vec3::new(0.45, 1., 0.42)
-        .lerp(Vec3::new(0.14, 0.78, 0.0), close)
-        .lerp(Vec3::new(2.1, 1.05, -0.12), wide);
-    (origin + eye, origin + focus, 48. - 5. * close + 9. * wide)
-}
-
-fn sentry_game(plant: &str, map: &str) -> io::Result<(Game, Vec3)> {
-    let mut game = clean_game("treino", map, plant);
-    let target = game.add_enemy("bruto", Vec3::ZERO);
-    game.enemies[target].hp = 2000.;
-    game.enemies[target].hp_max = 2000.;
-    game.player.yaw = 0.;
-    game.player.pitch = -0.08;
-    let mut position = None;
-    'find: for ring in 0i32..=9 {
-        for z in -ring..=ring {
-            for x in -ring..=ring {
-                if x.abs().max(z.abs()) != ring {
-                    continue;
-                }
-                let origin = Vec3::new(x as f32 * 1.5, 0., z as f32 * 1.5 - 2.5);
-                game.player.pos = origin + Vec3::Z * 1.6;
-                let victim = origin + Vec3::new(5.5, 0., -0.90);
-                game.enemies[target].pos = victim;
-                let e = &game.enemies[target];
-                let world = &game.world;
-                if !world.can_stand(game.player.pos, 0.44)
-                    || !world.can_stand_height(victim, e.d.radius, e.d.height)
-                    || !space::clear_path_body(&world.obstacles, origin, victim, 0.52, 0., 1.6)
-                    || !space::visible_segment(
-                        &world.obstacles,
-                        origin + Vec3::Y * 1.08,
-                        e.center(),
-                        0.30,
-                    )
-                    || game.sheltered(game.player.pos, true)
-                {
-                    continue;
-                }
-                let preview = game.support_preview();
-                if !preview.valid || preview.center.distance(origin) > 0.02 {
-                    continue;
-                }
-                let clear = (0..=45).all(|frame| {
-                    let (eye, _, _) = sentry_view(origin, frame as f32 / 10.);
-                    (0..=8).all(|point| {
-                        let line = (origin + Vec3::Y * 1.08).lerp(e.center(), point as f32 / 8.);
-                        space::visible_segment(&world.obstacles, eye, line, 0.16)
-                    }) && space::visible_segment(
-                        &world.obstacles,
-                        eye,
-                        origin + Vec3::Y * 0.15,
-                        0.12,
-                    ) && space::visible_segment(
-                        &world.obstacles,
-                        eye,
-                        origin + Vec3::Y * 1.30,
-                        0.12,
-                    ) && space::visible_segment(&world.obstacles, eye, e.center(), 0.12)
-                        && space::visible_segment(
-                            &world.obstacles,
-                            eye,
-                            game.player.pos + Vec3::Y * 1.1,
-                            0.12,
-                        )
-                });
-                if clear {
-                    position = Some(origin);
-                    break 'find;
-                }
-            }
-        }
-    }
-    let origin = position
-        .ok_or_else(|| io::Error::other(format!("Sem espaço para o broto de {plant} em {map}")))?;
-    game.prepare_navigation();
-    Ok((game, origin))
-}
-
-fn sentry_caption(a: &mut App, game: &Game, frame: usize) {
-    let p = &mut a.paint;
-    p.begin(W, H);
-    let alpha = ease(frame as f32 / 8.);
-    p.gradient(
-        r(0., 550., 1280., 170.),
-        DEEP.a(0.),
-        DEEP.a(0.84 * alpha),
-        true,
-    );
-    p.slant(r(40., 608., 6., 63.), 4., LIME.a(alpha));
-    p.title(&game.hero.name, 63., 630., 36., CREAM.a(alpha));
-    p.body("F · Broto sentinela", 63., 665., 22., LIME.a(alpha));
-    p.finish();
-}
-
-pub(super) fn sentinelas(a: &mut App, gl: &Device, mode: &str) -> io::Result<()> {
-    let mut reel = Reel::new("sentinelas", mode)?;
-    let mut problems = Vec::new();
-    for (plant, map) in [
-        ("milho", "fazenda"),
-        ("coco", "farol"),
-        ("abacaxi", "outono"),
-        ("pimenta", "deserto"),
-    ] {
-        let (mut game, origin) = sentry_game(plant, map)?;
-        let hp = game.enemies[0].hp;
-        let victim = game.enemies[0].id;
-        let mut track = crate::audio::Track::new();
-        let mut planted = false;
-        let mut turned = false;
-        let mut fired = 0;
-        let mut sides = [false; 2];
-        let mut acquired = false;
-        let mut valid = true;
-        if reel.render {
+// Keep the first-person shot at game speed. Step the simulation at 120 Hz
+// for the side view instead of interpolating frames across the projection.
+fn shields(a: &mut App, gl: &Device, mode: &str) -> io::Result<()> {
+    let mut reel = Reel::new("escudos", mode)?;
+    a.scene.resize(W, H, 2, DT, false);
+    for id in ["vitoria", "ferreiro"] {
+        let forge = id == "ferreiro";
+        for (take, title, frames, held, rate) in [
+            ("jogo", "Primeira pessoa", 84, 18..64, 1.),
+            ("lado", "Conexão em câmera lenta   0,25×", 114, 12..84, 0.25),
+            ("aberto", "Visão geral", 108, 20..85, 1.),
+        ] {
+            let mut game = stance_game(id);
+            // Leave an open arc on the side of the projector for the dolly.
+            game.player.pos = Vec3::new(2.35, 0., 4.55);
+            game.enemies[0].pos = game.player.pos - Vec3::Z * 7.7;
             a.scene.start(&game);
             a.scene.reset_action();
-            a.scene.resize(W, H, 2, DT, false);
-        }
-        for frame in 0..138 {
-            game.events.clear();
-            game.step(
-                DT,
-                &Input {
-                    sentry: frame == 15,
-                    ..Default::default()
-                },
-            );
-            let mut first_shot = false;
-            if let Some(d) = game.support_device() {
-                planted = true;
-                valid &= d.bloom_hero() == Some(plant) && !d.potted;
-                let turret = d.turret.as_ref().unwrap();
-                turned |= turret.turn_rate.abs() > 0.6;
-                acquired |= turret.target == Some(victim);
-                for event in game
-                    .events
-                    .iter()
-                    .filter(|e| e.kind == "beam" && e.id == d.id)
-                {
-                    first_shot |= fired == 0;
-                    fired += 1;
-                    sides[usize::from(event.value > 0.)] = true;
-                    valid &= event.name == plant && turret.age >= 0.5;
+            let name = format!("{id}-{take}");
+            let dt = DT * rate;
+            for n in 0..frames {
+                let t = n as f32 / (frames-1) as f32;
+                let ease = t*t*(3.-2.*t);
+                let aim = held.contains(&n);
+                game.events.clear();
+                game.step(dt, &Input {aim, ..Default::default()});
+                assert_eq!(game.hand_shield(0,true).is_some_and(|s| s.raised), aim);
+                match take {
+                    "lado" => {
+                        let base = if forge {
+                            Vec3::new(-0.52,1.11,-0.82)
+                        } else {
+                            Vec3::new(-0.37,0.86,-0.46)
+                        };
+                        let target = game.player.pos + base;
+                        let eye = target + Vec3::new(-1.98,0.64,-0.83 + 1.22*ease);
+                        a.scene.action_camera(&game,eye,target,37.,dt,true);
+                    }
+                    "aberto" => {
+                        let target = game.player.pos + Vec3::new(0., if forge {1.21} else {1.04}, -0.47);
+                        let angle = 1.33 - 1.05 * ease;
+                        let distance = if forge {4.75} else {4.18};
+                        let eye = target + Vec3::new(-angle.sin()*distance,0.76,-angle.cos()*distance);
+                        a.scene.action_camera(&game,eye,target,41.,dt,true);
+                    }
+                    _ => a.scene.game(&game,dt,&game.events,&a.profile.settings,false,None),
+                }
+                let p = &mut a.paint;
+                let label = if forge {"Bóris"} else {"Iara"};
+                p.begin(W,H);
+                let w = p.width(label, 28., true) + p.width(title, 20., true) + 66.;
+                p.slant(r(32.,25.,w,46.),6.,DEEP.a(0.87));
+                p.title(label,50.,48.,28.,crate::paint::hex(if forge {"#ffb559"} else {"#b9ef75"}));
+                p.right(title,32.+w-16.,50.,20.,CREAM);
+                p.finish();
+                if matches!(n, 8|14|19|22|26|31|38|49|67|87|99) {
+                    reel.still(gl,&name,n)?;
+                }
+                if let Some((frames,_)) = &mut reel.movie {
+                    frames.write_all(&capture::rgb(gl,W,H))?;
                 }
             }
-            if reel.render {
-                let (eye, focus, fov) = sentry_view(origin, frame as f32 * DT);
-                a.scene.action_camera(&game, eye, focus, fov, DT, true);
-                sentry_caption(a, &game, frame);
-                if matches!(frame, 12 | 23 | 31 | 54 | 83 | 121) || first_shot {
-                    reel.still(gl, plant, frame)?;
-                }
-                if let Some((movie, pcm)) = &mut reel.movie {
-                    movie.write_all(&capture::rgb(gl, W, H))?;
-                    track.frame(&game, pcm)?;
-                }
-            }
-        }
-        let damage = hp - game.enemies[0].hp;
-        println!("{plant}: plantou {planted}, girou {turned}, alvo {acquired}, {fired} tiros {sides:?}, {damage:.1} de dano");
-        if !valid
-            || !planted
-            || !turned
-            || !acquired
-            || fired < 3
-            || sides != [true; 2]
-            || damage <= 0.
-        {
-            problems.push(plant);
+            println!("{name} OK");
         }
     }
-    reel.finish()?;
-    if problems.is_empty() {
-        Ok(())
-    } else {
-        Err(io::Error::other(format!(
-            "Revisar sentinelas: {problems:?}"
-        )))
-    }
+    reel.finish()
 }
 
-// Exercise the actual mouse/keyboard path, so the reticle, flashes, shells,
-// movement and soundtrack use precisely the same clock as the first-person rig.
+fn stance_game(id: &str) -> Game {
+    let plant = data().plants.iter().any(|h| h.id == id);
+    let mut game = Game::new(Config {
+        mode: "treino".into(),
+        side: if plant { "plant" } else { "zombie" }.into(),
+        plant: if plant { id } else { "abacaxi" }.into(),
+        fighter: if plant { "marujo" } else { id }.into(),
+        ..Default::default()
+    }, 37);
+    assert_eq!(game.hero.id, id);
+    game.time = 16.;
+    game.enemies.truncate(1);
+    game.mission.spawn_in = 20.;
+    game.player.pos = Vec3::new(0., 0., 7.2);
+    game.player.yaw = 0.;
+    game.player.spawn_protection = 0.;
+    let dummy = &mut game.enemies[0];
+    dummy.pos = Vec3::new(0., 0., -0.5);
+    dummy.hp_max = 6000.;
+    dummy.hp = dummy.hp_max;
+    dummy.spawn_protection = 0.;
+    game.events.clear();
+    game
+}
+
+// Compare the same input from both views, including the transition frames.
+// No free-camera interpolation is applied to the player's normal view.
+pub(super) fn stances(a: &mut App, gl: &Device) -> io::Result<()> {
+    let mode = std::env::args().nth(3).unwrap_or_default();
+    if std::env::args().nth(4).as_deref() == Some("escudos") {
+        return shields(a, gl, &mode);
+    }
+    let mut reel = Reel::new("posturas", &mode)?;
+    let mut ids: Vec<_> = std::env::args().skip(4).collect();
+    if ids.is_empty() {
+        ids = ["milho", "dioneia", "ferreiro", "vitoria", "arqueiro"].map(String::from).to_vec();
+    }
+    a.scene.resize(W, H, 2, DT, false);
+    for id in ids {
+        for side in [false, true] {
+            let mut game = stance_game(&id);
+            a.scene.start(&game);
+            a.scene.reset_action();
+            let name = format!("{}-{}", id, if side { "perfil" } else { "jogo" });
+            let mut active = false;
+            for n in 0..84 {
+                let mut keys = Input::default();
+                match id.as_str() {
+                    "milho" => {
+                        keys.power = matches!(n, 9 | 66);
+                        keys.fire = (24..61).contains(&n);
+                        // Change azimuth while the roots are planted.
+                        game.player.yaw = ((n as f32 - 41.) * 0.14).sin() * 0.08;
+                    }
+                    "dioneia" | "ferreiro" | "vitoria" => {
+                        keys.aim = (9..51).contains(&n);
+                        keys.power = n == 55 && id == "vitoria";
+                    }
+                    "arqueiro" => keys.fire = (9..62).contains(&n),
+                    _ => return Err(io::Error::other("Postura desconhecida")),
+                }
+                let focus = game.enemies[0].center();
+                let d = focus - game.eye();
+                game.player.pitch = d.y.atan2(space::flat(d).length());
+                game.events.clear();
+                game.step(DT, &keys);
+                active |= game.player.stance.active()
+                    || game.hand_shield(0, true).is_some_and(|s| s.raised)
+                    || game.player.draw >= 0.99;
+                if side {
+                    let focus = game.player.pos + Vec3::new(0., 1.06, -0.36);
+                    let eye = focus + Vec3::new(2.45, 0.52, -2.66);
+                    a.scene.action_camera(&game, eye, focus, 45., DT, true);
+                } else {
+                    a.scene.game(&game, DT, &game.events, &a.profile.settings, false, None);
+                }
+                if matches!(n, 6 | 10 | 12 | 14 | 17 | 25 | 39 | 54 | 63 | 80) {
+                    reel.still(gl, &name, n)?;
+                }
+                if let Some((rgb, _)) = &mut reel.movie {
+                    rgb.write_all(&capture::rgb(gl, W, H))?;
+                }
+                if id == "arqueiro" && n < 62 {
+                    assert_eq!(game.stats.shots, 0);
+                }
+            }
+            assert!(active, "{name} never activated");
+            assert!(!game.player.stance.active());
+            if id == "milho" {
+                assert!(game.stats.shots >= 12 && game.stats.damage > 0.);
+            }
+            if id == "arqueiro" {
+                assert_eq!(game.stats.shots, 1);
+            }
+            println!("{name} OK");
+        }
+    }
+    reel.finish()
+}
+
 pub(super) fn hands(a: &mut App, gl: &Device, mode: &str) -> io::Result<()> {
     let mut reel = Reel::new("empunhaduras", mode)?;
     let mut ids: Vec<_> = std::env::args().skip(4).collect();

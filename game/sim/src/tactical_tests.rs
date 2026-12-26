@@ -106,7 +106,7 @@ fn bot(kind: &str, ally: bool, pos: Vec3) -> Enemy {
 }
 
 #[test]
-fn milho_commits_to_one_telegraphed_burst_and_can_abort_to_run() {
+fn milho_surge_commits_to_one_telegraphed_burst_without_spending_q() {
     let mut g = teams();
     arena(&mut g, vec![wall(0., -1.6, 5., 0.3, 0., 3.)]);
     g.hero = data().plants.iter().find(|h| h.id == "milho").unwrap();
@@ -118,8 +118,8 @@ fn milho_commits_to_one_telegraphed_burst_and_can_abort_to_run() {
     let original = g.enemies[0].hp;
     let blocked = g.enemies[1].hp;
     let ally = g.allies[0].hp;
-    let ammo = g.player.ammo;
-    g.use_power();
+    g.player.surge.charge = 100.;
+    g.player_surge();
     assert_eq!(g.player.pop_prepare, MILHO_PREPARE);
     g.move_player(
         0.12,
@@ -130,31 +130,30 @@ fn milho_commits_to_one_telegraphed_burst_and_can_abort_to_run() {
     );
     assert_eq!(g.player.pos, Vec3::ZERO);
     g.events.clear();
-    g.tick_player_pop(0.5, &Input::default());
+    g.tick_player_pop(0.5);
     assert_eq!(g.enemies[0].hp, original);
-    g.tick_player_pop(MILHO_PREPARE - 0.5, &Input::default());
+    g.tick_player_pop(MILHO_PREPARE - 0.5);
     assert!(g.enemies[0].hp < original);
     assert_eq!(g.enemies[1].hp, blocked);
     assert_eq!(g.allies[0].hp, ally);
     assert_eq!(g.player.pop_prepare, 0.);
-    assert!(g.player.bonus_time > 0. && g.player.power_cd > 0.);
-    assert_eq!(g.player.ammo, ammo);
-    g.tick_player_pop(1., &Input::default());
+    assert!(g.player.bonus_time > 0. && g.player.power_cd == 0.);
+    assert_eq!(g.player.ammo, g.player.clip);
+    g.tick_player_pop(1.);
     assert_eq!(g.events.iter().filter(|e| e.kind == "explosion").count(), 1);
 
     g.player.power_cd = 0.;
     g.use_power();
     let hp = g.enemies[0].hp;
-    g.tick_player_pop(
-        0.05,
-        &Input {
-            sprint: true,
-            ..Default::default()
-        },
-    );
+    g.move_player(0.05, &Input {
+        sprint: true,
+        ..Default::default()
+    });
+    assert_eq!(g.player.pos, Vec3::ZERO);
     assert_eq!(g.player.pop_prepare, 0.);
+    assert!(g.player.stance.active());
     assert!(g.player.power_cd > 0.);
-    g.tick_player_pop(1., &Input::default());
+    g.tick_player_pop(1.);
     assert_eq!(g.enemies[0].hp, hp);
 }
 
@@ -739,7 +738,11 @@ fn every_npc_hero_uses_a_situational_power() {
             );
             assert!(g.events.len() > before, "sem efeito visual: {}", hero.id);
             let actor = g.bot(target);
-            let changed = if let Some(kind) = DefenseKind::for_hero(&hero.id) {
+            let changed = if hero.id == "milho" {
+                actor.stance.active() && actor.stance.left == SENTRY_SECONDS
+            } else if hero.id == "vitoria" {
+                g.artifacts.whirlpools.iter().any(|w| w.owner == actor.id && w.friendly == friendly)
+            } else if let Some(kind) = DefenseKind::for_hero(&hero.id) {
                 g.defenses.iter().any(|d| {
                     d.kind == kind
                         && d.owner == actor.id
@@ -1117,7 +1120,11 @@ fn som_da_torre_sai_do_cano_e_respeita_a_invisibilidade() {
     let mut g = horde_lane(vec![]);
     let i = alert(&mut g, "sprinter", Vec3::ZERO);
     let pos = Vec3::X * 5.;
-    g.deploy(Defense::new(DefenseKind::Bloom, pos, 0., true, 0));
+    let mut plant = Defense::new(DefenseKind::Bloom, pos, 0., true, 0);
+    plant.potted = true;
+    g.deploy(plant);
+    let d = &mut g.defenses[0];
+    d.turret = Some(Turret::plant(d.id, d.pos + Vec3::Y * 0.29, d.time, 0.));
     g.events.clear();
     for _ in 0..120 {
         g.update_defenses(1. / 60.);
@@ -1132,7 +1139,7 @@ fn som_da_torre_sai_do_cano_e_respeita_a_invisibilidade() {
         .find(|e| e.kind == "sound" && e.name == "sentry")
         .unwrap();
     assert_eq!(e.source, "world");
-    let turret = g.turret().unwrap();
+    let turret = g.defenses[0].turret.as_ref().unwrap();
     assert_eq!(e.pos, turret.muzzle(turret.fired_side));
     assert!(g
         .events
@@ -1233,7 +1240,7 @@ fn tunnel_requires_soil_cancels_the_attack_and_stops_at_walls() {
     g.player.yaw = 0.;
     g.player.speed = g.hero.speed;
     g.player.power_cd = 0.;
-    g.player.charge = 100.;
+    g.player.surge.charge = 100.;
     g.player.spawn_protection = 0.;
     let q = Input {
         power: true,
@@ -1273,14 +1280,14 @@ fn tunnel_requires_soil_cancels_the_attack_and_stops_at_walls() {
                 jump: true,
                 aim: true,
                 sprint: true,
-                sentry: true,
+                surge: true,
                 ..Default::default()
             },
         );
         g.harm(Target::Player, 8., Vec3::Z, true);
     }
     assert_eq!(g.player.hp, hp);
-    assert_eq!(g.player.charge, 100.);
+    assert_eq!(g.player.surge.charge, 100.);
     assert_eq!(g.player.dash, 0.);
     assert_eq!(g.stats.shots, 1);
     assert!(g.player.pos.distance(end) < 0.002 && g.player.pos.z > -4.6);
@@ -1696,7 +1703,6 @@ fn surge_every_playable_hero_can_preview_and_reuse_it_in_training() {
                 },
             );
             assert!(g.player.surge.active(), "{}", h.id);
-            assert_eq!(g.player.charge, 100.);
             assert_eq!(g.player.surge.charge, 0.);
             assert_eq!(g.events.iter().filter(|e| e.name == "surge").count(), 1);
             g.step(
@@ -1734,7 +1740,6 @@ fn surge_charge_counts_only_real_contributions_and_no_self_recharge() {
     assert!(!g.player.surge.active());
     g.hit(0, 15000., false, "gun");
     assert!((12.0..14.).contains(&g.player.surge.charge));
-    assert!(g.player.charge > g.player.surge.charge);
     let partial = g.player.surge.charge;
     g.down();
     assert_eq!(g.player.surge.charge, partial);
@@ -1784,8 +1789,8 @@ fn surge_heals_or_hurts_only_through_an_open_path() {
     g.player.surge.charge = 100.;
     g.player_surge();
     assert_eq!(g.allies[0].hp, 50.);
-    assert_eq!(g.allies[1].hp, 62.);
-    assert_eq!(g.player.hp, g.player.hp_max - 39.);
+    assert_eq!(g.allies[1].hp, 66.);
+    assert_eq!(g.player.hp, g.player.hp_max - 35.);
     g.player.surge.finish();
     g.hero = data().plants.iter().find(|h| h.id == "orquidea").unwrap();
     g.enemies.push(bot("marujo", false, Vec3::NEG_Z * 3.));
@@ -1793,7 +1798,7 @@ fn surge_heals_or_hurts_only_through_an_open_path() {
     g.player.surge.charge = 100.;
     g.player_surge();
     assert_eq!(g.enemies[0].hp, g.enemies[0].hp_max);
-    assert_eq!(g.enemies[1].hp, g.enemies[1].hp_max - 17.);
+    assert_eq!(g.enemies[1].hp, g.enemies[1].hp_max - 19.);
     assert_eq!(g.player.surge.charge, 0.);
 }
 
@@ -1811,7 +1816,7 @@ fn surge_bot_waits_for_information_and_may_rescue_wounded_allies() {
     g.tick_surge(Target::Ally(0), 0.25);
     g.maybe_bot_surge(Target::Ally(0));
     assert!(g.allies[0].surge.active());
-    assert_eq!(g.player.hp, g.player.hp_max - 30.);
+    assert_eq!(g.player.hp, g.player.hp_max - 22.);
     g.enemies.push(bot("arqueiro", false, Vec3::NEG_Z * 6.));
     g.enemies[0].surge.charge = 100.;
     g.maybe_bot_surge(Target::Enemy(0));
@@ -1833,31 +1838,22 @@ fn surge_credits_real_support_to_its_owner_only() {
     let mut g = teams();
     arena(&mut g, vec![]);
     g.player.pos = Vec3::ZERO;
-    g.player.hp -= 40.;
     g.hero = data().plants.iter().find(|h| h.id == "lavanda").unwrap();
     g.allies.push(bot("hortela", true, Vec3::Z * 3.));
     g.allies[0].hp -= 7.;
-    g.use_support();
-    assert_eq!(g.player.hp, g.player.hp_max - 12.);
+    g.restore_by(Some(Target::Player), Target::Ally(0), 28.);
     assert_eq!(g.allies[0].hp, g.allies[0].hp_max);
     let first = g.player.surge.charge;
-    assert!(
-        first > 0. && first < 1.,
-        "Crédito deve corresponder à cura real de 7 HP: {first}"
-    );
-    g.use_support();
+    assert!((first - 7. * 0.082).abs() < 0.0001);
+    g.restore_by(Some(Target::Player), Target::Ally(0), 28.);
     assert_eq!(g.player.surge.charge, first);
     g.player.hp -= 30.;
-    g.deploy(Defense::new(
-        DefenseKind::Dew,
-        Vec3::X * 2.,
-        0.,
-        true,
-        g.allies[0].id,
-    ));
+    let mut flower = Defense::new(DefenseKind::Dew, Vec3::X * 2., 0., true, g.allies[0].id);
+    flower.potted = true;
+    g.deploy(flower);
     let d = g.defenses.last().unwrap().clone();
-    assert!(g.pulse_support(&d));
-    assert!(g.allies[0].surge.charge > first);
+    assert!(g.dew_pulse(&d));
+    assert_eq!(g.allies[0].surge.charge, 0.);
     assert_eq!(g.player.surge.charge, first);
     g.allies[0].hp -= 12.;
     g.use_power();
@@ -1870,9 +1866,9 @@ fn surge_credits_real_support_to_its_owner_only() {
 #[test]
 fn surge_shields_refresh_without_farming_assistance_or_extending_stronger_shields() {
     for (id, amount, period) in [
-        ("vitoria", 24., 2.),
-        ("roqueiro", 10., 1.),
-        ("apicultor", 36., 1.),
+        ("vitoria", 34., 2.),
+        ("roqueiro", 16., 1.),
+        ("apicultor", 48., 1.),
     ] {
         let mut g = teams();
         arena(&mut g, vec![]);

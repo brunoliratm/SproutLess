@@ -18,11 +18,26 @@ fn smooth(x: f32) -> f32 {
     x * x * (3. - 2. * x)
 }
 
+const VENT_HEIGHT: f32 = 0.38;
+
+// Reserve room for the entire puff on each spoke, including at a corner.
+pub(super) fn steam_jets(g: &Game, e: &Event) -> Vec<Vec3> {
+    let start = e.pos + Vec3::Y * VENT_HEIGHT;
+    (0..12)
+        .map(|i| {
+            let a = TAU * i as f32 / 12.;
+            let dir = v(a.cos(), 0.08, a.sin()).normalize();
+            let reach = broto_sim::space::wall_distance(&g.world.obstacles, start, dir, e.r, 0.22);
+            start + dir * reach
+        })
+        .collect()
+}
+
 fn envelope(f: &Field) -> f32 {
     smooth(age(f) / 0.18) * smooth(f.life / 0.30)
 }
 
-fn edge(f: &Field) -> Vec3 {
+pub(super) fn edge(f: &Field) -> Vec3 {
     match f.bot_side {
         Some(false) => color("#ff744a"),
         Some(true) => color("#73ead5"),
@@ -39,6 +54,15 @@ fn ground(g: &Game, p: Vec3) -> Option<Vec3> {
         p.with_y(g.world.support_below(p, 0., p.y))
     };
     g.world.can_stand_height(at, 0.025, 0.025).then_some(at)
+}
+
+// Use the same footprint on stairs as on the ground, and avoid painting
+// pieces of an attack on the far side of solid cover.
+pub(super) fn field_floor(g: &Game, center: Vec3, angle: f32, radius: f32) -> Option<Vec3> {
+    let p = ground(g, center + v(angle.cos(), 0., angle.sin()) * radius)?;
+    let lift = Vec3::Y * 0.23;
+    broto_sim::space::visible_segment(&g.world.obstacles, center + lift, p + lift, 0.01)
+        .then_some(p + Vec3::Y * floor_offset(p))
 }
 
 fn floor_offset(p: Vec3) -> f32 {
@@ -95,7 +119,7 @@ fn flight(g: &Game, f: &Field, elapsed: f32, offset: Vec3) -> Option<Vec3> {
 }
 
 impl DrawList {
-    fn power_rim(&mut self, g: &Game, p: Vec3, radius: f32, tone: Vec3, alpha: f32) {
+    pub(super) fn power_rim(&mut self, g: &Game, p: Vec3, radius: f32, tone: Vec3, alpha: f32) {
         if radius < 0.05 || alpha < 0.005 {
             return;
         }
@@ -186,13 +210,44 @@ impl DrawList {
     fn power_projectile(&mut self, g: &Game, f: &Field, t: f32, reduced: bool, offset: Vec3) {
         let mortar = f.kind == "mortar";
         let elapsed = age(f);
-        let phase = (elapsed / f.max.max(0.01)).clamp(0., 1.);
         let body = flight(g, f, elapsed, offset);
         let tint = color(if mortar { "#f5c868" } else { "#ff9d45" });
-        let alpha = if body.is_some() { 0.84 } else { 0.41 };
-        self.power_rim(g, f.pos, f.r, edge(f), alpha);
-        self.power_rim(g, f.pos, f.r * (0.22 + 0.78 * phase), tint, alpha * 0.61);
+        // A salvo queues six melons, including two on the same spot. Mark
+        // each landing zone when its projectile actually leaves the muzzle.
         let Some(center) = body else { return };
+        let danger = smooth(1. - f.life / 0.76);
+        let warning = edge(f);
+        // Loose seeds and fragments, with one at full reach and the rest
+        // scattered across the landing zone. Keep their footing on stairs.
+        let count = if reduced { 4 } else { 7 };
+        for i in 0..count {
+            let a = i as f32 * 2.4 + f.sequence as f32;
+            let distance = f.r * (i as f32 / (count - 1) as f32).sqrt();
+            let Some(p) = field_floor(g, f.pos, a, distance) else {
+                continue;
+            };
+            let angle = Quat::from_rotation_y(-a);
+            let size = 0.86 + 0.39 * danger;
+            let tone = warning.lerp(tint, (0.25 + 0.55 * danger) * (i % 2) as f32);
+            self.add(
+                if mortar { BALL } else { CHIP },
+                p + Vec3::Y * 0.024,
+                v(0.17, 0.032, 0.075) * size,
+                tone,
+                angle,
+                0.56 + 0.35 * danger,
+            );
+            if mortar && !reduced {
+                self.add(
+                    BALL,
+                    p + Vec3::Y * 0.049,
+                    v(0.083, 0.021, 0.032) * size,
+                    color("#582938"),
+                    angle,
+                    0.88,
+                );
+            }
+        }
         let before = flight(g, f, (elapsed - 0.025).max(0.), offset).unwrap_or(center);
         let direction = (center - before).normalize_or(Vec3::Y);
         let spin = if reduced {
@@ -223,16 +278,7 @@ impl DrawList {
             let spin_axis = Quat::from_rotation_y(heading.x.atan2(heading.z));
             let settle = smooth((0.48 - center.distance(f.pos)) / 0.34);
             let turn = (spin_axis * Quat::from_rotation_x(spin)).slerp(Quat::IDENTITY, settle);
-            self.barrel(p, turn, size, t);
-            if landed {
-                self.fade(
-                    GLOW,
-                    p + Vec3::Y * 0.13,
-                    Vec3::splat(0.18),
-                    tint,
-                    0.27 + 0.15 * phase,
-                );
-            }
+            self.barrel(p, turn, size, t, reduced, Some(f));
         }
         if !landed && height > 0.05 {
             // A short sampled history follows the validated ballistic arc.
@@ -400,32 +446,84 @@ impl DrawList {
         }
     }
 
+    // Flowers mark the planted area. Stems and open petals stay low, with
+    // a few loose petals and pollen grains drifting through the silhouettes.
     fn pollen(&mut self, g: &Game, f: &Field, reduced: bool) {
         let fade = envelope(f);
-        let elapsed = age(f) * if reduced { 0.25 } else { 1. };
-        self.power_rim(g, f.pos, f.r, edge(f), fade * 0.57);
+        let elapsed = age(f) * if reduced { 0.28 } else { 1. };
         let mut seed = f.id as u32 ^ 0x8177a;
-        for i in 0..if reduced { 17 } else { 33 } {
-            let a = TAU * rand(&mut seed) + elapsed * 0.16;
-            let r = f.r * (0.20 + 0.74 * rand(&mut seed).sqrt());
-            let h = (rand(&mut seed) + elapsed * (0.18 + 0.11 * rand(&mut seed))).fract();
-            let s = 0.026 + rand(&mut seed) * 0.032;
-            let Some(at) = ground(g, f.pos + v(a.cos() * r, 0., a.sin() * r)) else {
+        let flowers = if reduced { 6 } else { 9 };
+        for i in 0..flowers {
+            let a = i as f32 * TAU / flowers as f32 + 0.28 * rand(&mut seed);
+            let r = if i == 0 {
+                0.
+            } else {
+                f.r * (0.76 + 0.17 * rand(&mut seed))
+            };
+            let size = (0.67 + 0.43 * rand(&mut seed)) * smooth((age(f) - 0.035 * r) / 0.33);
+            let Some(at) = field_floor(g, f.pos, a, r) else {
                 continue;
             };
-            let pos = at + Vec3::Y * (0.17 + h * 1.08);
-            let life = (h * std::f32::consts::PI).sin();
-            let tint = color(if i % 4 == 0 { "#d6a0ee" } else { "#f7d45b" });
-            self.add(
-                if i % 4 == 0 { CHIP } else { LIGHT },
-                pos,
-                v(s, s * 0.84, s * 0.76),
-                tint,
-                rot(a, elapsed, h),
-                fade * life * 0.83,
+            let wind = 0.1 * (elapsed * 2.3 + a * 3.).sin();
+            let head = at + v(wind * 0.43, 0.15 + 0.04 * a.sin(), 0.) * size;
+            self.line(at, head, 0.028, color("#7eb973"), fade);
+            for j in 0..5 {
+                let yaw = a + j as f32 * TAU / 5.;
+                let tilt = 0.18 + 0.55 * (1. - size.min(1.)) + wind;
+                let q = rot(-tilt, yaw, 0.13);
+                let petal = if (i + j) % 2 == 0 {
+                    "#edb1ff"
+                } else {
+                    "#ba75ee"
+                };
+                self.add(
+                    BALL,
+                    head + q * Vec3::Z * (0.136 * size),
+                    v(0.108, 0.038, 0.166) * size,
+                    color(petal),
+                    q,
+                    0.91 * fade,
+                );
+            }
+            self.fade(
+                LIGHT,
+                head + Vec3::Y * (size * 0.057),
+                v(0.091, 0.071, 0.091) * size,
+                color("#ffdf64"),
+                fade,
             );
-            if i % 6 == 0 {
-                self.fade(GLOW, pos, Vec3::splat(s * 2.7), tint, fade * life * 0.17);
+            self.fade(GLOW, head, v(0.60, 0.17, 0.60) * size, edge(f), fade * 0.26);
+        }
+        for i in 0..if reduced { 19 } else { 38 } {
+            let phase = TAU * rand(&mut seed);
+            let a = phase + elapsed * 0.21;
+            let r = f.r * (0.10 + 0.86 * rand(&mut seed).sqrt());
+            let h = (rand(&mut seed) + elapsed * (0.21 + 0.13 * rand(&mut seed))).fract();
+            let s = 0.035 + rand(&mut seed) * 0.038;
+            let Some(at) = field_floor(g, f.pos, a, r) else {
+                continue;
+            };
+            let pos = at + v(0.14 * (elapsed + phase).sin(), 0.12 + h * 1.35, 0.);
+            let alpha = (h * std::f32::consts::PI).sin() * fade;
+            if i % 3 == 0 {
+                let tone = color(if i % 2 == 0 { "#ffa4ed" } else { "#d2a4ff" });
+                self.add(
+                    BALL,
+                    pos,
+                    v(1.55, 0.41, 2.43) * s,
+                    tone,
+                    rot(phase + h * 5., a + elapsed * 2., 0.63),
+                    alpha * 0.94,
+                );
+                self.fade(
+                    GLOW,
+                    at + Vec3::Y * (0.09 + h * 0.17),
+                    v(0.94, 0.32, 0.78),
+                    tone,
+                    0.17 * alpha,
+                );
+            } else {
+                self.fade(LIGHT, pos, Vec3::splat(s), color("#ffdc65"), alpha * 0.9);
             }
         }
     }
@@ -433,7 +531,29 @@ impl DrawList {
     fn hail(&mut self, g: &Game, f: &Field, reduced: bool) {
         let fade = envelope(f);
         let elapsed = age(f) * if reduced { 0.45 } else { 1. };
-        self.power_rim(g, f.pos, f.r, edge(f), fade * 0.70);
+        // Frost gathers in clusters at the limit of the storm.
+        for i in 0..if reduced { 9 } else { 17 } {
+            let a = i as f32 * 2.4;
+            let r = f.r * (0.81 + 0.14 * (a * 2.3).sin());
+            if let Some(at) = field_floor(g, f.pos, a, r) {
+                self.add(
+                    CHIP,
+                    at,
+                    v(0.19, 0.056, 0.32),
+                    edge(f),
+                    rot(0.14, a, 0.),
+                    fade * 0.63,
+                );
+                self.add(
+                    CONE,
+                    at + Vec3::Y * 0.12,
+                    v(0.09, 0.39, 0.09),
+                    color("#b9e8ff"),
+                    rot(0.49, a, 0.),
+                    fade * 0.8,
+                );
+            }
+        }
         let mut seed = f.id as u32 ^ 0xbb607;
         for i in 0..if reduced { 20 } else { 40 } {
             let a = TAU * rand(&mut seed);
@@ -460,12 +580,15 @@ impl DrawList {
             self.line(tail, point, 0.017, color("#d5f5ff"), life * 0.45);
             if phase > 0.84 {
                 let spread = (phase - 0.84) / 0.16;
-                self.fade(
-                    RING,
-                    floor,
-                    v(0.05 + spread * 0.21, 1., 0.05 + spread * 0.21),
+                self.add(
+                    CHIP,
+                    floor
+                        + v(a.cos(), 0., a.sin()) * (spread * 0.21)
+                        + Vec3::Y * (spread * (1. - spread) * 0.38),
+                    v(0.048, 0.089, 0.047),
                     tint,
-                    (1. - spread) * 0.37 * fade,
+                    rot(a, phase, spread * 5.),
+                    (1. - spread) * 0.84 * fade,
                 );
             }
         }
@@ -625,7 +748,47 @@ impl DrawList {
         self.mark_emitters(start, e.shooter.is_some_and(|id| id != 0));
     }
 
+    fn boiler_vent(&mut self, e: &Effect, f: f32, reduced: bool) {
+        let start = e.pos + Vec3::Y * VENT_HEIGHT;
+        let front = if reduced { 0.87 } else { 1. - f * f };
+        let alpha = smooth(f * 1.7);
+        let step = if reduced { 2 } else { 1 };
+        for (i, &stop) in e.sweep.iter().enumerate().step_by(step) {
+            let jet = stop - start;
+            let distance = jet.length();
+            if distance < 0.64 {
+                continue;
+            }
+            let axis = jet / distance;
+            let frame = Quat::from_rotation_arc(Vec3::Y, axis);
+            let span = (0.33 + 0.43 * front).min(distance * 0.42);
+            let tip = start + axis * (span + (distance - span) * front);
+            let width = 0.09 + 0.125 * front;
+            self.add(
+                CLOUD,
+                tip - axis * span * 0.5,
+                v(width, span * 0.5, width),
+                e.color,
+                frame,
+                0.48 * alpha,
+            );
+            // The pressure wave rolls up into a small wisp before dissipating.
+            let lift = (1. - f) * if reduced { 0.14 } else { 0.48 };
+            let wisp = tip - axis * (span * 0.43) + Vec3::Y * lift;
+            self.fade(CLOUD, wisp, Vec3::splat(width), Vec3::ONE, alpha * 0.43);
+            if !reduced {
+                let puff = tip - axis * span + Vec3::Y * lift * 0.54;
+                let size = width * (0.77 + 0.19 * (i as f32 * 4.9).sin());
+                self.fade(CLOUD, puff, Vec3::splat(size), e.color, alpha * 0.38);
+            }
+        }
+    }
+
     pub(super) fn power_impact(&mut self, g: &Game, e: &Effect, f: f32, reduced: bool) -> bool {
+        if e.kind == "ring" && e.style == "boiler_vent" {
+            self.boiler_vent(e, f, reduced);
+            return true;
+        }
         if e.kind == "ring" && e.style == "shell_heat" {
             self.shell_front(g, e, f, reduced);
             return true;
@@ -637,13 +800,6 @@ impl DrawList {
         let u = 1. - f;
         let base = e.pos + Vec3::Y * 0.11;
         let radius = e.radius * (0.1 + 0.9 * (1. - f * f));
-        self.power_rim(
-            g,
-            e.pos,
-            radius,
-            color(if mortar { "#f7a56a" } else { "#ff9b43" }),
-            f * 0.9,
-        );
         if mortar {
             // Flesh, rind and seeds separate visibly, then quickly settle on
             // the support. No opaque explosion cloud hides the damage zone.
@@ -759,6 +915,80 @@ mod tests {
     }
 
     #[test]
+    fn boiler_vent_leaves_a_gap_at_cover_and_reduces_the_number_of_jets() {
+        let mut g = arena();
+        g.world.obstacles.push(broto_sim::Obstacle {
+            shape: 0,
+            x: 0.,
+            z: 2.,
+            w: 8.,
+            d: 0.2,
+            base: 0.,
+            h: 3.,
+        });
+        let event = Event {
+            kind: "ring".into(),
+            style: "boiler_vent".into(),
+            color: "#b6efff".into(),
+            r: 4.,
+            ..Default::default()
+        };
+        let mut props = Props::new();
+        props.event(&g, &event, Vec3::ZERO);
+        let effect = &props.effects[0];
+        let mut count = 0;
+        for reduced in [false, true] {
+            let mut draw = DrawList(Vec::new());
+            assert!(draw.power_impact(&g, effect, 0.4, reduced));
+            assert!(draw.0.iter().all(|i| matches!(i.mesh, CLOUD | LINE)));
+            let mut clouds = draw.0.iter().filter(|i| i.mesh == CLOUD);
+            assert!(clouds.clone().any(|i| i.transform.w_axis.z < -2.6));
+            assert!(clouds.all(|i| i.transform.w_axis.z < 1.75));
+            if reduced {
+                assert!(draw.0.len() < count);
+            }
+            count = draw.0.len();
+        }
+    }
+
+    #[test]
+    fn melon_seeds_mark_the_reach_only_after_launch_without_a_ring() {
+        let g = arena();
+        let mut fruit = Field {
+            kind: "mortar".into(),
+            sequence: 5,
+            thrown: Some(v(0., 1.5, 0.)),
+            keg_apex: Some(2.3),
+            pos: v(0., 0., 6.),
+            r: 3.65,
+            max: 3.30,
+            life: 3.30,
+            color: "#f46b88".into(),
+            ..Default::default()
+        };
+        for reduced in [true, false] {
+            let mut d = DrawList(Vec::new());
+            fruit.life = fruit.max;
+            d.power_projectile(&g, &fruit, 0., reduced, Vec3::ZERO);
+            assert!(d.0.is_empty());
+            fruit.life = 0.49;
+            d.power_projectile(&g, &fruit, 0., reduced, Vec3::ZERO);
+            // Only the small cast shadow of the airborne fruit uses discs.
+            assert!(d.0.iter().all(|i| match i.mesh {
+                RING | PLUS => false,
+                DISC => i.color == color("#101827") && i.transform.x_axis.length() < 0.3,
+                _ => true,
+            }));
+            let seeds = d.0.iter().filter(|i| i.mesh == BALL && i.transform.w_axis.y < 0.25);
+            assert!(seeds.clone().count() >= 4);
+            assert!(seeds.into_iter().any(|i| {
+                let delta = i.transform.w_axis.truncate() - fruit.pos;
+                (delta.with_y(0.).length() - fruit.r).abs() < 0.001
+            }));
+        }
+    }
+
+    #[test]
     fn mortar_captures_muzzle_once_without_moving_the_landing_point() {
         let mut g = arena();
         let source = v(0., 1.5, 0.);
@@ -857,7 +1087,19 @@ mod tests {
             }];
             let mut list = DrawList(Vec::new());
             list.power_fields(&g, 1., false, &HashMap::new());
-            assert!(list.0.iter().any(|i| i.mesh == RING));
+            assert_eq!(list.0.iter().any(|i| i.mesh == RING), kind == "updraft");
+            assert!(list
+                .0
+                .iter()
+                .all(|i| i.transform.is_finite() && i.opacity <= 1.));
+            if kind == "pollen" {
+                assert!(list.0.iter().filter(|i| i.mesh == BALL).count() >= 20);
+                assert!(list.0.iter().any(|i| i.mesh == GLOW));
+            }
+            let mut steady = DrawList(Vec::new());
+            steady.power_fields(&g, 1., true, &HashMap::new());
+            assert!(steady.0.len() < list.0.len() && list.0.len() < 180);
+            assert!(steady.0.iter().any(|i| i.mesh == CHIP || i.mesh == LIGHT));
             assert!(list.0.iter().any(|i| i.mesh == CHIP || i.mesh == LIGHT));
             assert!(list.0.iter().all(|i| !matches!(i.mesh, DISC | CLOUD)));
         }

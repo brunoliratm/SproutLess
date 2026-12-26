@@ -41,6 +41,7 @@ impl Game {
             jump_held: i.jump_held,
             sprint: i.sprint,
             fire: i.fire,
+            cancel_fire: i.cancel_fire,
             aim: i.aim,
             reload: i.reload,
             ..Default::default()
@@ -81,7 +82,12 @@ impl Game {
             p.skill = (p.skill - 2.7 * tick).max(0.);
             p.dash = (p.dash - tick).max(0.);
             p.pop_prepare = 0.;
-            if self.weapon_clock(tick, input.fire) {
+            p.stance = Stance::default();
+            if input.cancel_fire {
+                p.draw = 0.;
+            }
+            let fire = input.fire && !input.cancel_fire;
+            if self.weapon_clock(tick, fire) {
                 self.sound("loaded", 0.65);
             }
             self.move_player(tick, input);
@@ -89,7 +95,7 @@ impl Game {
                 self.reload();
             }
             if self.player.tow_target.is_none() {
-                self.primary_fire(tick, input.fire);
+                self.primary_fire(tick, fire);
             }
         }
     }
@@ -111,6 +117,7 @@ impl Game {
             z.bonus_time = 0.;
         }
         z.pop_prepare = 0.;
+        z.stance = Stance::default();
         z.special = (z.special - dt * 1.35).max(0.);
         z.attack = (z.attack - 4. * dt).max(0.);
         z.hit = (z.hit - 4. * dt).max(0.);
@@ -271,6 +278,45 @@ mod tests {
     }
 
     #[test]
+    fn announcement_cancels_bow_draw_for_host_and_lan_guest() {
+        let config = Config {
+            mode: "escolta".into(),
+            side: "zombie".into(),
+            fighter: "arqueiro".into(),
+            ..Default::default()
+        };
+        let mut g = Game::new_lan(config.clone(), config, 58).unwrap();
+        g.result_left = RESULT_TIME;
+        let guest = g.partner_id().unwrap();
+        let hold = Input {
+            fire: true,
+            ..Default::default()
+        };
+        let cancel = Input {
+            cancel_fire: true,
+            ..Default::default()
+        };
+        let release = Input::default();
+        let step = |g: &mut Game, i: &Input| g.step_lan(1. / 60., i, i);
+        let fired = |g: &Game| {
+            let host = g.events.iter().any(|e| e.kind == "shot");
+            let partner = g.events.iter().any(|e| e.name == "npc_gun" && e.id == guest);
+            (host, partner)
+        };
+        step(&mut g, &hold);
+        assert!(g.player.draw > 0.);
+        g.events.clear();
+        step(&mut g, &cancel);
+        assert_eq!(g.player.draw, 0.);
+        step(&mut g, &release);
+        assert_eq!(fired(&g), (false, false));
+
+        step(&mut g, &hold);
+        step(&mut g, &release);
+        assert_eq!(fired(&g), (true, true));
+    }
+
+    #[test]
     fn announcement_keeps_play_and_npc_fire_in_slow_motion_without_scoring() {
         let mut g = duel("milho", false);
         g.finish(true, "Fim");
@@ -385,7 +431,7 @@ mod tests {
         g.remove_spent_defenses();
         let origin = g.defenses[0].pos;
         g.enemies[0].pos = origin + Vec3::NEG_Z * 1.2;
-        g.defenses[0].age = 1.2;
+        g.defenses[0].age = 1.7;
         g.noises.clear();
         g.step(1. / 45., &Input::default());
         assert!(g.over.as_ref().is_some_and(|o| o.won));
@@ -555,7 +601,6 @@ mod tests {
                 let input = Input {
                     fire: true,
                     power: true,
-                    sentry: true,
                     surge: true,
                     ..Default::default()
                 };

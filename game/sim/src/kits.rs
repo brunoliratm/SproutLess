@@ -1,9 +1,8 @@
 //! Personal abilities that have a preparation or movement phase.
 use crate::{space::*, *};
 
-pub const MILHO_PREPARE: f32 = 1.35;
-pub(crate) const MILHO_RELEASE: f32 = MILHO_PREPARE - 0.45;
-pub(crate) const MILHO_SMALL: f32 = 3.6;
+pub const MILHO_PREPARE: f32 = 0.75;
+const MILHO_RELEASE: f32 = MILHO_PREPARE - 0.35;
 const MILHO_ROOTED_DAMAGE: f32 = 0.55;
 pub const MILHO_RADIUS: f32 = 5.;
 pub const MILHO_AFTER: f32 = 3.;
@@ -31,7 +30,8 @@ impl Game {
             && self.over.is_none()
             && match self.hero.id.as_str() {
                 "orquidea" => p.glide > 0.,
-                "milho" => p.pop_prepare > 0.,
+                "milho" => p.stance.active() || p.pop_prepare > 0.,
+                "dioneia" => p.stance.active(),
                 "mergulhador" => self.cable_point().is_some(),
                 "ferreiro" => self.vanguard.rushes.iter().any(|q| {
                     q.owner == 0 && q.phase != vanguard::ForgePhase::Recover
@@ -104,11 +104,71 @@ impl Game {
         }
     }
 
+    /// Both the simulation and renderer must account for the same wall,
+    /// ceiling and arena limits when aiming over the sentry's shoulder.
+    pub fn shoulder_arm(
+        &self,
+        ray: Vec3,
+        blend: f32,
+        recovery: f32,
+        safe_shot: Option<Vec3>,
+    ) -> f32 {
+        let eye = self.eye();
+        let mut limit = blend;
+        for (value, velocity, half) in [
+            (eye.x, ray.x, self.world.half[0]),
+            (eye.z, ray.z, self.world.half[1]),
+        ] {
+            if velocity.abs() > 0.0001 {
+                limit = limit.min((half - 0.19 - value * velocity.signum()) / velocity.abs());
+            }
+        }
+        let boxes = &self.world.obstacles;
+        let reach = space::wall_distance(
+            boxes,
+            eye,
+            ray.normalize(),
+            limit.max(0.) * ray.length(),
+            0.19,
+        );
+        limit = limit.min((reach - 0.025).max(0.) / ray.length()).max(0.);
+        let focus = self.player.pos + Vec3::Y * 1.03;
+        let visible = |t: f32| {
+            let at = eye + ray * t;
+            space::visible_segment(boxes, focus, at, 0.055)
+                && safe_shot.is_none_or(|shot| space::visible_segment(boxes, shot, at, 0.))
+        };
+        // Retraction must precede rendering. Recover the arm gently once
+        // it clears, and check the actual intermediate position too.
+        limit = limit.min(recovery);
+        if !visible(limit) {
+            let mut free = 0.;
+            for _ in 0..9 {
+                let mid = (free + limit) * 0.5;
+                if visible(mid) {
+                    free = mid;
+                } else {
+                    limit = mid;
+                }
+            }
+            limit = free;
+        }
+        limit
+    }
+
     /// Nominal, unscattered primary ray contact for the third-person reticle.
     /// Uses the same obstacle and body trace as these heroes' hitscan weapon.
     pub fn ability_aim_point(&self) -> Vec3 {
         let eye = self.eye();
-        let dir = self.forward();
+        let dir = if self.sentry_view() {
+            self.sentry_bore()
+        } else {
+            self.forward()
+        };
+        self.sight_contact(eye, dir, 0.012)
+    }
+
+    pub(crate) fn sight_contact(&self, eye: Vec3, dir: Vec3, wall_gap: f32) -> Vec3 {
         let max_range = ballistics::range(&self.hero.id).limit;
         let limit = wall_distance(&self.world.obstacles, eye, dir, max_range, 0.);
         let buffer = if self.hero.id == "mergulhador" {
@@ -116,12 +176,19 @@ impl Game {
         } else {
             0.016
         };
+        let block = self.shot_block(eye, dir, limit, buffer, true);
+        let limit = block.map_or(limit, |(d, _)| d);
+        let stop = if block.is_some() {
+            limit
+        } else {
+            (limit - wall_gap).max(0.)
+        };
         let hits = self.body_hits(eye, dir, limit, buffer);
         // The reticle must not give away an invisible adversary's position.
         let distance = hits
             .iter()
             .find(|h| !self.enemies[h.0].hidden())
-            .map_or((limit - 0.012).max(0.), |h| h.1);
+            .map_or(stop, |h| h.1);
         eye + dir * distance
     }
 
@@ -220,23 +287,6 @@ impl Game {
         self.ring(origin + Vec3::Y * 0.08, MILHO_RADIUS, "#ffd25e");
     }
 
-    pub(crate) fn release_pop(&mut self, caster: Target) {
-        let (left, origin) = if caster == Target::Player {
-            (self.player.pop_prepare, self.player.pop_origin)
-        } else {
-            (self.bot(caster).pop_prepare, self.bot(caster).pop_origin)
-        };
-        if left <= 0. || left > MILHO_RELEASE || !self.target_alive(caster) { return; }
-        if caster == Target::Player {
-            self.player.pop_prepare = 0.;
-        } else {
-            let z = self.bot_mut(caster);
-            z.pop_prepare = 0.;
-            z.repath = 0.;
-        }
-        self.fire_pop(caster, origin, true);
-    }
-
     fn first_pop(&mut self, actor: Target, origin: Vec3) {
         self.burst(origin + Vec3::Y * 0.88, 6, "#ffef95");
         if actor == Target::Player {
@@ -246,35 +296,10 @@ impl Game {
         }
     }
 
-    // Do not throw clustered targets out of the big detonation. Trade its
-    // damage for space only when a visible attacker is on a vulnerable ally.
-    fn peel_pop(&self, actor: Target) -> bool {
-        let z = self.bot(actor);
-        let mut threat = None;
-        for foe in self.team_targets(!z.ally) {
-            if self.sees(z, foe, MILHO_SMALL) && !self.protected(foe) {
-                if threat.is_some() { return false; }
-                threat = Some(self.target_pos(foe));
-            }
-        }
-        let Some(near) = threat else { return false };
-        self.team_targets(z.ally).into_iter().any(|a| {
-            if !self.target_alive(a) || dist(self.target_pos(a), near) > 2.65 {return false;}
-            let (hp, max) = self.target_health(a);
-            hp < max * if a == actor { 0.38 } else { 0.66 }
-                && visible_segment(&self.world.obstacles, z.center(), self.target_body(a), 0.015)
-        })
-    }
-
     fn pop_burst(&mut self, caster: Target, origin: Vec3) {
-        self.fire_pop(caster, origin, false);
-    }
-
-    fn fire_pop(&mut self, caster: Target, origin: Vec3, early: bool) {
-        let radius = if early { MILHO_SMALL } else { MILHO_RADIUS };
+        let radius = MILHO_RADIUS;
         let friendly = self.target_friendly(caster);
-        let damage = (if self.teams { 54. } else { 90. })
-            * if early { 0.52 } else { 1. }
+        let damage = (if self.teams { 84. } else { 120. })
             * if caster == Target::Player {
                 self.player.damage
             } else {
@@ -292,10 +317,10 @@ impl Game {
         );
         self.burst(center, 28, "#ffe153");
         if caster == Target::Player {
-            if !early { self.player.bonus_time = MILHO_AFTER; }
+            self.player.bonus_time = MILHO_AFTER;
             self.sound("power", 1.);
         } else {
-            if !early { self.bot_mut(caster).bonus_time = MILHO_AFTER; }
+            self.bot_mut(caster).bonus_time = MILHO_AFTER;
             self.npc_sound(caster, "npc_power", 0.95, Some(center));
         }
         for foe in self.team_targets(!friendly) {
@@ -303,11 +328,7 @@ impl Game {
                 continue;
             }
             let body = self.target_pos(foe);
-            let height = if foe == Target::Player {
-                1.8
-            } else {
-                self.bot(foe).d.height
-            };
+            let height = self.target_hit_height(foe);
             let distance = center.distance(body + Vec3::Y * (center.y - body.y).clamp(0., height));
             if distance > radius
                 || !visible_segment(&self.world.obstacles, center, self.target_body(foe), 0.025)
@@ -316,7 +337,7 @@ impl Game {
             }
             let amount = damage * (1. - 0.62 * distance / radius);
             self.skill_damage(self.actor_id(caster), friendly, foe, amount, center);
-            if early && self.target_alive(foe) && self.result_left <= 0. {
+            if self.target_alive(foe) && self.result_left <= 0. {
                 self.push_target(foe, origin, 2.75);
             }
         }
@@ -325,15 +346,12 @@ impl Game {
         self.blast_cover(center, radius, damage, friendly);
     }
 
-    pub(crate) fn tick_player_pop(&mut self, dt: f32, input: &Input) {
+    pub(crate) fn tick_player_pop(&mut self, dt: f32) {
         if self.player.pop_prepare <= 0. {
             return;
         }
         let origin = self.player.pop_origin;
-        if input.sprint
-            || input.dash
-            || input.jump
-            || !self.player.grounded
+        if !self.player.grounded
             || self.player.hp <= 0.
             || self.player.pos.distance(origin) > 0.30
             || self.sheltered(self.player.pos, true)
@@ -364,8 +382,6 @@ impl Game {
             || z.frozen > 0.
             || !z.grounded()
             || z.pos.distance(origin) > 0.30
-            || z.hp < z.hp_max * 0.26
-            || self.hazard_at(z.pos, z.d.radius, z.ally)
         {
             self.bot_mut(actor).pop_prepare = 0.;
             self.bot_mut(actor).repath = 0.;
@@ -373,10 +389,6 @@ impl Game {
         }
         if z.pop_prepare > MILHO_RELEASE && z.pop_prepare - dt <= MILHO_RELEASE {
             self.first_pop(actor, origin);
-        }
-        if self.bot(actor).pop_prepare <= MILHO_RELEASE && self.peel_pop(actor) {
-            self.release_pop(actor);
-            return true;
         }
         let a = self.bot_mut(actor);
         a.pop_prepare = (a.pop_prepare - dt).max(0.);
@@ -395,6 +407,26 @@ mod tests {
     use crate::aid::tests::{add_bot, team_arena};
 
     #[test]
+    fn corn_reticle_stops_at_a_raised_enemy_shield() {
+        let mut g = team_arena();
+        g.hero = data().plants.iter().find(|h| h.id == "milho").unwrap();
+        g.player.pos = Vec3::ZERO;
+        g.player.yaw = 0.;
+        g.player.pitch = 0.;
+        g.plant_corn(Target::Player);
+        g.player.stance.blend = 1.;
+        let guard = add_bot(&mut g, "ferreiro", false, Vec3::NEG_Z * 6.);
+        let body = g.ability_aim_point();
+        g.set_shield(guard, true);
+        let shield = g.hand_shield(g.bot(guard).id, false).unwrap().center();
+        let aim = g.ability_aim_point();
+        assert!((aim.z - shield.z).abs() < 0.001);
+        assert!(aim.z > body.z);
+        g.set_shield(guard, false);
+        assert_eq!(g.ability_aim_point(), body);
+    }
+
+    #[test]
     fn rooted_corn_reduces_damage_on_all_three_paths_only_until_release() {
         let mut g = team_arena();
         g.hero = data().plants.iter().find(|h| h.id == "milho").unwrap();
@@ -411,20 +443,15 @@ mod tests {
         };
         let normal = full(&mut g);
         g.player.hp = g.player.hp_max;
-        g.use_power();
+        g.player.surge.charge = 100.;
+        g.player_surge();
         assert_eq!(g.player.pop_prepare, MILHO_PREPARE);
         assert!(g.ability_camera());
         assert!((full(&mut g) - normal * MILHO_ROOTED_DAMAGE).abs() < 0.001);
         g.player.hp = g.player.hp_max;
-        g.tick_player_pop(
-            0.03,
-            &Input {
-                sprint: true,
-                ..Default::default()
-            },
-        );
+        g.tick_player_pop(MILHO_PREPARE);
         assert!(!g.ability_camera());
-        assert!(g.player.power_cd > 0.);
+        assert_eq!(g.player.power_cd, 0.);
         assert!((full(&mut g) - normal).abs() < 0.001);
 
         let ally = add_bot(&mut g, "milho", true, Vec3::X * 3.);

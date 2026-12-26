@@ -243,7 +243,6 @@ fn countdown_allows_looking_but_locks_the_whole_team_and_clock() {
         sprint: true,
         dash: true,
         power: true,
-        sentry: true,
         ..Default::default()
     };
     for _ in 0..15 {
@@ -832,7 +831,6 @@ fn side_swap_resets_combat_and_cover_preserving_the_roster_and_score() {
         .clear_of_route(&future.bounds(), ROUTE_CLEARANCE, true));
     assert!(g.placement_issue(&future).is_some());
     g.deploy(future);
-    g.player.charge = 78.;
     g.player.surge.charge = 78.;
     g.allies[0].surge.charge = 90.;
     g.enemies[0].surge.charge = 100.;
@@ -850,7 +848,6 @@ fn side_swap_resets_combat_and_cover_preserving_the_roster_and_score() {
     assert!(g.allies.iter().chain(&g.enemies).all(|z| z.hp == z.hp_max));
     assert!(g.defenses.is_empty() && g.bullets.is_empty() && g.fields.is_empty());
     assert_eq!(g.world.obstacles.len(), n);
-    assert_eq!(g.player.charge, 0.);
     assert_eq!(g.player.surge.charge, 0.);
     assert!(g
         .allies

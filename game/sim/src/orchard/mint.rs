@@ -41,100 +41,169 @@ impl HealQuota {
 }
 
 impl Game {
-    pub(super) fn mint_recipient(&self, actor: Target) -> Option<Target> {
-        let friendly = self.target_friendly(actor);
+    fn mint_reaches(&self, actor: Target, t: Target) -> bool {
+        let from = self.target_pos(actor);
+        let to = self.target_pos(t);
+        !self.orchard_hidden(t)
+            && dist(from, to) <= REACH
+            && (from.y - to.y).abs() < 1.4
+            && self.orchard_visible(self.target_body(actor), t)
+    }
+
+    fn mint_recipient(&self, actor: Target) -> Option<Target> {
         let pos = self.target_pos(actor);
-        let from = self.target_body(actor);
-        let gaze = if actor == Target::Player {
-            self.forward()
-        } else {
-            let z = self.bot(actor);
-            Vec3::new(z.angle.sin(), 0., z.angle.cos())
-        };
-        self.orchard_friends(friendly)
+        self.orchard_friends(self.target_friendly(actor))
             .into_iter()
-            .filter(|&t| {
-                t != actor
-                    && self.orchard_visible(from, t)
-                    && dist(pos, self.target_pos(t)) <= REACH
-                    && (self.target_pos(t).y - pos.y).abs() < 1.4
-            })
             .filter_map(|t| {
                 let (hp, max) = self.orchard_health(t);
-                let missing = (max - hp).max(0.);
-                if missing < 1. {
+                let missing = max - hp;
+                if t == actor || missing <= 0. || !self.mint_reaches(actor, t) {
                     return None;
                 }
-                let delta = self.target_body(t) - from;
-                let aim = gaze.dot(delta.normalize_or_zero());
-                // Prefer wounded front-line allies; an explicit aim has
-                // additional weight but never heals a healthy body first.
-                let score = missing / max.max(1.)
-                    + 0.18 * (missing / 75.).min(1.)
-                    + 0.23
-                        * if actor == Target::Player {
-                            ((aim - 0.94) / 0.06).clamp(0., 1.)
-                        } else {
-                            0.
-                        }
+                let mut score = missing / max.max(1.) + 0.18 * (missing / 75.).min(1.)
                     - 0.016 * dist(pos, self.target_pos(t));
+                if actor == Target::Player {
+                    let delta = self.target_body(t) - self.eye();
+                    let aim = self.forward().dot(delta.normalize_or_zero());
+                    if aim < 0.80 {
+                        return None;
+                    }
+                    score += 2. * ((aim - 0.94) / 0.06).clamp(0., 1.);
+                }
                 Some((t, score))
             })
             .max_by(|a, b| a.1.total_cmp(&b.1))
             .map(|(t, _)| t)
     }
 
-    pub(super) fn mint_preview(&self) -> PowerPreview {
-        let from = self.surface(self.player.pos);
-        if let Some(t) = self.mint_recipient(Target::Player) {
-            let to = self.target_pos(t);
-            let mut p = PowerPreview::new(to, 0., DURATION, "raiz", true);
-            p.centers.push(from);
-            p.centers.push(to);
-            p
+    pub(crate) fn control_mint(&mut self, i: &Input) {
+        let p = &self.player;
+        // Q/C previews suppress aim to cancel firearm input. Keep an
+        // existing root on physical RMB, but don't acquire one in a preview.
+        // Pauses and disconnected guests clear both modifiers.
+        let keeping = i.power_alt && self.orchard.mint.iter().any(|m| m.owner == 0 && m.target.is_some());
+        let held = ((i.aim && !i.cancel_fire) || keeping)
+            && !i.fire
+            && !i.dash
+            && p.dash <= 0.
+            && self.target_alive(Target::Player)
+            && !self.sheltered(p.pos, true)
+            && !self.vanguard_locked(0);
+        if held {
+            self.hold_mint(Target::Player);
         } else {
-            PowerPreview::new(from, MINT_GARDEN_RADIUS, DURATION, "jardim", true)
+            self.release_mint(0);
         }
+    }
+
+    fn release_mint(&mut self, owner: u64) {
+        self.orchard
+            .mint
+            .retain(|m| m.owner != owner || m.target.is_none());
+    }
+
+    fn hold_mint(&mut self, actor: Target) {
+        let owner = self.actor_id(actor);
+        let friendly = self.target_friendly(actor);
+        let current = self
+            .orchard
+            .mint
+            .iter()
+            .find(|m| m.owner == owner && m.target.is_some())
+            .and_then(|m| m.target)
+            .and_then(|key| self.orchard_target(key, friendly))
+            .filter(|&t| self.mint_reaches(actor, t));
+        // Moving the crosshair must not reset the pulse clock. A topped-up
+        // partner can keep the root until another wounded ally needs it.
+        if let Some(t) = current {
+            let (hp, max) = self.orchard_health(t);
+            if hp < max {
+                return;
+            }
+        }
+        let next = self.mint_recipient(actor);
+        if next.is_none() && current.is_some() && actor == Target::Player {
+            return;
+        }
+        self.release_mint(owner);
+        if let Some(t) = next {
+            self.add_mint(actor, Some(t));
+        }
+    }
+
+    fn inside_mint_garden(&self, center: Vec3, t: Target) -> bool {
+        let pos = self.target_pos(t);
+        dist(pos, center) <= MINT_GARDEN_RADIUS
+            && (pos.y - center.y).abs() <= 0.9
+            && self.orchard_visible(center + Vec3::Y * 0.16, t)
+    }
+
+    pub(super) fn mint_garden_needed(&self, actor: Target) -> bool {
+        let z = self.bot(actor);
+        let center = self.surface(z.pos);
+        z.hp < z.hp_max * 0.68
+            || self.orchard_friends(z.ally).into_iter().any(|t| {
+                let (hp, max) = self.orchard_health(t);
+                t != actor && max - hp >= 22. && self.inside_mint_garden(center, t)
+            })
+    }
+
+    pub(super) fn mint_preview(&self) -> PowerPreview {
+        PowerPreview::new(
+            self.surface(self.player.pos),
+            MINT_GARDEN_RADIUS,
+            DURATION,
+            "jardim",
+            true,
+        )
     }
 
     pub(super) fn cast_mint(&mut self, actor: Target) {
         let owner = self.actor_id(actor);
-        let friendly = self.target_friendly(actor);
-        let center = self.surface(self.target_pos(actor));
-        let target = self.mint_recipient(actor);
-        let to = target.map_or(center, |t| self.target_pos(t));
-        self.orchard.mint.retain(|m| m.owner != owner);
+        self.orchard
+            .mint
+            .retain(|m| m.owner != owner || m.target.is_some());
+        self.add_mint(actor, None);
+    }
+
+    fn add_mint(&mut self, actor: Target, target: Option<Target>) {
         if self.orchard.mint.len() >= MAX_GROUPS {
             return;
         }
-        let key = target.map(|t| self.orchard_key(t));
+        let center = self.surface(self.target_pos(actor));
         self.orchard.mint.push(MintLink {
-            owner,
-            friendly,
-            target: key,
+            owner: self.actor_id(actor),
+            friendly: self.target_friendly(actor),
+            target: target.map(|t| self.orchard_key(t)),
             center,
             from: center,
-            to,
+            to: target.map_or(center, |t| self.target_pos(t)),
             age: 0.,
             life: DURATION,
             active: true,
-            next: 0.42,
+            // Starting over must never beat the cadence of holding a root.
+            next: if target.is_some() { INTERVAL } else { 0.42 },
         });
     }
 
     /// Called by the common healing path after it has computed the actual
-    /// missing health. Only recipients of a currently active root are capped.
+    /// missing health. Overlapping roots and gardens share a recipient quota.
     pub(crate) fn orchard_cap_heal(&mut self, recipient: Target, value: f32) -> f32 {
         if value <= 0. || !value.is_finite() {
             return 0.;
         }
         let key = self.orchard_key(recipient);
-        let roots = self
-            .orchard
-            .mint
-            .iter()
-            .any(|m| m.active && (m.target == Some(key) || key == Recipient::Actor(m.owner)));
-        if !roots {
+        let covered = self.orchard.mint.iter().any(|m| {
+            m.active
+                && match m.target {
+                    Some(t) => t == key || key == Recipient::Actor(m.owner),
+                    None => {
+                        m.friendly == self.target_friendly(recipient)
+                            && self.inside_mint_garden(m.center, recipient)
+                    }
+                }
+        });
+        if !covered {
             return value;
         }
         if let Some(q) = self
@@ -165,51 +234,77 @@ impl Game {
             q.life = (q.life - dt).max(0.);
         }
         self.orchard.quotas.retain(|q| q.life > 0.);
+        // Bots can maintain a root during Q cooldown. LAN proxies receive
+        // their own input in the player view, including rival guests.
+        for t in (0..self.allies.len())
+            .map(Target::Ally)
+            .chain((0..self.enemies.len()).map(Target::Enemy))
+        {
+            let z = self.bot(t);
+            if z.kind != "hortela" || self.is_human_id(z.id) {
+                continue;
+            }
+            if z.valid()
+                && z.frozen <= 0.
+                && !self.vanguard_locked(z.id)
+                && !self.sheltered(z.pos, z.ally)
+            {
+                self.hold_mint(t);
+            } else {
+                self.release_mint(z.id);
+            }
+        }
         for i in 0..self.orchard.mint.len() {
             let m = self.orchard.mint[i].clone();
-            let Some(owner) = self.orchard_actor(m.owner, m.friendly) else {
-                self.orchard.mint[i].life = 0.;
-                continue;
-            };
-            let from = self.target_pos(owner);
-            let target = m.target.and_then(|t| self.orchard_target(t, m.friendly));
-            let active = if m.target.is_some() {
-                target.is_some_and(|t| {
-                    dist(from, self.target_pos(t)) <= REACH
-                        && (from.y - self.target_pos(t).y).abs() < 1.4
-                        && self.orchard_visible(self.target_body(owner), t)
-                })
-            } else {
-                dist(from, m.center) <= MINT_GARDEN_RADIUS
-                    && (from.y - m.center.y).abs() <= 0.9
-                    && visible_segment(
-                        &self.world.obstacles,
-                        m.center + Vec3::Y * 0.16,
-                        self.target_body(owner),
-                        0.012,
-                    )
-            };
-            let to = target.map_or(m.center, |t| self.target_pos(t));
-            let root = &mut self.orchard.mint[i];
-            root.from = from;
-            root.to = to;
-            root.active = active;
-            root.age += dt;
-            root.life = (root.life - dt).max(0.);
-            root.next = (root.next - dt).max(0.);
-            let pulse = active && root.life > 0. && root.next <= 0.;
-            if root.next <= 0. {
-                root.next = INTERVAL;
+            let field = &mut self.orchard.mint[i];
+            field.next = (field.next - dt).max(0.);
+            // A held root has no deadline. Keep the animation clock moving
+            // past the initial growth while staying inside snapshot bounds.
+            field.age += dt;
+            if field.age >= 2. * DURATION {
+                field.age -= DURATION;
             }
+            let pulse = field.next <= 0.;
             if pulse {
-                let amount = if m.target.is_some() { 6.0 } else { 6.5 };
-                let mut healed = self.orchard_heal(m.owner, m.friendly, owner, amount, "#83edac");
-                if let Some(t) = target {
-                    healed += self.orchard_heal(m.owner, m.friendly, t, amount, "#83edac");
+                field.next = INTERVAL;
+            }
+            let healed = if let Some(key) = m.target {
+                let Some((owner, target)) = self
+                    .orchard_actor(m.owner, m.friendly)
+                    .zip(self.orchard_target(key, m.friendly))
+                    .filter(|&(a, t)| {
+                        !self.sheltered(self.target_pos(a), m.friendly) && self.mint_reaches(a, t)
+                    })
+                else {
+                    self.orchard.mint[i].life = 0.;
+                    continue;
+                };
+                let from = self.target_pos(owner);
+                let to = self.target_pos(target);
+                let root = &mut self.orchard.mint[i];
+                root.from = from;
+                root.to = to;
+                root.center = from;
+                if !pulse {
+                    continue;
                 }
-                if healed > 0. {
-                    self.world_sound(m.center, "heal", 0.32);
+                self.orchard_heal(m.owner, m.friendly, owner, 6., "#83edac")
+                    + self.orchard_heal(m.owner, m.friendly, target, 6., "#83edac")
+            } else {
+                field.life = (field.life - dt).max(0.);
+                if !pulse || field.life <= 0. {
+                    continue;
                 }
+                let mut total = 0.;
+                for t in self.orchard_friends(m.friendly) {
+                    if self.inside_mint_garden(m.center, t) {
+                        total += self.orchard_heal(m.owner, m.friendly, t, 6.5, "#83edac");
+                    }
+                }
+                total
+            };
+            if healed > 0. {
+                self.world_sound(self.orchard.mint[i].center, "heal", 0.32);
             }
         }
         self.orchard.mint.retain(|m| m.life > 0.);
@@ -221,41 +316,179 @@ mod tests {
     use super::*;
     use crate::orchard::tests::{ally, arena};
 
+    fn hold(g: &mut Game) {
+        g.control_mint(&Input {
+            aim: true,
+            ..Default::default()
+        });
+    }
+
     #[test]
-    fn root_shares_healing_but_a_wall_or_leaving_the_garden_stops_it() {
+    fn root_prioritizes_aim_tracks_the_same_ally_and_retargets_after_healing() {
         let mut g = arena("hortela");
-        let mate = ally(&mut g, "bambu", Vec3::X * 3.);
+        let mate = ally(&mut g, "bambu", Vec3::NEG_Z * 4.);
+        let low = ally(&mut g, "milho", Vec3::new(2., 0., -3.));
+        g.bot_mut(mate).hp -= 4.;
+        g.bot_mut(low).hp = 10.;
         g.player.hp = 30.;
+        let cd = g.player.power_cd;
+        hold(&mut g);
+        let id = g.orchard_key(mate);
+        assert_eq!(g.orchard.mint[0].target, Some(id));
+        g.bot_mut(mate).pos = Vec3::X * 6.;
+        hold(&mut g);
+        g.tick_orchard(INTERVAL);
+        assert_eq!(g.orchard.mint[0].to, g.bot(mate).pos);
+        assert_eq!(g.player.hp, 36.);
+        assert_eq!(g.bot(mate).hp, g.bot(mate).hp_max);
+        hold(&mut g);
+        assert_eq!(g.orchard.mint[0].target, Some(g.orchard_key(low)));
+        assert_eq!(g.player.power_cd, cd);
+        for _ in 0..350 {
+            hold(&mut g);
+            g.tick_orchard(0.1);
+        }
+        assert!(g.bot(low).hp > 10. && g.orchard.valid());
+        assert_eq!(g.orchard.mint.len(), 1);
+    }
+
+    #[test]
+    fn a_hidden_ally_cannot_be_traced_by_the_root() {
+        let mut g = arena("hortela");
+        let mate = ally(&mut g, "pitaya", Vec3::NEG_Z * 3.);
+        g.bot_mut(mate).hp -= 25.;
+        hold(&mut g);
+        assert_eq!(g.orchard.mint.len(), 1);
+        g.bot_mut(mate).bonus_time = 4.;
+        g.tick_orchard(0.05);
+        hold(&mut g);
+        assert!(g.orchard.mint.is_empty());
+        g.bot_mut(mate).bonus_time = 0.;
+        hold(&mut g);
+        assert_eq!(g.orchard.mint.len(), 1);
+    }
+
+    #[test]
+    fn root_breaks_before_a_pulse_and_taps_cannot_speed_it_up() {
+        let mut g = arena("hortela");
+        let mate = ally(&mut g, "bambu", Vec3::NEG_Z * 3.);
         g.bot_mut(mate).hp = 25.;
-        let p = g.orchard_preview();
-        assert_eq!(p.kind, "raiz");
-        g.orchard_cast(&p);
-        g.tick_orchard(0.45);
-        assert!(g.player.hp > 30. && g.bot(mate).hp > 25.);
-        let hp = (g.player.hp, g.bot(mate).hp);
+        for stop in [
+            Input::default(),
+            Input {
+                aim: true,
+                fire: true,
+                ..Default::default()
+            },
+            Input {
+                aim: true,
+                cancel_fire: true,
+                ..Default::default()
+            },
+            Input {
+                aim: true,
+                dash: true,
+                ..Default::default()
+            },
+        ] {
+            hold(&mut g);
+            g.tick_orchard(INTERVAL - 0.02);
+            g.control_mint(&stop);
+            g.tick_orchard(0.05);
+            assert!(g.orchard.mint.is_empty());
+            assert_eq!(g.bot(mate).hp, 25.);
+        }
+        hold(&mut g);
+        g.bot_mut(mate).pos = Vec3::NEG_Z * (REACH + 0.1);
+        g.tick_orchard(INTERVAL);
+        assert!(g.orchard.mint.is_empty());
+        g.bot_mut(mate).pos = Vec3::NEG_Z * 3.;
+        hold(&mut g);
         g.world.obstacles.push(Obstacle {
-            x: 1.5,
-            z: 0.,
-            w: 0.2,
-            d: 4.,
+            x: 0.,
+            z: -1.5,
+            w: 4.,
+            d: 0.2,
             h: 3.,
             base: 0.,
             shape: 0,
         });
-        g.tick_orchard(0.7);
-        assert_eq!(hp, (g.player.hp, g.bot(mate).hp));
-        assert!(!g.orchard.mint[0].active);
+        g.tick_orchard(INTERVAL);
+        assert!(g.orchard.mint.is_empty());
+        assert_eq!(g.bot(mate).hp, 25.);
+    }
 
+    #[test]
+    fn garden_coexists_with_root_and_pulses_where_planted_until_expiry() {
         let mut g = arena("hortela");
+        let mate = ally(&mut g, "bambu", Vec3::NEG_Z * 2.);
+        let outside = ally(&mut g, "milho", Vec3::X * 2.26);
+        let covered = ally(&mut g, "cacau", Vec3::X * -2.);
+        for t in [mate, outside, covered] {
+            g.bot_mut(t).hp = 25.;
+        }
         g.player.hp = 30.;
+        g.world.obstacles.push(Obstacle {
+            x: -1.,
+            z: 0.,
+            w: 0.2,
+            d: 3.,
+            h: 3.,
+            base: 0.,
+            shape: 0,
+        });
+        hold(&mut g);
         let p = g.orchard_preview();
-        assert_eq!(p.kind, "jardim");
+        assert_eq!((p.kind, p.radius, p.seconds), ("jardim", 2.25, 8.));
         g.orchard_cast(&p);
-        g.tick_orchard(0.45);
-        assert!(g.player.hp > 30.);
-        g.player.pos = Vec3::X * 4.;
-        let hp = g.player.hp;
+        assert_eq!(g.orchard.mint.len(), 2);
+        g.tick_orchard(INTERVAL);
+        assert_eq!((g.player.hp, g.bot(mate).hp), (42.5, 37.5));
+        g.control_mint(&Input::default());
+        g.player.pos = Vec3::Z * 5.;
         g.tick_orchard(0.7);
-        assert_eq!(g.player.hp, hp);
+        assert_eq!((g.player.hp, g.bot(mate).hp), (42.5, 44.));
+        assert_eq!((g.bot(outside).hp, g.bot(covered).hp), (25., 25.));
+        g.tick_orchard(7.);
+        assert!(g.orchard.mint.is_empty());
+    }
+
+    #[test]
+    fn garden_heals_living_core_and_pots_and_respects_the_shared_quota() {
+        let mut g = arena("hortela");
+        g.mode = "defesa".into();
+        g.core.pos = Vec3::X * 1.6;
+        g.core.hp_max = 100.;
+        g.core.hp = 20.;
+        let mut pot = Defense::new(DefenseKind::Dew, Vec3::NEG_Z * 1.8, 0., true, 0);
+        pot.potted = true;
+        pot.hp = 10.;
+        g.deploy(pot);
+        let dead = ally(&mut g, "milho", Vec3::Z);
+        g.bot_mut(dead).hp = 0.;
+        g.orchard_cast(&g.orchard_preview());
+        g.tick_orchard(0.45);
+        assert_eq!(g.bot(dead).hp, 0.);
+        assert_eq!(g.core.hp, 26.5);
+        assert_eq!(g.defenses[0].hp, 16.5);
+        assert_eq!(g.restore_by(None, Target::Core, 60.), CAP - 6.5);
+        assert_eq!(g.core.hp, 20. + CAP);
+    }
+
+    #[test]
+    fn bots_hold_roots_independently_of_garden_cooldown_and_skip_humans() {
+        let mut g = arena("milho");
+        let bot = ally(&mut g, "hortela", Vec3::Z * 4.);
+        g.player.hp = 30.;
+        g.bot_mut(bot).ability = 8.;
+        g.tick_orchard(INTERVAL);
+        assert_eq!(g.player.hp, 36.);
+        assert!(!g.mint_garden_needed(bot));
+        g.bot_mut(bot).pos = Vec3::Z;
+        assert!(g.mint_garden_needed(bot));
+        g.orchard.mint.clear();
+        g.partner_id = Some(g.bot(bot).id);
+        g.tick_orchard(INTERVAL);
+        assert!(g.orchard.mint.is_empty());
     }
 }

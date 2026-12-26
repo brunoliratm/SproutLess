@@ -20,6 +20,16 @@ pub(super) struct Leaf {
     tip: Vec3,
     kind: Blade,
     clearance: Option<BladeClearance>,
+    contacts: Vec<Contact>,
+}
+
+#[derive(Debug, Clone)]
+struct Contact {
+    other: usize,
+    normal: Vec3,
+    gap: f32,
+    own: [f32; flex::LINKS + 1],
+    neighbour: [f32; flex::LINKS + 1],
 }
 
 impl Model {
@@ -27,7 +37,8 @@ impl Model {
         if !matches!(self.rig.kind, Kind::Plant) {
             return Vec::new();
         }
-        self.parts
+        let mut leaves: Vec<Leaf> = self
+            .parts
             .iter()
             .enumerate()
             .filter_map(|(part, p)| {
@@ -54,6 +65,7 @@ impl Model {
                     root,
                     tip,
                     kind,
+                    contacts: Vec::new(),
                     clearance: (kind != Blade::Sheath).then(|| {
                         let ceiling = match kind {
                             Blade::MintGround => Some(0.41),
@@ -64,7 +76,43 @@ impl Model {
                     }),
                 })
             })
-            .collect()
+            .collect();
+        // A fan shares one animated joint, so its contact normals travel
+        // with the branch, including during non-uniform Surge growth.
+        for i in 0..leaves.len() {
+            let (previous, rest) = leaves.split_at_mut(i);
+            let a = &mut rest[0];
+            if a.kind != Blade::Crown {
+                continue;
+            }
+            let joint = a.branch(self);
+            let axis = |l: &Leaf| (l.tip - l.root).normalize();
+            for (j, b) in previous.iter().enumerate() {
+                if b.kind != Blade::Crown || b.branch(self) != joint {
+                    continue;
+                }
+                let Some(normal) = (axis(a) - axis(b)).try_normalize() else {
+                    continue;
+                };
+                let (left, own) = a.support(self, normal);
+                let (right, neighbour) = b.support(self, -normal);
+                let gap = left + right;
+                if gap > 0.001
+                    && gap < 0.4 * (a.tip - a.root).length().max((b.tip - b.root).length())
+                {
+                    // Cache separation planes only for distinct neighbouring
+                    // blades. Some layered petals intentionally share a seam.
+                    a.contacts.push(Contact {
+                        other: j,
+                        normal,
+                        gap,
+                        own,
+                        neighbour,
+                    });
+                }
+            }
+        }
+        leaves
     }
 
     /// The two short forward leaves of the player's cob, in part coordinates.
@@ -195,6 +243,105 @@ impl BladeClearance {
 pub(super) struct BladePose {
     part: usize,
     matrices: [Mat4; flex::LINKS + 2],
+}
+
+// Each support interval bounds a whole skinning link, including the portions
+// of adjacent links which blend into it. Solve in the moving fan's frame.
+impl Leaf {
+    fn branch(&self, model: &Model) -> usize {
+        let nodes = &model.rig.nodes;
+        let mut index = model.parts[self.part].node;
+        while nodes[index].parent >= 0 && nodes[index].name != "flutter" {
+            index = nodes[index].parent as usize;
+        }
+        index
+    }
+
+    fn support(&self, model: &Model, normal: Vec3) -> (f32, [f32; flex::LINKS + 1]) {
+        let axis = self.tip - self.root;
+        let mut bounds = [f32::INFINITY; flex::LINKS + 1];
+        for vertex in &model.parts[self.part].vertices {
+            let point = Vec3::from_slice(vertex);
+            let row = (point - self.root).dot(axis) * flex::LINKS as f32 / axis.length_squared();
+            let j = (row as usize).min(flex::LINKS - 1);
+            for bound in &mut bounds[j..=j + 1] {
+                *bound = bound.min(normal.dot(point));
+            }
+        }
+        let low = bounds.into_iter().fold(f32::INFINITY, f32::min);
+        (low, bounds.map(|h| h - low))
+    }
+
+    fn travel(&self, pose: &BladePose, normal: Vec3, setback: &[f32]) -> f32 {
+        let d = self.tip - self.root;
+        let outward = Vec3::new(d.x, 0., d.z).normalize_or(Vec3::Z);
+        let axes = [outward, Vec3::Y, Vec3::Y.cross(outward)];
+        let mut travel = 0.0f32;
+        for ((link, m), extra) in self
+            .clearance
+            .iter()
+            .flat_map(|c| &c.links)
+            .zip(&pose.matrices[1..])
+            .zip(setback)
+        {
+            if link.min.x > link.max.x {
+                continue;
+            }
+            let delta = *m - Mat4::IDENTITY;
+            let projection = Vec3::from_array(axes.map(|v| delta.transform_vector3(v).dot(normal)));
+            let shift = (m.transform_point3(self.root) - self.root).dot(normal);
+            // The narrow petiole sets the closest rest distance. The outer
+            // links have more room and can keep their full swing until then.
+            travel = travel.max(-shift - link.support_min(projection) - extra);
+        }
+        travel
+    }
+}
+
+fn absorb(pose: &mut BladePose, fraction: f32) {
+    for matrix in &mut pose.matrices[2..] {
+        *matrix = Mat4::IDENTITY * (1. - fraction) + *matrix * fraction;
+    }
+}
+
+pub(super) fn resolve_contacts(model: &Model, globals: &[Mat4], poses: &mut [BladePose]) {
+    for (i, a) in model.leaves.iter().enumerate() {
+        if a.kind != Blade::Crown {
+            continue;
+        }
+        for c in &a.contacts {
+            let b = &model.leaves[c.other];
+            let closing = a.travel(&poses[i], c.normal, &c.own)
+                + b.travel(&poses[c.other], -c.normal, &c.neighbour);
+            // Project both predicted bends up to first contact. Later pairs
+            // can only shrink their inward travel, so one sweep suffices.
+            let room = c.gap - 0.001;
+            if closing > room {
+                let fraction = room / closing;
+                absorb(&mut poses[i], fraction);
+                absorb(&mut poses[c.other], fraction);
+            }
+        }
+
+        if model.id == "maracuja" && a.root.y < 1. {
+            let joint = a.branch(model);
+            let branch = &model.rig.nodes[joint];
+            let body = globals[branch.parent as usize].inverse()
+                * globals[joint]
+                * Mat4::from_translation(-branch.position);
+            // A tangent to the large fruit also encloses the lateral buds
+            // and stalk. The coil rides the joint in front of the fan.
+            let normal = Vec3::new(a.root.x.signum() * 0.6, 0., -1.);
+            let local = body.transpose().mul_vec4(normal.extend(0.)).truncate();
+            let clearance = body.transform_point3(a.root).dot(normal) - 0.451;
+            for (direction, gap) in [(local, clearance), (-Vec3::Z, -a.root.z - 0.245)] {
+                let travel = a.travel(&poses[i], direction, &[0.; flex::LINKS + 1]);
+                if travel > gap {
+                    absorb(&mut poses[i], gap.max(0.) / travel);
+                }
+            }
+        }
+    }
 }
 
 // The face and stalk share one exported surface. Keep the root collar
@@ -382,7 +529,68 @@ mod tests {
     // anatomy; the tiny seam at the attachment is intentionally shared.
     #[test]
     fn mint_blades_clear_stalks_and_keep_their_petioles() {
-        check_blades("hortela", 0..66);
+        check_blades("hortela", 0..66, false);
+    }
+
+    #[test]
+    fn passionfruit_fans_clear_each_other_the_fruit_and_both_coils() {
+        check_blades("maracuja", 0..40, true);
+    }
+
+    #[test]
+    fn opposing_gusts_are_absorbed_only_at_contact() {
+        let model = actor("maracuja");
+        let (i, c) = model
+            .leaves
+            .iter()
+            .enumerate()
+            .filter(|(_, a)| a.root.y < 1.)
+            .flat_map(|(i, a)| a.contacts.iter().map(move |c| (i, c)))
+            .min_by(|(_, a), (_, b)| a.gap.total_cmp(&b.gap))
+            .expect("fan has contacting blades");
+        let rest: Vec<_> = model
+            .rig
+            .nodes
+            .iter()
+            .map(|n| Mat4::from_translation(n.position))
+            .collect();
+        let state = State {
+            sway: Some(Sway::default()),
+            ..State::default()
+        };
+        for strength in [0.002, 0.36] {
+            let mut pose = model.pose(0., &state);
+            let pair = [(i, c.normal), (c.other, -c.normal)];
+            for (j, n) in pair {
+                for (k, m) in pose.blades[j].matrices[1..].iter_mut().enumerate() {
+                    *m = Mat4::from_translation(
+                        -n * strength * (k as f32 / flex::LINKS as f32).powi(2),
+                    );
+                }
+            }
+            let separation = |p: &Pose| {
+                pair.map(|(j, n)| {
+                    p.points(&model, model.leaves[j].part)
+                        .into_iter()
+                        .map(|v| n.dot(v))
+                        .fold(f32::INFINITY, f32::min)
+                })
+                .into_iter()
+                .sum::<f32>()
+            };
+            let before = separation(&pose);
+            resolve_contacts(&model, &rest, &mut pose.blades);
+            if strength > 0.1 {
+                assert!(before < 0. && separation(&pose) > 0.);
+            } else {
+                assert_eq!(before, separation(&pose));
+            }
+        }
+    }
+
+    #[test]
+    fn lily_petals_clear_their_neighbours_in_wind_and_surge() {
+        check_blades("lirio", [0, 1, 4, 9, 13, 19, 24, 27, 34, 37], true);
     }
 
     #[test]
@@ -391,12 +599,23 @@ mod tests {
             // Mint has its own full audit. The bulb and the water lily
             // have fitted whorls around a fruit instead of ground leaves.
             if !matches!(id, "hortela" | "cebola" | "vitoria") {
-                check_blades(id, [0, 2, 9, 13, 15, 22, 27, 32, 39, 44]);
+                check_blades(id, [0, 2, 9, 13, 15, 22, 27, 32, 39, 44], false);
             }
         }
     }
 
-    fn check_blades(id: &str, frames: impl IntoIterator<Item = usize>) {
+    #[test]
+    fn rooted_heads_clear_their_collars_during_retraction_and_aiming() {
+        for id in ["dioneia", "milho"] {
+            audit_blades(id, 0..49, false, true);
+        }
+    }
+
+    fn check_blades(id: &str, frames: impl IntoIterator<Item = usize>, crown: bool) {
+        audit_blades(id, frames, crown, false)
+    }
+
+    fn audit_blades(id: &str, frames: impl IntoIterator<Item = usize>, crown: bool, rooted: bool) {
         use std::collections::HashMap;
         type Triangle = [Vec3; 3];
         fn cells(triangle: Triangle) -> impl Iterator<Item = (i32, i32, i32)> {
@@ -428,7 +647,13 @@ mod tests {
 
         let model = actor(id);
         let protected = |leaf: &Leaf| {
-            id == "hortela" || (leaf.kind == Blade::Skirt && leaf.root.y < BASAL_HEIGHT)
+            if crown {
+                leaf.kind == Blade::Crown
+                    && model.parts[leaf.part].surface == 1
+                    && (id == "lirio" || leaf.root.y < 1.)
+            } else {
+                id == "hortela" || (leaf.kind == Blade::Skirt && leaf.root.y < BASAL_HEIGHT)
+            }
         };
         assert!(
             model.leaves.iter().any(protected),
@@ -441,7 +666,16 @@ mod tests {
         for frame in frames {
             let time = frame as f32 * 0.117;
             let direction = Vec3::new((time * 2.1).sin(), 0., (time * 2.1).cos());
-            let mut state = if frame < 8 {
+            let mut state = if rooted {
+                State {
+                    grounded_pose: (frame % 25) as f32 / 24.,
+                    base_turn: time.sin() * 2.7,
+                    turn: direction.x,
+                    aim_pitch: direction.z * 0.7,
+                    surge: if frame > 24 { 1. } else { 0. },
+                    ..Default::default()
+                }
+            } else if frame < 8 {
                 State::default()
             } else {
                 State {
@@ -510,15 +744,23 @@ mod tests {
                 let points = pose.points(&model, leaf.part);
                 let matrix = pose.matrices[leaf.part];
                 let socket = matrix.transform_point3(leaf.root);
+                let corolla = id == "lirio" && leaf.kind == Blade::Crown;
                 assert!(
-                    rigid
-                        .iter()
-                        .any(|(part, triangle)| pose.blade(*part).is_none()
-                            && triangle.iter().any(|p| p.distance(socket) < 0.006)),
+                    corolla
+                        || rigid
+                            .iter()
+                            .any(|(part, triangle)| pose.blade(*part).is_none()
+                                && triangle.iter().any(|p| p.distance(socket) < 0.006)),
                     "{id} petiole has no supporting stem at frame {frame}, blade {index}"
                 );
-                let outward =
-                    Vec3::new(leaf.tip.x - leaf.root.x, 0., leaf.tip.z - leaf.root.z).normalize();
+                // The corolla radiates in XY. A horizontal cut would reject
+                // the intentional curl of the upper petals behind the face.
+                let span = leaf.tip - leaf.root;
+                let outward = if corolla {
+                    span.normalize()
+                } else {
+                    Vec3::new(span.x, 0., span.z).normalize()
+                };
                 let skin = pose.blade(leaf.part).unwrap();
                 for (base, p) in part.vertices.iter().zip(&points) {
                     if Vec3::from_slice(base).distance(leaf.root) < 0.001 {
@@ -559,23 +801,41 @@ mod tests {
                     furthest_tip_motion =
                         furthest_tip_motion.max(points[tip].distance(resting_tips[index]));
                 }
-                let seam = if part.surge_root.is_some() {
+                let seam = if corolla {
+                    // The broad petal starts inside the central corolla.
+                    0.185
+                } else if leaf.kind == Blade::Crown {
+                    0.013
+                } else if part.surge_root.is_some() {
                     0.025 * state.surge
                 } else {
                     0.025
                 };
                 let blade_triangles = triangles(leaf.part);
+                let mut seated = false;
                 for &triangle in &blade_triangles {
                     for cell in cells(triangle) {
                         if let Some(candidates) = grid.get(&cell) {
                             for &i in candidates {
                                 let pair = pose.blade(rigid[i].0).is_some();
+                                let decoration = model.parts[rigid[i].0].node == part.node;
+                                if corolla
+                                    && !pair
+                                    && intersects(triangle, rigid[i].1, socket, 0.).is_some()
+                                {
+                                    seated = true;
+                                }
+                                if decoration {
+                                    continue;
+                                }
                                 let junction = if pair { 0. } else { seam };
                                 if let Some(distance) =
                                     intersects(triangle, rigid[i].1, socket, junction)
                                 {
+                                    let bind = pose.matrices[rigid[i].0].inverse();
+                                    let origin = rigid[i].1.map(|p| bind.transform_point3(p));
                                     panic!(
-                                        "{id} blade {index} crosses geometry at frame {frame}, surge {:.2}, intersection {:.3}m from petiole (part {})",
+                                        "{id} blade {index} crosses geometry at frame {frame}, surge {:.2}, intersection {:.3}m from petiole (part {}, {origin:?})",
                                         state.surge, distance, rigid[i].0,
                                     );
                                 }
@@ -583,6 +843,10 @@ mod tests {
                         }
                     }
                 }
+                assert!(
+                    !corolla || seated,
+                    "petal {index} detached at frame {frame}"
+                );
                 // Earlier blades now participate in the same narrow-phase
                 // test. Their separate petioles never share a seam.
                 for triangle in blade_triangles {

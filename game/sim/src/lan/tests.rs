@@ -287,7 +287,6 @@ fn full_matches() {
                     jump: j % 186 == 4,
                     dash: j % 360 == 74,
                     power: j % 290 == 0,
-                    sentry: j % 350 == 173,
                     surge: j % 216 == 67,
                     ..Default::default()
                 };
@@ -360,6 +359,63 @@ fn lan_impulse_and_freeze_affect_both_humans_once() {
         other.impulse.remaining()
     );
     assert!((p.slow - other.slow).abs() < 0.001 && other.frozen == 0.);
+}
+
+#[test]
+fn forge_rush_moves_the_other_player_sideways_in_both_lan_views() {
+    let boris = Config {
+        mode: "equipes".into(),
+        side: "zombie".into(),
+        fighter: "ferreiro".into(),
+        ..Default::default()
+    };
+    let plant = Config {
+        side: "plant".into(),
+        ..boris.clone()
+    };
+    for (host, guest, side) in [
+        (boris.clone(), plant.clone(), 1.),
+        (plant.clone(), boris.clone(), -1.),
+    ] {
+        let mut g = Game::new_lan(host, guest, 58).unwrap();
+        let mut client = replica(&g);
+        let target = expose(&mut g);
+        g.world.obstacles.clear();
+        g.world.walkable.clear();
+        let host_charges = g.hero.id == "ferreiro";
+        let from = Vec3::new(-0.4 * side, 0., 4.);
+        let power = Input {
+            power: true,
+            ..Default::default()
+        };
+        let idle = Input::default();
+        g.player.pos = if host_charges { from } else { Vec3::ZERO };
+        g.player.yaw = 0.;
+        g.bot_mut(target).pos = if host_charges { Vec3::ZERO } else { from };
+        g.guests[0].as_mut().unwrap().player.yaw = 0.;
+        for tick in 0..75 {
+            let press = if tick == 0 { &power } else { &idle };
+            let (local, remote) = if host_charges {
+                (press, &idle)
+            } else {
+                (&idle, press)
+            };
+            g.step_lan(1. / 60., local, remote);
+            if tick % 6 == 0 {
+                check_frame(&mut g, &mut client);
+            }
+        }
+        let victim = if host_charges {
+            client.player.pos
+        } else {
+            g.player.pos
+        };
+        assert!(
+            (side * victim.x - 2.9).abs() < 0.01,
+            "{host_charges} {victim:?}"
+        );
+        assert!(victim.z.abs() < 0.01);
+    }
 }
 
 #[test]
@@ -1339,65 +1395,59 @@ fn lan_escort_new_leg_clears_both_combat_bodies() {
 
 #[test]
 fn lan_dew_credits_the_owner_and_notifies_each_wounded_human_once() {
-    for potted in [true, false] {
-        for guest_owns in [true, false] {
-            let mut g = pair("defesa", true);
-            clear_feedback(&mut g);
-            let slot = expose(&mut g);
-            g.world.obstacles.clear();
-            g.defenses.clear();
-            g.player.pos = Vec3::X * 2.;
-            g.bot_mut(slot).pos = Vec3::NEG_X * 2.;
-            g.core.pos = Vec3::Z * 2.;
-            g.player.hp -= 3.;
-            g.bot_mut(slot).hp -= 30.;
-            g.core.hp -= 30.;
-            let owner = if guest_owns {
-                g.partner_id().unwrap()
-            } else {
-                0
-            };
-            let mut dew = Defense::new(DefenseKind::Dew, Vec3::ZERO, 0., true, owner);
-            dew.id = g.id();
-            dew.potted = potted;
-            if potted {
-                dew.time = f32::INFINITY;
-            }
-            g.world.obstacles.push(dew.bounds());
-            g.defenses.push(dew.clone());
-            let heal = if potted { 7. } else { 15. };
-            let core_heal = if potted { 4. } else { 9. };
-            assert!(g.pulse_support(&dew));
-            g.relay_frame(0);
-            assert_eq!(g.player.hp, g.player.hp_max);
-            assert_eq!(g.bot(slot).hp, g.bot(slot).hp_max - 30. + heal);
-            assert_eq!(g.core.hp, g.core.hp_max - 30. + core_heal);
-            let mut client = replica(&g);
-            check_frame(&mut g, &mut client);
-            let expected = (if guest_owns { 3. } else { heal }) + core_heal;
-            let (owner, other) = if guest_owns {
-                (&client, &g)
-            } else {
-                (&g, &client)
-            };
-            assert_eq!(owner.stats.assistance, expected);
-            assert_eq!(other.stats.assistance, 0.);
-            let surge_expected = if potted { 0. } else { expected * 0.031 };
-            assert!((owner.player.surge.charge - surge_expected).abs() < 0.0001);
-            assert_eq!(other.player.surge.charge, 0.);
-            for (v, amount) in [(&g, 3.), (&client, heal)] {
-                let amounts: Vec<_> = v
-                    .events
-                    .iter()
-                    .filter(|e| e.kind == "heal")
-                    .map(|e| e.value)
-                    .collect();
-                assert_eq!(amounts, vec![amount]);
-                assert!(v
-                    .events
-                    .iter()
-                    .any(|e| e.kind == "sound" && e.name == "heal" && e.source == "world"));
-            }
+    for guest_owns in [true, false] {
+        let mut g = pair("defesa", true);
+        clear_feedback(&mut g);
+        let slot = expose(&mut g);
+        g.world.obstacles.clear();
+        g.defenses.clear();
+        g.player.pos = Vec3::X * 2.;
+        g.bot_mut(slot).pos = Vec3::NEG_X * 2.;
+        g.core.pos = Vec3::Z * 2.;
+        g.player.hp -= 3.;
+        g.bot_mut(slot).hp -= 30.;
+        g.core.hp -= 30.;
+        let owner = if guest_owns {
+            g.partner_id().unwrap()
+        } else {
+            0
+        };
+        let mut dew = Defense::new(DefenseKind::Dew, Vec3::ZERO, 0., true, owner);
+        dew.id = g.id();
+        dew.potted = true;
+        g.world.obstacles.push(dew.bounds());
+        g.defenses.push(dew.clone());
+        let heal = 7.;
+        let core_heal = 4.;
+        assert!(g.dew_pulse(&dew));
+        g.relay_frame(0);
+        assert_eq!(g.player.hp, g.player.hp_max);
+        assert_eq!(g.bot(slot).hp, g.bot(slot).hp_max - 30. + heal);
+        assert_eq!(g.core.hp, g.core.hp_max - 30. + core_heal);
+        let mut client = replica(&g);
+        check_frame(&mut g, &mut client);
+        let expected = (if guest_owns { 3. } else { heal }) + core_heal;
+        let (owner, other) = if guest_owns {
+            (&client, &g)
+        } else {
+            (&g, &client)
+        };
+        assert_eq!(owner.stats.assistance, expected);
+        assert_eq!(other.stats.assistance, 0.);
+        assert_eq!(owner.player.surge.charge, 0.);
+        assert_eq!(other.player.surge.charge, 0.);
+        for (v, amount) in [(&g, 3.), (&client, heal)] {
+            let amounts: Vec<_> = v
+                .events
+                .iter()
+                .filter(|e| e.kind == "heal")
+                .map(|e| e.value)
+                .collect();
+            assert_eq!(amounts, vec![amount]);
+            assert!(v
+                .events
+                .iter()
+                .any(|e| e.kind == "sound" && e.name == "heal" && e.source == "world"));
         }
     }
 }
@@ -1433,10 +1483,11 @@ fn lan_dew_on_opposing_teams_only_heals_the_owners_team() {
         g.bot_mut(teammate).pos = Vec3::Z * 2.;
         g.bot_mut(teammate).hp -= 6.;
         let mut dew = Defense::new(DefenseKind::Dew, Vec3::ZERO, 0., friendly, owner);
+        dew.potted = true;
         dew.id = g.id();
         g.world.obstacles.push(dew.bounds());
         g.defenses.push(dew.clone());
-        assert!(g.pulse_support(&dew));
+        assert!(g.dew_pulse(&dew));
         g.relay_frame(0);
         assert_eq!(g.bot(teammate).hp, g.bot(teammate).hp_max);
         let mut client = replica(&g);
@@ -1446,7 +1497,7 @@ fn lan_dew_on_opposing_teams_only_heals_the_owners_team() {
         } else {
             (&g, &client)
         };
-        assert_eq!(owner.player.hp, owner.player.hp_max - 15.);
+        assert_eq!(owner.player.hp, owner.player.hp_max - 23.);
         assert_eq!(rival.player.hp, rival.player.hp_max - 30.);
         assert_eq!(owner.stats.assistance, 6.);
         assert_eq!(rival.stats.assistance, 0.);
@@ -1454,7 +1505,7 @@ fn lan_dew_on_opposing_teams_only_heals_the_owners_team() {
             owner
                 .events
                 .iter()
-                .filter(|e| e.kind == "heal" && e.value == 15.)
+                .filter(|e| e.kind == "heal" && e.value == 7.)
                 .count(),
             1
         );
@@ -2202,8 +2253,8 @@ fn lan_persistent_power_credits_both_humans_without_bot_scaling() {
         let id = g.partner_id().unwrap();
         let h = g.player.hp;
         let v = g.bot(slot).hp;
-        let host_charge = g.player.charge;
-        let other_charge = g.bot(slot).charge;
+        let host_charge = g.player.surge.charge;
+        let other_charge = g.bot(slot).surge.charge;
         g.skill_damage(id, false, Target::Player, 11., g.bot(slot).pos);
         assert_eq!(g.player.hp, h - 11., "guest Q, level {level}");
         assert_eq!(g.stats.damage, 0.);
@@ -2211,7 +2262,7 @@ fn lan_persistent_power_credits_both_humans_without_bot_scaling() {
         g.skill_damage(0, true, slot, 11., g.player.pos);
         assert_eq!(g.bot(slot).hp, v - 11.);
         assert_eq!(g.stats.damage, 11.);
-        assert!(g.player.charge > host_charge && g.bot(slot).charge > other_charge);
+        assert!(g.player.surge.charge > host_charge && g.bot(slot).surge.charge > other_charge);
         check_frame(&mut g, &mut client);
         assert_eq!(client.player.hp, v - 11.);
     }
@@ -2327,4 +2378,188 @@ fn lan_guest_otto_rises_toward_the_snow_pillar_and_releases_with_gravity() {
     g.update_humans(1. / 60., &Input::default());
     check_frame(&mut g, &mut client);
     assert!(vy > 0. && client.player.vy < vy);
+}
+
+#[test]
+fn sentry_shoulder_recovers_at_the_same_rate_on_the_host_and_guest() {
+    let mut g = pair("equipes", true);
+    expose(&mut g);
+    let mut client = replica(&g);
+    g.world.obstacles.clear();
+    g.world.obstacles.push(Obstacle {
+        x: 0.,
+        z: 1.55,
+        w: 6.,
+        d: 0.2,
+        h: 5.,
+        base: 0.,
+        shape: 0,
+    });
+    client.world.obstacles = g.world.obstacles.clone();
+    g.with_guest(|v| {
+        v.player.yaw = 0.;
+        v.player.pitch = 0.;
+        v.player.grounded = true;
+        v.plant_corn(Target::Player);
+    });
+    for _ in 0..24 {
+        g.step_lan(1. / 60., &Input::default(), &Input::default());
+    }
+    check_frame(&mut g, &mut client);
+    assert!(client.sentry_view() && client.sentry_arm() < 0.4);
+    g.world.obstacles.clear();
+    client.world.obstacles.clear();
+    for _ in 0..10 {
+        g.step_lan(1. / 60., &Input::default(), &Input::default());
+        let (arm, ray) = g.with_guest(|v| (v.sentry_arm(), v.sentry_bore()));
+        check_frame(&mut g, &mut client);
+        assert!((client.sentry_arm() - arm).abs() < 0.0001);
+        assert!(client.sentry_bore().distance(ray) < 0.001);
+    }
+    assert!(client.sentry_arm() > 0.99);
+}
+
+#[test]
+fn lan_replicates_the_guest_stance_and_release() {
+    for id in ["milho", "dioneia"] {
+        let host = Config { mode:"equipes".into(), ..Default::default() };
+        let guest = Config { plant:id.into(), ..host.clone() };
+        let mut g = Game::new_lan(host, guest, 58).unwrap();
+        let slot = expose(&mut g);
+        let mut client = replica(&g);
+        let mut keys = Input { aim:id=="dioneia", power:id=="milho", ..Default::default() };
+        for _ in 0..24 {
+            g.step_lan(1. / 60., &Input::default(), &keys);
+            keys.power = false;
+        }
+        check_frame(&mut g, &mut client);
+        assert!(g.bot(slot).stance.active() && client.ability_camera(), "{id}");
+        assert_eq!(g.bot(slot).stance.blend, client.player.stance.blend);
+        assert!(client.eye().y - client.player.pos.y < 0.8);
+        keys.aim = false;
+        keys.power = id == "milho";
+        g.step_lan(1. / 60., &Input::default(), &keys);
+        check_frame(&mut g, &mut client);
+        assert!(!g.bot(slot).stance.active() && !client.ability_camera());
+    }
+}
+
+#[test]
+fn lan_guest_crown_acid_survives_view_changes_and_credits_the_kill() {
+    let host = Config {
+        mode: "equipes".into(),
+        side: "zombie".into(),
+        fighter: "ferreiro".into(),
+        ..Default::default()
+    };
+    let guest = Config {
+        side: "plant".into(),
+        plant: "abacaxi".into(),
+        ..host.clone()
+    };
+    let mut g = Game::new_lan(host, guest, 58).unwrap();
+    expose(&mut g);
+    let mut client = replica(&g);
+    g.world.obstacles.clear();
+    g.player.hp = 39.;
+    g.with_guest(|v| {
+        v.player.yaw = std::f32::consts::FRAC_PI_2;
+        v.player.pitch = 0.;
+        v.orchard_cast(&v.orchard_preview());
+    });
+    g.tick_orchard(0.4);
+    assert_eq!(g.player.hp, 4.);
+    check_frame(&mut g, &mut client);
+    let host_body = client.enemies.iter().find(|e| Some(e.id) == g.partner_id()).unwrap();
+    assert_eq!(host_body.conditions.crown_acid_until, g.time + 3.);
+    g.tick_orchard(0.5);
+    assert_eq!(g.player.hp, 0.);
+    assert_eq!(g.stats.damage, 0.);
+    let stats = &g.guests[0].as_ref().unwrap().stats;
+    assert_eq!((stats.damage, stats.kills), (39., 1));
+}
+
+#[test]
+fn lan_guest_crown_keeps_aim_and_recall_in_the_owners_view() {
+    let host = Config { mode: "equipes".into(), plant: "milho".into(), ..Default::default() };
+    let guest = Config { plant: "abacaxi".into(), ..host.clone() };
+    let mut g = Game::new_lan(host, guest, 58).unwrap();
+    expose(&mut g);
+    let id = g.partner_id().unwrap();
+    let mut client = replica(&g);
+    for game in [&mut g, &mut client] {
+        game.world.obstacles.clear();
+        game.world.walkable.clear();
+    }
+    let aim = g.with_guest(|g| {
+        g.player.yaw = 0.15;
+        g.player.pitch = 0.21;
+        g.forward()
+    });
+    let dt = 1. / 60.;
+    let idle = Input::default();
+    let q = Input { power: true, ..Default::default() };
+    g.step_lan(dt, &idle, &q);
+    check_frame(&mut g, &mut client);
+    let crown = |g: &Game, owner| {
+        g.orchard.crowns.iter().find(|c| c.owner == owner).unwrap().clone()
+    };
+    let observed = crown(&client, 0);
+    assert_eq!(observed.pins.len(), 7);
+    let tip = &observed.pins[3];
+    assert!((tip.goal - tip.from).distance(aim * 14.) < 0.001);
+    assert_eq!(tip.goal, crown(&g, id).pins[3].goal);
+    for _ in 0..78 {
+        g.step_lan(dt, &idle, &idle);
+    }
+    check_frame(&mut g, &mut client);
+    assert_eq!(client.repeat_name(), Some("Chamar espinhos"));
+    let pin = crown(&client, 0).pins[3].pos;
+    assert_eq!(client.power_preview().paths[3][0], pin);
+    g.step_lan(dt, &idle, &q);
+    check_frame(&mut g, &mut client);
+    let back = crown(&client, 0);
+    assert!(back.returning && crown(&g, id).returning);
+    assert_eq!(back.pins[3].from, pin);
+    assert!(back.pins[3].goal.distance(client.eye()) < 0.001);
+}
+
+#[test]
+fn lan_mint_preview_keeps_a_live_root_and_release_keeps_only_the_garden() {
+    let host = Config { mode: "equipes".into(), ..Default::default() };
+    let guest = Config { plant: "hortela".into(), ..host.clone() };
+    let mut g = Game::new_lan(host, guest, 58).unwrap();
+    expose(&mut g);
+    g.player.hp -= 55.;
+    g.player.since_damage = 0.;
+    let before = g.player.hp;
+    g.with_guest(|g| g.player.yaw = std::f32::consts::FRAC_PI_2);
+    let mut client = replica(&g);
+    let mut keys = Input { aim: true, power_alt: true, ..Default::default() };
+    for frame in 0..47 {
+        // Face away and preview Q just before the first healing pulse.
+        if frame == 22 {
+            g.with_guest(|g| g.player.yaw = 0.);
+            keys.aim = false;
+            keys.cancel_fire = true;
+        }
+        if frame == 42 {
+            keys.aim = true;
+            keys.cancel_fire = false;
+            keys.power = true;
+        }
+        g.step_lan(1. / 60., &Input::default(), &keys);
+        keys.power = false;
+    }
+    check_frame(&mut g, &mut client);
+    assert!(g.player.hp > before);
+    assert_eq!(client.player.aim, 0.);
+    assert!(client.player.power_cd > 0.);
+    let present = |g: &Game, root: bool| g.orchard.mint.iter().any(|m| {
+        m.owner == 0 && m.active && m.target.is_some() == root
+    });
+    assert!(present(&client, true) && present(&client, false));
+    g.step_lan(1. / 60., &Input::default(), &Input::default());
+    check_frame(&mut g, &mut client);
+    assert!(!present(&client, true) && present(&client, false));
 }

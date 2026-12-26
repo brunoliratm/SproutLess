@@ -2,6 +2,7 @@
 //! has HP and draws aggro; a destroyed plant leaves its own soil to recover.
 use super::*;
 
+pub const DEW_RADIUS: f32 = 6.5;
 pub const THORN_RADIUS: f32 = 3.8;
 pub(crate) const PEPPER_RADIUS: f32 = 4.6;
 const BAMBOO_RADIUS: f32 = 22.;
@@ -242,6 +243,64 @@ impl Game {
         pot.time = REGROW;
         self.replace_in_pot(i, pot);
     }
+    pub(crate) fn dew_pulse(&mut self, d: &Defense) -> bool {
+        let mut targets = self.team_targets(d.friendly);
+        if d.friendly && self.mode == "defesa" {
+            targets.push(Target::Core);
+        }
+        let owner = self.source_actor(d.owner, d.friendly);
+        let mut active = false;
+        for t in targets {
+            if !self.target_alive(t)
+                || dist(d.pos, self.target_pos(t)) > DEW_RADIUS
+                || !self.clear_from_defense(d.id, d.center(), self.target_body(t), 0.015)
+            {
+                continue;
+            }
+            // Pots count toward the planter's assistance, but cannot build Surto.
+            let amount = if t == Target::Core { 4. } else { 7. };
+            let heal = self.restore_by(None, t, amount);
+            if heal <= 0. {
+                continue;
+            }
+            if let Some(actor) = owner.filter(|&actor| actor != t) {
+                self.credit_human_assistance(actor, heal);
+            }
+            if t == Target::Player {
+                self.emit(
+                    "heal",
+                    Event {
+                        value: heal,
+                        ..Default::default()
+                    },
+                )
+            } else if self.is_partner(t) {
+                self.partner_feedback(
+                    t,
+                    Event {
+                        kind: "heal".into(),
+                        value: heal,
+                        ..Default::default()
+                    },
+                );
+            }
+            active = true;
+            let point = self.target_body(t);
+            self.beam(
+                d.center() + Vec3::Y * 0.32,
+                point,
+                "spark",
+                d.kind.color(),
+                false,
+            );
+            self.burst(point, 5, d.kind.color());
+        }
+        if active {
+            self.garden_pulse_sound(d, "heal", 12.);
+        }
+        active
+    }
+
     pub(crate) fn thorn_pulse(&mut self, d: &Defense) -> bool {
         let mut hit = false;
         for i in 0..self.enemies.len() {
@@ -1590,7 +1649,7 @@ mod tests {
                 fill(&mut g, i, SEEDS[i % 3]);
             }
             g.player.pos = spawn;
-            assert!(g.support_device().is_none());
+            assert!(g.defenses.iter().all(|d| d.potted));
             for _ in 0..119 {
                 g.step(0.25, &Input::default());
                 assert!(g.enemies.is_empty() && g.mission.prep > 0.);
@@ -1672,7 +1731,7 @@ mod tests {
         }
     }
     #[test]
-    fn dead_plant_clears_aggro_then_replants_and_coexists_with_support() {
+    fn dead_plant_clears_aggro_then_replants_alongside_the_gate() {
         let mut g = garden("vila");
         let size = g.world.obstacles.len();
         fill(&mut g, 0, DefenseKind::Bloom);
@@ -1680,13 +1739,14 @@ mod tests {
         let z = g.add_enemy("marujo", g.core.pos);
         g.enemies[z].awareness.contact = Some(Target::Defense(id));
         g.deploy(Defense::new(
-            DefenseKind::Bloom,
+            DefenseKind::Wall,
             Vec3::NEG_Z * 6.,
             0.,
             true,
             0,
         ));
-        assert_ne!(g.turret().unwrap().id, id);
+        assert!(g.defenses[0].turret.is_some());
+        assert_eq!(g.defenses[0].id, id);
         assert_eq!(g.defenses.len(), 7);
         g.damage_defense(id, 500.);
         g.remove_spent_defenses();
@@ -1705,7 +1765,7 @@ mod tests {
         assert!(g.defenses[0].hp > 0. && g.defenses[0].id != id);
         assert_eq!(g.mission.funds, 0);
         g.update_defenses(26.);
-        assert!(g.turret().is_none());
+        assert!(g.defenses[0].turret.is_none());
         assert_eq!(g.world.obstacles.len(), size);
         for (d, o) in g.defenses.iter().zip(&g.world.obstacles[size - 6..]) {
             assert_eq!(d.bounds().h, o.h);

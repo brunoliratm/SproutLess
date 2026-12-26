@@ -103,13 +103,23 @@ fn the_glide_does_not_require_a_cast_and_the_current_requires_consent() {
 #[test]
 fn main_barrel_ammunition_never_splits_and_the_q_fuses_are_distinct() {
     let mut g = lane("bomba");
-    g.field("keg", Vec3::NEG_Z * 5., 4.2, 0.5, "#eecc00", 18., 0);
+    g.field("keg", Vec3::NEG_Z * 5., PRIMARY_BARREL_RADIUS, 0.5, "#eecc00", 18., 0);
     g.update_fields(0.51);
     assert!(g.fields.is_empty());
     g.use_power();
     let barrel = g.fields[0].clone();
+    assert_eq!(barrel.r, 3.8);
+    for (z, offset) in g.enemies.iter_mut().zip([-0.05, 0.05]) {
+        z.pos = barrel.pos + Vec3::X * (barrel.r + z.d.radius + offset);
+    }
     g.update_fields(barrel.life + 0.01);
+    assert!(g.enemies[0].hp < g.enemies[0].hp_max);
+    assert_eq!(g.enemies[1].hp, g.enemies[1].hp_max);
     assert_eq!(g.fields.len(), 3);
+    for shard in &g.fields {
+        assert_eq!(shard.r, 1.55);
+        assert!((dist(shard.pos, barrel.pos) - 2.25).abs() < 0.001);
+    }
     assert!(g.fields.windows(2).all(|p| p[0].life < p[1].life));
     assert!(g
         .fields

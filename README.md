@@ -12,11 +12,11 @@
 
 ## Which side are you on?
 
-The **17 plants** have plenty of ways to break through a defense. Dina can burrow behind enemy lines, Íria rides an updraft to attack from above, and Menta keeps her teammates in the fight.
+The **17 plants** have plenty of ways to hold their ground. Pipô puts down roots to fire a steady stream of kernels. Hold the right mouse button to raise a giant leaf as Iara or tuck into the ground as Dina to take 70% less damage for up to 1.6 seconds.
 
-The **13 zombies** have a few tricks of their own. Doca reels in opponents with an anchor, Bóris charges into battle with a hammer, and Riff hits a whole crowd with a single guitar chord.
+The **13 zombies** have a few tricks of their own. Doca reels in opponents with an anchor, Bóris can raise a shield between hammer swings, and Riff hits a whole crowd with a single guitar chord.
 
-Every character has a **Surge** that changes their appearance and powers up their abilities for a few seconds. Saving yours for a fight over the last flag can turn the tide of a match.
+In **Sproutless 1.6.0**, the default controls are **Q** for your character’s ability, **E** to dash, and **C** for **Surge**. Each character has a unique Surge. Pipô fires faster without using ammo and sets off a popcorn blast after 0.75 seconds.
 
 ## Six game modes
 

@@ -113,12 +113,9 @@ pub fn run(a: &mut App, gl: &Device) -> io::Result<()> {
         "partidas" => return partidas::run(a, gl, path),
         "cameras" => return camera::camera(a, gl, path),
         "chefes" => return chefes::run(a, gl, path),
+        "posturas" => return destaques::stances(a, gl),
         "empunhaduras" => return destaques::hands(a, gl, &std::env::args().nth(3).unwrap_or_default()),
-        "combos" | "sentinelas" => {
-            let mode = std::env::args().nth(3).unwrap_or_default();
-            let capture = if clip == "combos" { destaques::combos } else { destaques::sentinelas };
-            return capture(a, gl, &mode);
-        }
+        "combos" => return destaques::combos(a, gl, &std::env::args().nth(3).unwrap_or_default()),
         "placar" => return placar::placar(a, gl, path),
         "barras" => return combate::barras(a, gl, path),
         "municao" => return combate::ammo(a, gl, path),
@@ -137,7 +134,7 @@ pub fn run(a: &mut App, gl: &Device) -> io::Result<()> {
         "trilhos" => 540,
         _ => {
             return Err(io::Error::other(
-                "Use filme site, modos, arsenal, chefes, combos, sentinelas, empunhaduras, mapas, placar, tecidos, disparos, cameras, livro, formas, surto, dioneia, impactos, impulsos, aliados, barras, municao, escolta, trilhos, resultado, desfechos ou ondas",
+                "Use filme site, modos, arsenal, chefes, combos, empunhaduras, posturas, mapas, placar, tecidos, disparos, cameras, livro, formas, surto, dioneia, impactos, impulsos, aliados, barras, municao, escolta, trilhos, resultado, desfechos ou ondas",
             ))
         }
     };

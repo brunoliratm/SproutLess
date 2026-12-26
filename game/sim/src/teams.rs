@@ -85,13 +85,13 @@ impl Player {
         self.conditions = Conditions::default();
         self.trace = Default::default();
         self.pop_prepare = 0.;
+        self.stance = Stance::default();
         self.gauge = Default::default();
         self.clear_cable();
         self.alternate = false;
         self.team_boost = 0.;
         self.boost_owner = None;
         self.marked = 0.;
-        self.support_time = 0.;
         self.streak = 0;
         self.combo = 0.;
         self.dash = 0.;
@@ -466,12 +466,12 @@ impl Game {
         bot.shield_time = 0.;
         bot.marked = 0.;
         bot.surge.finish();
-        bot.support_retry = 0.5;
         bot.bonus_time = 0.;
         bot.ice_guard = 0.;
         bot.conditions = Conditions::default();
         bot.glide = 0.;
         bot.pop_prepare = 0.;
+        bot.stance = Stance::default();
         bot.gauge = Default::default();
         bot.tow_target = None;
         bot.tow_left = 0.;
@@ -536,12 +536,12 @@ impl Game {
         p.shield_time = 0.;
         p.bonus_time = 0.;
         p.pop_prepare = 0.;
+        p.stance = Stance::default();
         p.gauge = Default::default();
         p.clear_cable();
         p.alternate = false;
         p.team_boost = 0.;
         p.marked = 0.;
-        p.support_time = 0.;
         p.reload = 0.;
         p.power_cd = 0.;
         p.dash_cd = 0.;
@@ -1269,11 +1269,13 @@ impl Game {
         }
     }
     pub(crate) fn team_muzzle(&self, z: &Enemy, pos: Vec3, aim: Vec3) -> Vec3 {
-        let base = pos + Vec3::Y * (z.d.height * 0.65 + 0.12);
+        let base = pos + Vec3::Y * (z.hit_height() * 0.65 + 0.12);
         self.shot_origin(z, pos, base, aim)
     }
     fn ranged_windup(z: &Enemy) -> f32 {
-        if z.kind == "arqueiro" {
+        if z.kind == "milho" && z.stance.active() {
+            0.028
+        } else if z.kind == "arqueiro" {
             z.surge.bow_draw() * (0.42 / 0.49)
         } else {
             0.13 + 0.1 * (z.phase.sin() * 0.5 + 0.5)
@@ -1444,8 +1446,10 @@ impl Game {
         };
         let friends = if z.ally { &self.allies } else { &self.enemies };
         friends.iter().any(|other| {
-            other.id != z.id && other.valid() && blocks(other.pos, other.d.radius, other.d.height)
-        }) || z.ally && self.target_alive(Target::Player) && blocks(self.player.pos, 0.38, 1.85)
+            other.id != z.id && other.valid() && blocks(other.pos, other.d.radius, other.hit_height())
+        }) || z.ally
+            && self.target_alive(Target::Player)
+            && blocks(self.player.pos, 0.38, self.target_hit_height(Target::Player))
     }
     /// Offline combat diagnostics reserve the same physical lane as a shot.
     /// Exclude recovery, support weapons, emergency movement and unknown foes.
@@ -1526,6 +1530,18 @@ impl Game {
         limit: f32,
         margin: f32,
     ) -> (f32, Option<Target>) {
+        self.body_contact_except(target, a, dir, limit, margin, &[])
+    }
+
+    pub(crate) fn body_contact_except(
+        &self,
+        target: Target,
+        a: Vec3,
+        dir: Vec3,
+        limit: f32,
+        margin: f32,
+        struck: &[Target],
+    ) -> (f32, Option<Target>) {
         let mut nearest = limit;
         let mut hit = None;
         let targets = (0..self.allies.len())
@@ -1533,14 +1549,14 @@ impl Game {
             .chain((0..self.enemies.len()).map(Target::Enemy))
             .chain([Target::Player]);
         for candidate in targets {
-            if candidate == target || !self.target_alive(candidate) {
+            if candidate == target || !self.target_alive(candidate) || struck.contains(&candidate) {
                 continue;
             }
-            let (radius, height) = if candidate == Target::Player {
-                (0.38, 1.85)
+            let height = self.target_hit_height(candidate);
+            let radius = if candidate == Target::Player {
+                0.38
             } else {
-                let q = self.bot(candidate);
-                (q.d.radius, q.d.height)
+                self.bot(candidate).d.radius
             };
             let t = body_distance(
                 a,
@@ -1639,6 +1655,7 @@ impl Game {
                     source: a,
                     v,
                     kind: z.kind.clone(),
+                    splinters: z.kind == "bomba" && z.surge.active(),
                     gravity: spec.gravity,
                     size: spec.size,
                     life: (reach / spec.speed).min(spec.life),
@@ -1674,7 +1691,7 @@ impl Game {
         let b = a + dir * nearest;
         let hit_wall = hit.is_none() && nearest < reach - 0.001;
         self.team_tracer(&z, a, b, precision, hit.is_some() || hit_wall);
-        let popcorn = z.kind == "milho";
+        let popcorn = z.kind == "milho" && !z.stance.active();
         let bot = self.bot_mut(target);
         if (bot.armored() || popcorn) && bot.volley < 2 {
             // Continue the burst along the original aim. Each grain still
@@ -1696,27 +1713,28 @@ impl Game {
                 z.ally,
             );
         }
+        let hit = hit.filter(|&victim| {
+            self.target_friendly(victim) != z.ally && !self.catch_round(victim, Some(z.id), a, &z.kind)
+        });
         if let Some(hit) = hit {
-            if self.target_friendly(hit) != z.ally {
-                if self.catch_round(hit, Some(z.id), a, &z.kind) { return; }
-                let damage = z.d.damage * ballistics::falloff(profile, nearest);
-                let boiler = z.kind == "maquinista" && !matches!(hit, Target::Core | Target::Defense(_));
-                let before = self.target_health(hit).0;
-                self.weapon_damage(target, hit, damage, z.pos);
-                if z.kind == "orquidea" && self.target_health(hit).0 < before {
-                    self.arc(target, hit, damage);
-                }
-                if boiler && self.target_health(hit).0 < before {
-                    let gauge = &mut self.bot_mut(target).gauge;
-                    gauge.begin_round();
-                    gauge.confirm_round();
-                }
+            let damage = z.d.damage * ballistics::falloff(profile, nearest);
+            let boiler = z.kind == "maquinista" && !matches!(hit, Target::Core | Target::Defense(_));
+            let before = self.target_health(hit).0;
+            self.weapon_damage(target, hit, damage, z.pos);
+            if z.kind == "orquidea" && self.target_health(hit).0 < before {
+                self.arc(target, hit, damage);
+            }
+            if boiler && self.target_health(hit).0 < before {
+                let gauge = &mut self.bot_mut(target).gauge;
+                gauge.begin_round();
+                gauge.confirm_round();
             }
         }
-        if popcorn
-            && z.volley == 2
-            && (hit.is_some_and(|victim| self.target_friendly(victim) != z.ally) || hit_wall)
-        {
+        // Match the player's contact order, even if the hive took the seed.
+        if z.kind == "abacaxi" {
+            self.crown_volley(target, a, dir);
+        }
+        if popcorn && z.volley == 2 && (hit.is_some() || hit_wall) {
             let damage = z.d.damage * 0.67 * ballistics::falloff(profile, nearest);
             self.bot_popcorn(target, b - dir * 0.02, damage, hit);
         }
@@ -1766,14 +1784,17 @@ impl Game {
                 continue;
             }
             let body = self.target_pos(victim);
-            let (width, height) = if victim == Target::Player {
-                (0.38, 1.85)
+            let height = self.target_hit_height(victim);
+            let width = if victim == Target::Player {
+                0.38
             } else {
-                let z = self.bot(victim);
-                (z.d.radius, z.d.height)
+                self.bot(victim).d.radius
             };
             let distance = pos.distance(body + Vec3::Y * (pos.y - body.y).clamp(0., height));
-            if distance <= radius + width && self.between(pos, self.target_body(victim)) {
+            if distance <= radius + width
+                && self.between(pos, self.target_body(victim))
+                && self.shield_crossing(pos, self.target_body(victim), ally).is_none()
+            {
                 self.weapon_damage(
                     actor,
                     victim,
@@ -1874,6 +1895,7 @@ impl Game {
                 // In co-op on Easy, only human players get the extra damage reduction.
                 let damage = damage
                     * a.surge.received(&a.kind)
+                    * a.stance.received(&a.kind)
                     * pop_received(&a.kind, a.pop_prepare)
                     * (if armored { forms::SHELL_DAMAGE } else { 1. })
                     * scale
@@ -1897,7 +1919,7 @@ impl Game {
                     self.elimination(false);
                     self.burst(b, 9, color);
                 } else if armored {
-                    self.credit_block(foe, damage - absorb, forms::SHELL_DAMAGE);
+                    self.credit_block(foe, damage - absorb, Some(pos));
                 }
                 self.score_shield_absorbed(foe, shield_before, absorb);
             }
@@ -2192,13 +2214,11 @@ impl Game {
             Vec3::ZERO
         };
         self.bot_mut(target).angle = angle;
-        self.travel(
-            target,
-            desired_velocity,
-            speed,
-            rushing || sprint || closing,
-            dt,
-        );
+        if z.stance.active() {
+            self.bot_mut(target).velocity = Vec3::ZERO;
+        } else {
+            self.travel(target, desired_velocity, speed, rushing || sprint || closing, dt);
+        }
         let new_pos = self.bot(target).pos;
         if z.wind > 0.
             || z.cd > 0.
@@ -2306,6 +2326,7 @@ impl Game {
             let a = self.bot_mut(target);
             if a.hp <= 0. {
                 a.pop_prepare = 0.;
+                a.stance = Stance::default();
                 a.tow_target = None;
                 a.tow_left = 0.;
                 a.death += dt;
@@ -2337,7 +2358,6 @@ impl Game {
                     &mut a.ice_guard,
                     &mut a.ability,
                     &mut a.marked,
-                    &mut a.support_retry,
                 ],
                 dt,
             );
@@ -2357,6 +2377,11 @@ impl Game {
                 continue;
             }
             if self.vanguard_locked(self.bot(target).id) {
+                self.freeze_movement(target, dt);
+                continue;
+            }
+            self.update_bot_stance(target, dt);
+            if self.bot(target).kind == "dioneia" && self.bot(target).stance.active() {
                 self.freeze_movement(target, dt);
                 continue;
             }
@@ -2381,7 +2406,12 @@ impl Game {
                         "bomba" if a.surge.active() => 0.91,
                         _ => 1.,
                     };
-                    a.cd = a.cadence
+                    let interval = if a.kind == "milho" && a.stance.active() {
+                        bastion::KERNEL_INTERVAL
+                    } else {
+                        a.cadence
+                    };
+                    a.cd = interval
                         * recovery
                         * a.surge.interval(&a.kind, a.form == 1)
                         * if a.bonus_time > 0. && a.kind == "bambu" {
@@ -2457,7 +2487,6 @@ impl Game {
             if !(z.kind == "milho" && z.wind > 0. && z.volley > 0) {
                 self.maybe_bot_power(target);
             }
-            self.maybe_bot_support(target);
             if self.over.is_some() {
                 return;
             }
@@ -2520,6 +2549,30 @@ mod tests {
         g.elimination(true);
         g.update_teams(0.01);
         assert!(g.over.unwrap().won);
+    }
+
+    #[test]
+    fn surge_bot_fires_the_primary_round_before_its_thorns() {
+        use crate::aid::tests::{add_bot, team_arena};
+        let mut g = team_arena();
+        let actor = add_bot(&mut g, "abacaxi", true, Vec3::ZERO);
+        let rival = add_bot(&mut g, "bomba", false, Vec3::Z * 2.);
+        let aim = g.target_body(rival);
+        let bot = g.bot_mut(actor);
+        bot.shot_target = Some(rival);
+        bot.angle = 0.;
+        bot.last_aim = aim;
+        bot.surge.remaining = 7.;
+        let owner = bot.id;
+        g.events.clear();
+        g.fire_bot(actor);
+        let rays: Vec<_> = g.events.iter()
+            .filter(|e| e.kind == "beam" && e.actor == Some(owner))
+            .map(|e| e.style.as_str())
+            .collect();
+        assert_eq!(rays.len(), 3);
+        assert_ne!(rays[0], "crown_thorn");
+        assert_eq!(rays[1..], ["crown_thorn"; 2]);
     }
 
     #[test]
@@ -3252,6 +3305,39 @@ mod tests {
     }
 
     #[test]
+    fn team_rays_follow_the_stance_of_host_guest_and_bot() {
+        let host = Config {
+            mode: "equipes".into(),
+            plant: "dioneia".into(),
+            ..Default::default()
+        };
+        let guest = Config {
+            plant: "milho".into(),
+            ..host.clone()
+        };
+        let mut g = Game::new_lan(host, guest, 13).unwrap();
+        let partner = g.allies.iter().position(|z| g.is_human_id(z.id)).unwrap();
+        for z in g.allies.iter_mut().chain(&mut g.enemies) {
+            z.pos = Vec3::X * 5.;
+        }
+        g.player.pos = Vec3::Z * 2.;
+        g.allies[partner].pos = Vec3::Z * 4.;
+        g.enemies[0].pos = Vec3::Z * 6.;
+        g.enemies[0].kind = "dioneia".into();
+        let ray = |g: &Game, y| {
+            g.team_body_contact(Target::Enemy(1), Vec3::Y * y, Vec3::Z, 8., 0.).1
+        };
+        assert_eq!(ray(&g, 1.45), Some(Target::Player));
+        g.player.stance.blend = 1.;
+        assert_eq!(ray(&g, 1.45), Some(Target::Ally(partner)));
+        g.allies[partner].stance.blend = 1.;
+        assert_eq!(ray(&g, 1.45), Some(Target::Enemy(0)));
+        g.enemies[0].stance.blend = 1.;
+        assert_eq!(ray(&g, 1.45), None);
+        assert_eq!(ray(&g, 0.5), Some(Target::Player));
+    }
+
+    #[test]
     fn rapid_guns_keep_their_instant_response() {
         for id in [
             "abacaxi",
@@ -3347,6 +3433,7 @@ mod tests {
                     assert_eq!(g.player.hp, 200., "the barrel must wait for the fuse");
                     assert_eq!(g.fields.len(), 1);
                     assert_eq!(g.fields[0].owner, actor);
+                    assert_eq!(g.fields[0].r, 2.6);
                     g.update_bot_fields(0.46);
                     assert_eq!(g.player.hp, 200.);
                     g.update_bot_fields(0.05);
@@ -3468,7 +3555,9 @@ mod tests {
         let goal = Vec3::Z * 9.;
         let step = |g: &Game, z: &mut Enemy| g.adjust_team_step(z, Vec3::Z, goal);
         // Already near the edge. There is just enough time for a sidestep.
-        g.field("keg", Vec3::NEG_X * 4.35, 4.2, 0.5, "#abc", 26., 0);
+        let radius = techniques::PRIMARY_BARREL_RADIUS;
+        let edge = Vec3::NEG_X * (radius + 0.15);
+        g.field("keg", edge, radius, 0.5, "#abc", 26., 0);
         assert_eq!(step(&g, &mut z), Vec3::Z, "instant reaction");
         g.fields[0].life = 0.27;
         assert_eq!(step(&g, &mut z), Vec3::X);
@@ -3477,7 +3566,7 @@ mod tests {
         g.fields[0].bot_side = Some(false);
         assert_eq!(step(&g, &mut z), Vec3::Z, "friendly");
         g.fields[0].bot_side = Some(true);
-        g.fields[0].pos = Vec3::NEG_X * 4.35 + Vec3::Y * 4.;
+        g.fields[0].pos = edge + Vec3::Y * 4.;
         g.world.obstacles.push(Obstacle {
             x: 0.,
             z: 0.,
@@ -3492,6 +3581,7 @@ mod tests {
         g.fields[0].pos = Vec3::NEG_X * 1.2;
         assert_eq!(step(&g, &mut z), Vec3::Z, "too late");
         g.fields[0].thrown = Some(Vec3::NEG_X * 8.);
+        g.fields[0].r = techniques::KEG_BLAST_RADIUS;
         assert!(
             g.escape_field(&z).is_some(),
             "the big barrel still needs a detour"
@@ -3551,7 +3641,7 @@ mod tests {
             h: 4.,
             shape: 0,
         });
-        g.field("keg", impact, 4.2, 0.5, "#abc", 26., source);
+        g.field("keg", impact, techniques::PRIMARY_BARREL_RADIUS, 0.5, "#abc", 26., source);
         g.fields[0].pos = impact;
         g.fields[0].bot_side = Some(false);
         g.update_bot_fields(0.38);
@@ -3791,7 +3881,7 @@ mod tests {
         g.enemies[0].ability = 0.;
         for grain in 1..=3 {
             g.update_teams(0.07);
-            assert_eq!(g.enemies[0].pop_prepare > 0., grain == 3);
+            assert_eq!(g.enemies[0].stance.active(), grain == 3);
         }
         assert_eq!(g.events.iter().filter(|e| e.kind == "explosion").count(), 1);
     }
@@ -3854,6 +3944,43 @@ mod tests {
         z.ability = 10.;
         z.cd = 0.;
         g
+    }
+
+    #[test]
+    fn third_bamboo_shot_pierces_the_front_target_and_stops_at_the_shield() {
+        let mut g = pressure_bot("bambu", 8.);
+        g.hero = data().plants.iter().find(|h| h.id == "vitoria").unwrap();
+        g.player.yaw = 0.;
+        g.set_shield(Target::Player, true);
+        let shield_hp = g.hand_shield(0, true).unwrap().hp;
+        let player_hp = g.player.hp;
+        let mut front = g.squad_member(g.hero, true, 0);
+        front.pos = Vec3::Z * 4.;
+        front.hp = front.hp_max;
+        g.allies.push(front);
+
+        let bot = &mut g.enemies[0];
+        bot.shot_target = Some(Target::Player);
+        bot.bonus_time = 2.;
+        bot.wind_shots = 2;
+        g.fire_bot(Target::Enemy(0));
+
+        assert_eq!(g.enemies[0].wind_shots, 0);
+        assert!(g.allies[0].hp < g.allies[0].hp_max);
+        assert!(g.hand_shield(0, true).unwrap().hp < shield_hp);
+        assert_eq!(g.player.hp, player_hp);
+
+        g.set_shield(Target::Player, false);
+        g.enemies[0].wind_shots = 2;
+        g.fire_bot(Target::Enemy(0));
+        assert!(g.player.hp < player_hp);
+
+        let front_hp = g.allies[0].hp;
+        g.set_shield(Target::Ally(0), true);
+        g.enemies[0].wind_shots = 2;
+        g.fire_bot(Target::Enemy(0));
+        assert_eq!(g.enemies[0].wind_shots, 0);
+        assert_eq!(g.allies[0].hp, front_hp);
     }
 
     #[test]

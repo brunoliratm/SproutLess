@@ -221,6 +221,31 @@ fn column_stops_wave_damage_on_the_far_side() {
 }
 
 #[test]
+fn sludge_slows_on_contact_between_damage_ticks_and_respects_cover() {
+    let mut g = arena("cuspidor");
+    g.start_sludge(Target::Player, Vec3::Z);
+    let s = &mut g.vanguard.sludges[0];
+    s.sliding = false;
+    s.tick = 0.18;
+    let crossing = enemy(&mut g, Vec3::X * 0.95);
+    let jumping = enemy(&mut g, Vec3::Y * 0.9);
+    let covered = enemy(&mut g, Vec3::Z * 0.95);
+    g.world.obstacles.push(wall(0.5));
+    g.tick_sludge(0.01);
+    assert_eq!(g.enemies[crossing].slow, 0.65);
+    assert_eq!(g.enemies[crossing].hp, 500.);
+    assert_eq!(g.player.slow, 0.);
+    assert_eq!(g.enemies[jumping].slow, 0.);
+    assert_eq!(g.enemies[covered].slow, 0.);
+    g.tick_sludge(0.18);
+    let hp = g.enemies[crossing].hp;
+    assert!(hp < 500.);
+    g.tick_sludge(0.1);
+    assert_eq!(g.enemies[crossing].hp, hp);
+    assert_eq!(g.enemies[covered].hp, 500.);
+}
+
+#[test]
 fn gosmo_slides_lays_a_single_pool_and_recovers_only_the_remaining_volume() {
     let mut g = arena("cuspidor");
     g.player.hp = g.player.hp_max - 100.;

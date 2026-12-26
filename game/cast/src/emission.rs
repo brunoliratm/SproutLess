@@ -28,7 +28,7 @@ pub(super) fn prepare_world_emitters(model: &mut Model) {
         .rig
         .nodes
         .iter()
-        .position(|n| n.name == "plant-body")
+        .position(|n| n.name == if model.id == "milho" { "corn-head" } else { "plant-body" })
         .unwrap();
     let outlet = |parent, point, radius, tint, lip, cup, rest| Outlet {
         parent,
@@ -362,7 +362,7 @@ impl Model {
                     }
                 }
                 "morcego" => both(point("expression-bite", Vec3::new(0., 0., 0.014))),
-                "matriarca" => both(right(-0.004, 0.54, 0.224)),
+                "matriarca" => both(right(-0.004, 0.401, 0.562)),
                 "almirante" if state.form >= 1.5 => [-1., 1.].map(|side| {
                     attached(
                         "form-2",
@@ -389,7 +389,7 @@ impl Model {
                 // The IK solver owns the real arrow tip even after folding
                 // away the held mesh on release.
                 "arqueiro" => both(archer_muzzle.expect("archer arrow tip")),
-                "ilusionista" => both(right(-0.018, 0.28, 0.174)),
+                "ilusionista" => both(right(-0.018, 0.131, 0.432)),
                 "faroleiro" if state.form >= 1.5 => both(attached(
                     "form-2",
                     "beacon",

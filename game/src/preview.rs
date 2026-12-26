@@ -67,46 +67,26 @@ impl Forecast {
                 kind: "impulso",
                 error: if g.buried() {
                     "Volte à superfície para usar o impulso.".into()
+                } else if hero.stance.active() || hero.pop_prepare > 0. {
+                    "Você está enraizado.".into()
                 } else {
                     cooldown(hero.dash_cd)
                 },
             },
-            Ability::Sentry => {
-                let t = g.support_preview();
-                Self {
-                    action,
-                    center: t.center,
-                    range: t.radius,
-                    second: 0.,
-                    duration: t.seconds,
-                    extra: 0.,
-                    paths: t.paths,
-                    centers: t.centers,
-                    kind: t.kind,
-                    error: if g.buried() {
-                        "Volte à superfície para pedir apoio.".into()
-                    } else if hero.charge < 100. {
-                        format!(
-                            "Carga de {}%   ·   Ataque ou ajude a equipe",
-                            hero.charge.floor()
-                        )
-                    } else {
-                        t.reason.into()
-                    },
-                }
-            }
             Ability::Surge => {
                 let spec = broto_sim::surge(&g.hero.id);
+                // Popcorn has a single delayed blast instead of a periodic aura.
+                let range = if g.hero.id == "milho" { broto_sim::MILHO_RADIUS } else { spec.radius };
                 Self {
                     action,
                     center: hero.pos,
-                    range: spec.radius,
+                    range,
                     second: 0.,
                     duration: spec.seconds,
                     extra: 0.,
                     paths: vec![],
                     centers: vec![],
-                    kind: if spec.radius > 0. { "surto" } else { "pessoal" },
+                    kind: if range > 0. { "surto" } else { "pessoal" },
                     error: if g.buried() {
                         "Volte à superfície para usar o surto.".into()
                     } else if hero.surge.remaining > 0. {
@@ -116,6 +96,8 @@ impl Forecast {
                             "Carga de {}%   ·   Dano, apoio e objetivos",
                             hero.surge.charge.floor()
                         )
+                    } else if !g.can_root_surge() {
+                        "Volte ao chão para criar raízes.".into()
                     } else {
                         String::new()
                     },
@@ -144,10 +126,6 @@ impl Forecast {
                 "Impulso",
                 "Avance na direção do movimento. Sem se mover, você avança para a frente.",
             ),
-            Ability::Sentry => {
-                let f = broto_sim::support(&g.hero.id);
-                (g.hero.support_name(), f.text())
-            }
             Ability::Surge => {
                 let spec = broto_sim::surge(&g.hero.id);
                 surge_name = format!("Surto  ·  {}", spec.name);
@@ -155,8 +133,6 @@ impl Forecast {
             }
         };
         let mut detail = match self.kind {
-            "equipe" if self.range > 0. => format!("Aliados em {} m", units(self.range)),
-            "equipe" => "Toda a equipe".to_string(),
             "tracao" if self.center.y > g.player.pos.y + 0.2 => format!(
                 "Avanço {} m  ·  Subida {} m",
                 units(space::dist(g.player.pos, self.center)),
@@ -172,11 +148,11 @@ impl Forecast {
             "camadas" => if self.center.distance(g.player.pos) < 0.8 { "Proteção pessoal" } else { "Proteção no aliado" }.into(),
             "favo" => if self.center.distance(g.player.pos) < 0.8 { "Guarda pessoal" } else { "Guarda no aliado" }.into(),
             "coroa" => "Espinhos de ida e volta".into(),
-            "raiz" => "Cura ligada ao aliado".into(),
+            "jardim" => "Cura em área".into(),
             "ressaca" => format!("Onda lateral  ·  {} m", units(broto_sim::vanguard::WAVE_REACH)),
             "investida" | "deslize" => format!("Avanço de {} m", units(space::dist(g.player.pos, self.center))),
             "calor" => format!("Rajada frontal  ·  {} m", units(g.player.gauge.reach())),
-            "enraizamento" => format!("Raio de {} m", units(self.range)),
+            "enraizamento" => "Disparo contínuo".into(),
             "túnel" => format!(
                 "{} m em linha reta",
                 units(space::dist(g.player.pos, self.center))
@@ -189,7 +165,6 @@ impl Forecast {
             "puxao" => "Até 30 m".to_string(),
             "morteiro" => format!("6 frutos  ·  {} m por explosão", units(self.range)),
             "projeteis" => format!("Raio de {} m por fruto", units(self.range)),
-            "sentinela" => format!("Alcance de {} m", units(self.range)),
             "paliçada" => "3,3 m de largura   ·   240 de vida".into(),
             _ => format!("Raio de {} m", units(self.range)),
         };
@@ -230,7 +205,7 @@ impl Forecast {
                 );
             }
         }
-        if matches!(self.kind, "pessoal" | "equipe" | "impulso") {
+        if matches!(self.kind, "pessoal" | "impulso") {
             return;
         }
         // Keep the label anchored to a visible landing point only.
@@ -269,7 +244,6 @@ impl Forecast {
         let floor = Vec3::Y * 0.143;
         match self.kind {
             "pessoal" => return,
-            "equipe" if self.range <= 0. => return,
             "planagem" => {
                 ink.circle(g.player.pos + floor, broto_sim::UPDRAFT_RADIUS, 0.055, 0.76);
             }
@@ -315,30 +289,17 @@ impl Forecast {
                 }
                 ink.strip(at - axis * 1.65, at + axis * 1.65, 0.4, 0.6);
             }
-            "sentinela" => {
-                let a = self.center + floor;
-                ink.circle(a, 0.56, 0.076, 1.);
-                let dir = space::direction(g.player.yaw, 0.);
-                let side = Vec3::Y.cross(dir);
-                if matches!(
-                    broto_sim::support(&g.hero.id),
-                    broto_sim::Support::Scrap | broto_sim::Support::Bloom
-                ) {
-                    for x in [-0.36, 0.36] {
-                        let base = a + Vec3::Y * 0.85 + side * x;
-                        ink.upright(base - dir * 0.13, base + dir * 0.43, 0.105, 0.92, g.eye());
-                        ink.strip(a + side * x, a + side * x + dir * 0.65, 0.045, 0.66);
-                    }
-                }
-                ink.upright(a, a + Vec3::Y * 0.91, 0.076, 0.85, g.eye());
-                for y in [0., 0.12, -0.12, 0.23, -0.23] {
-                    ink.circle(a + Vec3::Y * (0.87 + y), 0.31 - 2.2 * y * y, 0.032, 0.8);
-                }
-            }
             _ => {}
         }
         let paths = &self.paths;
         for path in paths {
+            if self.kind == "coroa" && path.len() >= 2 {
+                // A ray starting at the eye projects to a point. Show the
+                // impact even against cover closer than the normal line clip.
+                let at = if g.repeat_name().is_some() { path[0] } else { path[1] };
+                let radius = Vec3::Y * (at.distance(g.eye()) * 0.005).clamp(0.002, 0.07);
+                ink.upright(at - radius, at + radius, radius.y * 1.4, 0.96, g.eye());
+            }
             for (i, pair) in path.windows(2).enumerate() {
                 let a = pair[0];
                 let b = pair[1];
@@ -397,17 +358,15 @@ impl Forecast {
                     ink.upright(top, top + dir * 0.23 + Vec3::Y * 0.19, 0.085, 0.96, g.eye());
                 }
             }
-            if self.range > 0. {
+            let explosive = self.kind == "morteiro"
+                || (g.hero.id == "bomba" && self.action == Ability::Power);
+            if self.range > 0. && !explosive {
                 let y = if self.kind == "brotos" {
                     center.y + 0.66
-                } else if self.kind == "sentinela" {
-                    center.y + 1.14
+                } else if center.y > 0. {
+                    center.y + 0.004
                 } else {
-                    if center.y > 0. {
-                        center.y + 0.004
-                    } else {
-                        0.8
-                    }
+                    0.8
                 };
                 ink.area(g, a, self.range, y, t, false);
                 if self.second > 0. {
@@ -418,8 +377,10 @@ impl Forecast {
                 }
             }
             if space::dist(center, g.player.pos) > 1.6 {
-                ink.circle(a, 0.37, 0.062, 0.94);
-                ink.circle(a, 0.48 + 0.32 * t, 0.033, 0.82 * (1. - t));
+                if !explosive {
+                    ink.circle(a, 0.37, 0.062, 0.94);
+                    ink.circle(a, 0.48 + 0.32 * t, 0.033, 0.82 * (1. - t));
+                }
                 for i in 0..4 {
                     let v = radial(i as f32 * TAU * 0.25);
                     ink.strip(a + v * 0.22, a + v * 0.56, 0.045, 0.95);
@@ -528,6 +489,50 @@ fn exibe_raio_e_tempo() {
 
 #[cfg(test)]
 #[test]
+fn coroa_marca_o_impacto_na_parede_a_um_metro() {
+    let mut g = Game::new(
+        broto_sim::Config { plant: "abacaxi".into(), ..Default::default() },
+        42,
+    );
+    g.player.pos = Vec3::ZERO;
+    g.player.yaw = 0.;
+    g.player.pitch = 0.;
+    g.world.obstacles = vec![broto_sim::Obstacle {
+        x: 0., z: -1., w: 5., h: 4., d: 0.1, base: 0., shape: 0,
+    }];
+    let preview = Forecast::new(&g, Ability::Power, &Input::default());
+    assert_eq!(preview.paths.len(), 7);
+    assert!(preview.paths.iter().all(|path| path[1].distance(g.eye()) < 1.));
+    let mut geometry = vec![];
+    preview.geometry(&g, true, 0, &mut geometry);
+    assert!(geometry.len() >= 14);
+}
+
+#[cfg(test)]
+#[test]
+fn pipoca_usa_a_area_do_surto_e_bloqueia_impulso_enraizado() {
+    let mut g = Game::new(
+        broto_sim::Config { plant: "milho".into(), ..Default::default() },
+        42,
+    );
+    let input = Input::default();
+    g.player.surge.charge = 100.;
+    g.player.grounded = false;
+    let c = Forecast::new(&g, Ability::Surge, &input);
+    assert!(c.error.contains("chão"));
+    g.player.grounded = true;
+    let c = Forecast::new(&g, Ability::Surge, &input);
+    assert!(c.error.is_empty());
+    assert_eq!(c.range, broto_sim::MILHO_RADIUS);
+    g.player.stance.left = 2.;
+    let dash = Forecast::new(&g, Ability::Dash, &input);
+    assert!(!dash.error.is_empty());
+    assert_eq!(g.repeat_name(), Some("Sair da sentinela"));
+    assert!(g.power_text().contains("rajadas"));
+}
+
+#[cfg(test)]
+#[test]
 fn surto_mostra_carga_duracao_e_bloqueios() {
     let mut g = Game::new(
         broto_sim::Config {
@@ -567,11 +572,10 @@ fn previa_base_protegida_bloqueia_ataques_mas_permite_impulso() {
         },
         7,
     );
-    g.player.charge = 100.;
     g.player.surge.charge = 100.;
     let input = Input::default();
     assert!(g.sheltered(g.player.pos, true));
-    for action in [Ability::Power, Ability::Sentry, Ability::Surge] {
+    for action in [Ability::Power, Ability::Surge] {
         assert!(Forecast::new(&g, action, &input).error.contains("base"));
     }
     assert!(Forecast::new(&g, Ability::Dash, &input).error.is_empty());

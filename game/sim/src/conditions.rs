@@ -12,6 +12,7 @@ pub struct Conditions {
     pub slip_until: f32,
     pub burn_until: f32,
     pub acid_until: f32,
+    pub crown_acid_until: f32,
 }
 
 impl Conditions {
@@ -23,6 +24,7 @@ impl Conditions {
             self.slip_until,
             self.burn_until,
             self.acid_until,
+            self.crown_acid_until,
         ]
         .into_iter()
         .all(|t| (0. ..=now + 8.).contains(&t))

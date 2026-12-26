@@ -46,7 +46,7 @@ struct Motion {
     bob: f32,
     drift: Vec3,
     casts: bool,
-    // 0: ordinary surface, 1: natural ground, 2: worn path.
+    // 0 is unpainted. Odd tags select terrain, the next even tag its path.
     soil: u8,
 }
 
@@ -391,28 +391,41 @@ mod tests {
     }
 
     fn check_soil(w: &World, id: &str) {
-        let natural = matches!(
-            id.rsplit('-').next().unwrap(),
-            "vila" | "fazenda" | "ruinas" | "farol" | "canais" | "outono"
-        );
+        let soil = match id.rsplit('-').next().unwrap() {
+            "vila" | "fazenda" | "ruinas" | "farol" | "canais" | "outono" => 1,
+            "fungos" => 3,
+            "neve" => 5,
+            "vulcao" => 7,
+            "neon" => 9,
+            "deserto" => 11,
+            "porto" => 13,
+            _ => panic!("{id}: missing soil profile"),
+        };
         let mut ground = 0;
         let mut path = false;
         for (i, mesh) in w.meshes.iter().enumerate() {
             match w.soil(i) {
                 0 => continue,
-                1 => ground += 1,
-                2 => {
-                    path = true;
-                    assert!(mesh.vertices.iter().all(|v| v[1].abs() < 0.1), "{id}");
+                tag if tag == soil => ground += 1,
+                tag if tag == soil + 1 => {
+                    // Guardiões replaces the original paths with raised lanes.
+                    // On the long maps only the bed, below the paint, may wear.
+                    if id.starts_with("arena-longa-") {
+                        assert!(
+                            mesh.vertices.iter().all(|v| (v[1] - 0.045).abs() < 0.0001),
+                            "{id}"
+                        );
+                    } else {
+                        assert!(mesh.vertices.iter().all(|v| v[1].abs() < 0.15), "{id}");
+                    }
+                    path |= !id.starts_with("defesa-") || mesh.vertices.iter().any(|v| v[1] > 0.06);
                 }
-                tag => panic!("{id}: unknown soil {tag}"),
+                tag => panic!("{id}: unexpected soil {tag}"),
             }
-            assert!(natural && w.stationary(i) && !w.casts_shadow(i), "{id}");
+            assert!(w.stationary(i) && !w.casts_shadow(i), "{id}");
         }
-        assert_eq!(ground, usize::from(natural), "{id}");
-        if natural && !id.starts_with("defesa-") && !id.starts_with("arena-longa-") {
-            assert!(path, "{id}: no worn paths");
-        }
+        assert_eq!(ground, 1, "{id}");
+        assert!(path, "{id}: no worn paths");
     }
 
     #[test]

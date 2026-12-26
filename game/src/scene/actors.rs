@@ -205,6 +205,8 @@ impl Stride {
         let amount = 1. - (-dt * 22.).exp();
         s.aim_pitch += (pitch - s.aim_pitch) * amount;
         s.aim_yaw += (yaw - s.aim_yaw) * amount;
+        s.grounded_pose = z.stance.amount();
+        s.base_turn = z.stance.base_yaw - z.angle;
         // Special actions have their own envelope, distinct from gun wind-up.
         // Keep the release smooth when a charge is cancelled or the cable lets go.
         let power_weight = 1. - (-dt * 24.).exp();
@@ -323,7 +325,7 @@ impl Stride {
 }
 pub(super) struct LocalBody {
     pub(super) pose: Pose,
-    transform: Mat4,
+    pub(super) transform: Mat4,
     pub(super) muzzle: Vec3,
 }
 
@@ -344,6 +346,8 @@ impl Body<'_> {
             (Vec3::new(0.35, 0.8, 1.), Vec3::new(0.1, 0.38, 0.54))
         } else if z.burn > 0. {
             (Vec3::new(1., 0.69, 0.4), Vec3::new(0.22, 0.025, 0.))
+        } else if z.conditions.crown_acid_until > now {
+            (Vec3::new(0.83, 1., 0.59), Vec3::new(0.08, 0.12, 0.))
         } else if z.poison > 0. {
             (Vec3::new(0.81, 0.64, 1.), Vec3::new(0.085, 0., 0.15))
         } else if z.spawn_protection > 0. {
@@ -357,6 +361,13 @@ impl Body<'_> {
         }
     }
 }
+pub(super) fn shield_lift(game: &Game, id: u64, friendly: bool, reduced: bool) -> f32 {
+    let Some(leaf) = game.hand_shield(id, friendly) else { return 0. };
+    if reduced { return f32::from(leaf.raised); }
+    let t = (leaf.projection * if leaf.forge { 1.5 } else { 1.9 }).min(1.);
+    t * t * (3. - 2. * t)
+}
+
 fn actor_surge(z: &Enemy, reduced: bool) -> f32 {
     if z.hp > 0. && z.death <= 0. && !z.hidden() && !z.buried() && z.burrow <= 0. {
         surge_amount(&z.kind, z.surge.remaining, reduced)
@@ -459,7 +470,7 @@ impl Scene {
         let (rotation, pos) = slipping(game, p.pos, rotation, slip, 1.9, 1.);
         let transform = Mat4::from_rotation_translation(rotation, pos);
         let mut state = State {
-            ranged: true,
+            ranged: !weapon_state.melee,
             special: p.skill,
             attack: p.kick,
             hurt: (p.hurt / 0.48).clamp(0., 1.),
@@ -469,11 +480,19 @@ impl Scene {
             strafe: travel.x,
             aim_pitch: p.pitch,
             aim_yaw: 0.,
+            grounded_pose: p.stance.amount(),
+            base_turn: p.stance.base_yaw - (PI - p.yaw),
             jump: (p.vy / 9.).clamp(-1., 1.),
             impulse: Vec3::new(-weapon_state.impulse.x, 0., weapon_state.impulse.z),
             tow_yaw: -weapon_state.tow_yaw,
             ..*weapon_state
         };
+        if game.hero.id == "ninja" {
+            // The camera and the remote rig must agree on the active hand and
+            // the instant the blade reaches its target, even at Surge speed.
+            state.windup = if state.swing < 1. { state.swing } else { 0. };
+            state.attack = p.swing.recovery();
+        }
         if game.hero.id == "dioneia" {
             let swing = p.swing;
             state.windup = if state.swing < 1. { state.swing } else { 0. };
@@ -496,6 +515,11 @@ impl Scene {
         } else {
             actor.model.pose(game.scene_time(), &state)
         };
+        if game.vanguard.hives.iter().any(|h| h.recipient == 0) {
+            if let Some(back) = actor.model.hive_mount(&pose) {
+                self.effects.props.set_hive_mount(0, transform * back);
+            }
+        }
         // Contact attacks have no muzzle. A weapon pushed into cover
         // must still launch on the safe side of that obstacle.
         let muzzle = if pose.muzzle == Vec3::ZERO {
@@ -535,7 +559,6 @@ impl Scene {
             self.require("pitaya");
         }
         self.effects.props.begin_poses();
-        self.sentry_poses(game);
         let mut bodies = Vec::with_capacity(game.allies.len() + game.enemies.len());
         self.strides
             .retain(|id, _| game.allies.iter().chain(&game.enemies).any(|z| z.id == *id));
@@ -565,7 +588,8 @@ impl Scene {
             }
             let (proj, d) = self.camera.project(z.center());
             let pad = z.d.height / d.max(0.1);
-            let visible = d >= -z.d.radius
+            let visible = !self.motion.spectator.is_some_and(|s| s.inside_body(z))
+                && d >= -z.d.radius
                 && (proj.x - 0.5).abs() <= 0.5 + pad
                 && (proj.y - 0.5).abs() <= 0.5 + pad;
             let throw = (z.kind == "bomba")
@@ -611,6 +635,7 @@ impl Scene {
             state.detached_harpoon = spear;
             state.equipment_charge = z.gauge.heat.max(z.gauge.pressure as f32 * 0.5);
             state.ability_pose = game.vanguard_action(z.id);
+            state.shield_lift = shield_lift(game, z.id, z.ally, reduced);
             if let Some(f) = throw {
                 let age = f.max - f.life;
                 let delay = broto_sim::KEG_RELEASE;
@@ -660,6 +685,14 @@ impl Scene {
                 track.bite.apply(&mut state, transform);
             }
             let pose = actor.model.pose(time, &state);
+            if game.vanguard.hives.iter().any(|h| h.recipient == z.id) {
+                if let Some(back) = actor.model.hive_mount(&pose) {
+                    self.effects.props.set_hive_mount(z.id, transform * back);
+                }
+            }
+            if let Some(at) = pose.shield_socket {
+                self.effects.props.set_shield_emitter(z.id, transform.transform_point3(at));
+            }
             if pose.muzzle != Vec3::ZERO {
                 self.effects
                     .props
@@ -692,8 +725,7 @@ impl Scene {
         self.world(shadows, Some(game), bodies);
         self.solid.int("paint", i32::from(self.quality > 0));
         self.solid.int("actor", 1);
-        self.sentry
-            .draw(&self.solid, game, None, &self.cast, &self.sentry_poses);
+        self.sentry.draw(&self.solid, game, None);
         // The decoy replays recorded steps, never the live actor's location.
         // Keep its pose out of muzzle and hit registration.
         for ghost in &game.artifacts.ghosts {
@@ -750,6 +782,8 @@ impl Scene {
                 (Vec3::new(0.71, 0.95, 1.), Vec3::new(0.03, 0.13, 0.2))
             } else if p.conditions.pollen_until > game.time && p.slow > 0. {
                 (Vec3::new(0.91, 0.75, 1.), Vec3::new(0.10, 0.04, 0.16))
+            } else if p.conditions.crown_acid_until > game.time {
+                (Vec3::new(0.83, 1., 0.59), Vec3::new(0.08, 0.12, 0.))
             } else if p.slow > 0. && p.conditions.ice_until > game.time {
                 (Vec3::new(0.55, 0.84, 1.), Vec3::new(0.04, 0.14, 0.20))
             } else {
@@ -780,13 +814,7 @@ impl Scene {
     }
     fn moving_shadows(&self, bodies: &[Body], game: &Game, local: Option<&LocalBody>) {
         self.project_shadows(|light| {
-            self.sentry.draw(
-                &self.depth,
-                game,
-                Some(light),
-                &self.cast,
-                &self.sentry_poses,
-            );
+            self.sentry.draw(&self.depth, game, Some(light));
             for b in bodies {
                 let transform = light * b.transform;
                 self.cast[&b.z.kind].draw_depth(&self.depth, "mvp", transform, &b.pose);

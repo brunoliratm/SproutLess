@@ -420,15 +420,20 @@ leftWeapon=function(p,id,d,y){
         p.gem(i%2?0x9b567e:0x625b81,(i-2)*.035,y+.075+i*.013,.184+i*.008,.022,.028,.009);
       }
       break;
-    case 'zelador':
+    case 'zelador': {
+      const gripY=y;
+      y-=.154;
       p.cyl(0xce9e4c,0,y-.20,.18,.19,.14,.30);
       p.ring(0x687267,0,y-.055,.18,.19,.022,Math.PI/2);
       p.cyl(0x8ebeb3,0,y-.063,.18,.158,.158,.025);
-      p.tube(STEEL,[[-.18,y-.07,.18],[-.12,y+.09,.18],[0,y+.15,.18],[.12,y+.09,.18],[.18,y-.07,.18]],.016);
+      p.tube(STEEL,[[-.18,y-.07,.18],[-.14,gripY-.02,.13],[-.08,gripY,.122],
+        [.08,gripY,.122],[.14,gripY-.02,.13],[.18,y-.07,.18]],.016);
       p.box(0xe7d493,0,y-.20,.33,.13,.105,.02);
       break;
+    }
     case 'faroleiro':
-      p.tube(0x7d7561,[[-.17,y+.12,.16],[-.15,y+.29,.18],[0,y+.34,.18],[.15,y+.29,.18],[.17,y+.12,.16]],.036);
+      p.tube(0x7d7561,[[-.17,y+.047,.16],[-.16,y+.22,.14],[-.10,y+.265,.122],
+        [.10,y+.265,.122],[.16,y+.22,.14],[.17,y+.047,.16]],.036);
       p.cyl(0x6a585a,0,y-.10,.16,.18,.19,.39);
       p.ring(d.trim,0,y+.08,.16,.18,.028,Math.PI/2);
       p.ring(d.trim,0,y-.28,.16,.191,.026,Math.PI/2);
@@ -472,18 +477,18 @@ sculpt=function(id,d){
     });
     for(const side of [-1,1]){
       const name=side===1?'npc-bow-upper':'npc-bow-lower';
-      const points=[[0,0,0],[0,side*.12,.08],[0,side*.25,.11],[0,side*.37,.03],[0,side*.44,-.075]];
+      const points=[[0,0,0],[0,side*.12,.08],[0,side*.25,.09],[0,side*.37,-.012],[0,side*.44,-.155]];
       add(name,'npc-bow',[0,side*.17,0],p=>{
         p.tube(0xa7794d,points,.037,16);
         p.tube(0xc5a66d,points.map(([x,y,z])=>[x-.018,y,z+.018]),.013,16);
         p.rod(d.trim,points[3],points[4],.033,.014);
-        p.ring(0xd2b478,0,side*.44,-.075,.023,.008,Math.PI/2);
+        p.ring(0xd2b478,0,side*.44,-.155,.023,.008,Math.PI/2);
       });
-      add(side===1?'npc-string-upper':'npc-string-lower','npc-bow',[0,side*.61,-.075],p=>{
+      add(side===1?'npc-string-upper':'npc-string-lower','npc-bow',[0,side*.61,-.155],p=>{
         p.rod(0xd2b478,[0,0,0],[0,-side*.61,0],.006,.006,8);
       });
     }
-    add('npc-arrow','npc-bow',[.06,.099,-.075],p=>{
+    add('npc-arrow','npc-bow',[.06,.099,-.155],p=>{
       p.rod(0x976c45,[0,0,0],[0,0,.80],.012,.009);
       p.rod(STEEL,[0,0,.79],[0,0,.90],.036,.003,5);
       for(let i=0;i<3;i++){
@@ -560,6 +565,8 @@ rightWeapon=function(p,id,d,y){
       break;
     case 'capitao':
       for(const h of [-.10,.10])p.cyl(0xa77e4e,0,y+h,.13,.051,.051,.027);
+      // The ferrule bridges the leather grip and the heel of the blade.
+      p.cyl(d.trim,0,y+.132,.13,.062,.056,.050);
       p.rod(0x647b83,[.027,y+.18,.154],[.033,y+.56,.155],.007,.003,6);
       break;
     case 'almirante':
@@ -610,6 +617,10 @@ rightWeapon=function(p,id,d,y){
 };
 const recruitLeftWeapon=leftWeapon;
 leftWeapon=function(p,id,d,y){
+  const start=p.geometries.length;
+  // The lantern hangs from the transverse bar in the centre of the palm.
+  // Lower the housing, lens, rails and both finishing rings together.
+  if(id==='faroleiro')y-=.28;
   recruitLeftWeapon(p,id,d,y);
   switch(id){
     case 'escudo': {
@@ -618,6 +629,13 @@ leftWeapon=function(p,id,d,y){
       const edge=Array.from({length:9},(_,i)=>[.360*Math.cos((i+.5)*TAU/8),
         y+.14+.379*Math.sin((i+.5)*TAU/8),.31]);
       for(let i=0;i<8;i++)p.rod(0x77858b,edge[i],edge[i+1],.010,.010,6);
+      // Clear the knuckles and cuff. Both feet of the horizontal grip
+      // seat in the rear plate on either side of the fist.
+      for(const g of p.geometries.slice(start))g.translate(0,0,.09);
+      p.rod(0x674c3e,[-.114,y,.122],[.114,y,.122],.032);
+      for(const s of [-1,1]){
+        p.rod(STEEL,[s*.112,y,.122],[s*.112,y,.291],.024);
+      }
       break;
     }
     case 'ninja':

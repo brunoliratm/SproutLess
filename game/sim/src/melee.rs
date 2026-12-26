@@ -38,6 +38,14 @@ impl Swing {
     pub fn active(&self) -> bool {
         self.elapsed < self.duration
     }
+    /// World rigs use a descending recovery envelope after contact.
+    pub fn recovery(&self) -> f32 {
+        if self.active() && self.elapsed >= self.impact {
+            (self.duration - self.elapsed) / (self.duration - self.impact)
+        } else {
+            0.
+        }
+    }
     pub fn phase(&self) -> f32 {
         if !self.active() {
             return 0.;
@@ -45,7 +53,7 @@ impl Swing {
         if self.elapsed < self.impact {
             self.elapsed / self.impact
         } else {
-            1. + (self.elapsed - self.impact) / (self.duration - self.impact)
+            2. - self.recovery()
         }
     }
 }
@@ -283,6 +291,10 @@ impl Game {
             // Count the device against the same target budget as a character.
             let earlier = hits.iter().take_while(|h| h.1 <= distance).count();
             if earlier < m.targets {
+                if matches!(device, artifacts::ArtifactContact::Leaf(_)) {
+                    let ally = self.target_friendly(actor);
+                    hits.retain(|&(_, _, body)| self.shield_crossing(from, body, ally).is_none());
+                }
                 self.artifact_hit(device, damage, self.target_friendly(actor), from);
                 self.burst(pos, 4, &hero.color);
                 hits.truncate(m.targets - 1);
@@ -424,6 +436,15 @@ impl Game {
         if id == "dioneia" {
             return;
         }
+        let side = if player {
+            self.player.swing.combo
+        } else if id == "ninja" {
+            u32::from(!self.bot(actor).melee_side)
+        } else if matches!(id, "pitaya" | "vitoria") {
+            u32::from(self.bot(actor).melee_side)
+        } else {
+            0
+        };
         self.emit(
             "slash",
             Event {
@@ -434,16 +455,36 @@ impl Game {
                 name: hero.id.clone(),
                 color: hero.color.clone(),
                 gun: player,
-                n: if player {
-                    self.player.swing.combo
-                } else if matches!(id, "pitaya" | "vitoria") {
-                    u32::from(self.bot(actor).melee_side)
-                } else {
-                    0
-                },
+                n: side,
                 ..Default::default()
             },
         );
+        if id == "ninja" && self.result_left <= 0. && self.over.is_none()
+            && (if player { self.player.surge } else { self.bot(actor).surge }).active()
+        {
+            self.shadow_cut(actor, forward, side);
+        }
+    }
+
+    // One wave per committed swing, including swings that miss at knife range.
+    fn shadow_cut(&mut self, actor: Target, dir: Vec3, side: u32) {
+        let owner = self.actor_id(actor);
+        let from = self.target_body(actor);
+        let friendly = self.target_friendly(actor);
+        let arc = Melee { reach: 4.6, half_angle: 0.44, targets: 2, wind: 0. };
+        self.emit("slash", Event {
+            name: "shadow_cut".into(), color: "#bd89ff".into(), actor: Some(owner),
+            pos: from, a: dir, r: arc.reach, value: arc.half_angle, n: side,
+            gun: actor == Target::Player, ..Default::default()
+        });
+        let mut targets: Vec<_> = self.contacts(actor, arc, dir)
+            .filter(|&(_, _, point)| self.shield_crossing(from, point, friendly).is_none())
+            .collect();
+        targets.sort_by(|a, b| a.1.total_cmp(&b.1));
+        for (victim, _, point) in targets.into_iter().take(arc.targets) {
+            self.skill_damage(owner, friendly, victim, 10., from);
+            self.burst(point, 3, "#bd89ff");
+        }
     }
 }
 
@@ -464,6 +505,29 @@ mod tests {
         g.enemies.clear();
         g.allies.clear();
         g
+    }
+
+    #[test]
+    fn hammer_sweep_hurts_the_front_leaf_once_and_still_hits_an_open_flank() {
+        let mut g = contact_arena();
+        g.hero = data().fighters.iter().find(|h| h.id == "ferreiro").unwrap();
+        g.player.pos = Vec3::ZERO;
+        let hero = data().plants.iter().find(|h| h.id == "vitoria").unwrap();
+        for pos in [Vec3::NEG_Z * 2.9, Vec3::new(2., 0., -1.8)] {
+            let mut z = g.squad_member(hero, false, 0);
+            z.pos = pos;
+            z.hp = z.hp_max;
+            z.angle = 0.;
+            z.spawn_protection = 0.;
+            g.enemies.push(z);
+        }
+        g.set_shield(Target::Enemy(0), true);
+        let hp = g.enemies[0].hp;
+        let flank = g.enemies[1].hp;
+        g.strike(Target::Player, g.hero, melee("ferreiro").unwrap(), Vec3::NEG_Z, 43.);
+        assert_eq!(g.artifacts.shields[0].hp, 160. - 43.);
+        assert_eq!(g.enemies[0].hp, hp);
+        assert!(g.enemies[1].hp < flank);
     }
 
     #[test]

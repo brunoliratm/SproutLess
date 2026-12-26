@@ -8,6 +8,7 @@ mod model;
 mod rally;
 use model::Asset;
 mod sentry;
+mod spectator;
 mod tunnel;
 mod visibility;
 #[cfg(target_arch = "wasm32")]
@@ -272,6 +273,7 @@ pub struct Motion {
     glide: f32,
     chase: tunnel::Chase,
     ability: tunnel::AbilityChase,
+    spectator: Option<spectator::Spectator>,
 }
 impl Motion {
     pub fn mouse(&mut self, x: f32, y: f32) {
@@ -279,6 +281,14 @@ impl Motion {
     }
     fn step(&mut self, g: &Game, dt: f32) {
         let p = &g.player;
+        if p.down > 0. && g.result_left <= 0. && g.over.is_none() {
+            *self = Self {
+                spectator: Some(spectator::Spectator::follow(self.spectator, g, dt)),
+                ..Self::default()
+            };
+            return;
+        }
+        self.spectator = None;
         let target = if p.alternate { 1. } else { 0. };
         self.form += (target - self.form).clamp(-dt * 3.8, dt * 3.8);
         let glide = if g.hero.id == "orquidea" && p.hp > 0. && p.down <= 0. {
@@ -423,7 +433,6 @@ pub struct Scene {
     cast: HashMap<String, Asset>,
     gun: Option<Asset>,
     sentry: sentry::Sentry,
-    sentry_poses: Vec<sentry::PlantPose>,
     effects: Effects,
     flashes: Vec<lighting::Flash>,
     pub exposure: f32,
@@ -497,7 +506,6 @@ impl Scene {
             cast: HashMap::new(),
             gun: None,
             sentry: sentry::Sentry::new(g),
-            sentry_poses: Vec::new(),
             effects: Effects::new(g),
             flashes: Vec::with_capacity(6),
             exposure: 1.,
@@ -554,15 +562,6 @@ impl Scene {
             self.require(&z.kind);
         }
     }
-    fn sentry_poses(&mut self, game: &Game) {
-        for plant in &game.defenses {
-            if let Some(id) = plant.bloom_hero() {
-                self.require(id);
-            }
-        }
-        self.sentry_poses = self.sentry.poses(game, &self.cast, &mut self.effects.props);
-    }
-
     fn require(&mut self, id: &str) {
         if !self.cast.contains_key(id) {
             self.cast
@@ -793,6 +792,9 @@ impl Scene {
         p.int("layer", layer as i32);
         p.float("blur", blur);
         p.float("fade", fade);
+        let watching = game.is_some() && self.motion.spectator.is_some();
+        p.float("saturation", if watching { 0.26 } else { 1.12 });
+        let game = game.filter(|_| !watching);
         // Fade frost and impact as the result appears.
         let fx = game.map_or(1., transient_gain);
         p.float("impact", game.map_or(0., |g| g.player.hurt * 1.8 * fx));
@@ -1027,6 +1029,7 @@ impl Scene {
         State {
             form: a.form,
             ability_pose: game.vanguard_action(0),
+            shield_lift: actors::shield_lift(game, 0, true, steady),
             equipment_charge: p.gauge.heat.max(p.gauge.pressure as f32 * 0.5),
             detached_harpoon: game.hero.id == "mergulhador"
                 && (cable.is_some() || self.spear_out(0, events)),
@@ -1145,14 +1148,26 @@ impl Scene {
             + (0.31 * shock + 1.85 * impulse.z) * (1. - third);
         // The shoulder view converges on the aiming ray. The HUD projects
         // the actual hit point while the weapon animation remains independent.
-        let (eye, direction) = if third > 0. {
-            a.ability.view(game, eye)
+        let watching = a.spectator.is_some();
+        let (eye, direction, up, fov) = if let Some(view) = a.spectator {
+            let (eye, direction) = view.view();
+            (eye, direction, Vec3::Y, settings.fov as f32)
         } else {
-            a.chase.view(game, eye, fov)
+            let (eye, direction) = if third > 0. {
+                a.ability.view(game, eye)
+            } else {
+                a.chase.view(game, eye, fov)
+            };
+            let up = Quat::from_axis_angle(direction, roll * (1. - a.chase.blend())) * Vec3::Y;
+            (eye, direction, up, fov)
         };
-        let up = Quat::from_axis_angle(direction, roll * (1. - a.chase.blend())) * Vec3::Y;
         self.camera = Camera::from(eye, eye + direction, up, self.aspect(), fov);
-        self.reticle = if third > 0. || skid > 0. {
+        self.reticle = if watching {
+            Vec2::splat(-2.)
+        } else if game.sentry_view() {
+            // The bore converges on this sight. Changing depth must not move the HUD.
+            Vec2::splat(0.5)
+        } else if third > 0. || skid > 0. {
             let (uv, depth) = self.camera.project(game.ability_aim_point());
             if depth > 0.045 {
                 uv
@@ -1173,6 +1188,13 @@ impl Scene {
             Mat4::from_translation(-Vec3::Y * (0.32 * a.lowered + 1.1 * body_mix + 0.17 * skid))
                 * Mat4::from_rotation_z(-0.14 * skid)
                 * weapon_view(self.aspect(), &state, &game.hero.id);
+        if let Some(at) = weapon.as_ref().and_then(|w| w.shield_socket) {
+            // FPS geometry is drawn with its own projection. Recover its
+            // screen ray in the arena before drawing the physical field.
+            let ndc = hand_proj.project_point3(at);
+            let ray = self.camera.vp.inverse().project_point3(ndc.with_z(0.9)) - self.camera.eye;
+            self.effects.props.set_shield_emitter(0, self.camera.eye + ray.normalize_or_zero() * at.length());
+        }
         let muzzle = hand_proj.project_point3(tip);
         self.muzzle = Vec2::new((1. + muzzle.x) * 0.5, (1. - muzzle.y) * 0.5);
         let mut start = self
@@ -1189,10 +1211,15 @@ impl Scene {
         let local = actor.as_ref().filter(|_| body_mix > 0.10);
         if let Some(body) = local {
             start = body.muzzle;
+            if body_visible {
+                if let Some(at) = body.pose.shield_socket {
+                    self.effects.props.set_shield_emitter(0, body.transform.transform_point3(at));
+                }
+            }
         }
         let bodies = self.poses(game, dt, steady, events);
         let view = EffectView {
-            first_person: !body_visible,
+            first_person: !body_visible && !watching,
             low_detail: self.quality == 0,
             reduced_motion: steady,
         };
@@ -1327,7 +1354,7 @@ impl Scene {
         self.time = game.scene_time();
         self.camera = Camera::from(eye, target, Vec3::Y, self.aspect(), fov);
         let bodies = self.poses(game, dt, false, &game.events);
-        let local = show_player.then(|| {
+        let local = (show_player && !game.buried()).then(|| {
             self.require(&game.hero.id);
             self.motion.step(game, dt);
             let mut state = self.player_state(game, &game.events, false);
@@ -1340,6 +1367,11 @@ impl Scene {
             };
             self.local_body(game, &state, dt, false, false)
         });
+        if let Some(body) = local.as_ref() {
+            if let Some(at) = body.pose.shield_socket {
+                self.effects.props.set_shield_emitter(0, body.transform.transform_point3(at));
+            }
+        }
         let muzzle = local.as_ref().map_or_else(|| game.eye(), |b| b.muzzle);
         let props = self
             .effects
@@ -1383,9 +1415,7 @@ impl Scene {
         self.studio();
         self.solid.mat("vp", camera.vp);
         self.solid.v3("eye", eye);
-        self.sentry_poses(game);
-        self.sentry
-            .draw(&self.solid, game, None, &self.cast, &self.sentry_poses);
+        self.sentry.draw(&self.solid, game, None);
         self.target.end();
         self.save_portrait(path, n, n);
     }

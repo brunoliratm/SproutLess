@@ -107,6 +107,14 @@ pub(crate) fn dash_direction(yaw: f32, forward: f32, side: f32) -> Vec3 {
     }
 }
 impl Game {
+    pub(crate) fn target_hit_height(&self, target: Target) -> f32 {
+        match target {
+            Target::Player => self.player.stance.height(&self.hero.id, 1.85),
+            Target::Ally(_) | Target::Enemy(_) => self.bot(target).hit_height(),
+            Target::Core | Target::Defense(_) => 1.45,
+        }
+    }
+
     /// Collisions for player projectiles use the same swept ray in gameplay
     /// and forecast, including the volume of an enemy and the shot radius.
     pub(crate) fn projectile_contact(
@@ -303,12 +311,11 @@ impl Game {
     /// or duration; projectile trajectories are predicted at current poses.
     pub fn power_preview(&self) -> PowerPreview {
         let pos = self.player.pos;
-        let area = |r, t, buff| PowerPreview::new(pos, r, t, "area", buff);
         let personal = |t| PowerPreview::new(pos, 0., t, "pessoal", true);
         if self.repeat_name().is_some() {
             match self.hero.id.as_str() {
-                "milho" => return area(MILHO_SMALL, self.player.pop_prepare, false),
-                "mergulhador" | "ferreiro" | "cuspidor" | "vitoria" => return personal(0.),
+                "milho" => return personal(0.),
+                "mergulhador" | "ferreiro" | "cuspidor" => return personal(0.),
                 _ => {}
             }
         }
@@ -415,7 +422,7 @@ impl Game {
                 tunnel
             }
             "milho" => {
-                let p = area(MILHO_RADIUS, MILHO_PREPARE, true);
+                let p = personal(SENTRY_SECONDS);
                 if !self.player.grounded || self.player.dash > 0. {
                     p.invalid("Volte ao chão para criar raízes.")
                 } else {
@@ -430,7 +437,7 @@ impl Game {
             "mergulhador" => self.tether_preview(),
             "geada" => self.ground_preview(5.5, 5., "campo", false),
             "bomba" => {
-                let mut p = self.ground_preview(6., 1.05, "campo", false);
+                let mut p = self.ground_preview(techniques::KEG_BLAST_RADIUS, 1.05, "campo", false);
                 if p.valid {
                     use ballistics::{keg_path, KEG_STEPS};
                     let from = self.eye();
@@ -955,7 +962,7 @@ mod tests {
         assert!(g.player.grounded);
     }
     #[test]
-    fn sentry_and_dash_forecast_follow_collision() {
+    fn dash_forecast_follows_collision() {
         let wall = Obstacle {
             shape: 0,
             x: 0.,
@@ -966,16 +973,6 @@ mod tests {
             h: 3.,
         };
         let mut g = arena("abacaxi", false, vec![wall]);
-        g.player.charge = 100.;
-        let sentry = g.support_preview().center;
-        g.step(
-            1. / 45.,
-            &Input {
-                sentry: true,
-                ..Default::default()
-            },
-        );
-        assert_eq!(g.turret().unwrap().pos, sentry);
         let goal = g.dash_preview(1., 0.);
         for i in 0..8 {
             g.step(

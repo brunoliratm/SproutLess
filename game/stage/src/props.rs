@@ -6,6 +6,7 @@ use std::{
     collections::HashMap,
     f32::consts::{FRAC_PI_2, TAU},
 };
+mod area;
 mod artifacts;
 mod harpoon;
 mod impact;
@@ -39,6 +40,7 @@ const KEG_STEEL: usize = 14;
 const KEG_FUSE: usize = 15;
 const FLAME: usize = 16;
 const TRAP_LEAF: usize = 17;
+const POOL: usize = 18;
 
 pub struct Instance {
     pub mesh: usize,
@@ -94,7 +96,8 @@ pub struct Props {
     muzzles: HashMap<u64, Vec3>,
     previous_muzzles: HashMap<u64, Vec3>,
     paired_muzzles: HashMap<u64, [Vec3; 2]>,
-    sentry_muzzles: HashMap<u64, [Vec3; 2]>,
+    shield_emitters: HashMap<u64, Vec3>,
+    hive_mounts: HashMap<u64, Mat4>,
     shells: Vec<shells::Shell>,
     keg_rotations: HashMap<u64, Quat>,
     projectiles: HashMap<u64, ProjectileVisual>,
@@ -321,7 +324,7 @@ impl DrawList {
         }
     }
 
-    fn objective(&mut self, g: &Game, time: f32, sentries: &HashMap<u64, [Vec3; 2]>) {
+    fn objective(&mut self, g: &Game, time: f32) {
         let mode = g.mode.as_str();
         for ally in [true, false] {
             let Some(base) = g.base(ally) else {
@@ -589,10 +592,7 @@ impl DrawList {
                 self.shadow_on(d.pos, 0.78, d.pos.y);
                 if t.shot_age < 0.103 {
                     let s = 1. - t.shot_age / 0.103;
-                    let muzzle = sentries.get(&t.id).map_or_else(
-                        || t.muzzle(t.fired_side),
-                        |pair| pair[usize::from(t.fired_side > 0.)],
-                    );
+                    let muzzle = t.muzzle(t.fired_side);
                     let rot = Quat::from_rotation_y(t.angle) * Quat::from_rotation_x(-t.pitch);
                     let tone = color(d.kind.color());
                     self.fade(GLOW, muzzle, Vec3::splat(0.22 * s + 0.038), tone, 0.61 * s);
@@ -610,12 +610,12 @@ impl DrawList {
                 }
             }
             let tone = color(if d.friendly { "#62e9cb" } else { "#ff6447" });
-            if let Some(support) = d.kind.support() {
+            if matches!(d.kind, broto_sim::DefenseKind::Bloom | broto_sim::DefenseKind::Dew) {
                 if d.turret.is_none() {
                     self.shadow_on(d.pos, 0.67, d.pos.y);
                     let k = d.pulse_age / 0.85;
                     if k < 1. {
-                        let r = 0.5 + support.radius() * k;
+                        let r = 0.5 + broto_sim::DEW_RADIUS * k;
                         self.fade(
                             RING,
                             d.pos + Vec3::Y * 0.08,
@@ -635,14 +635,14 @@ impl DrawList {
                 if d.kind == broto_sim::DefenseKind::Thorn {
                     let k = d.pulse_age / 0.55;
                     if k < 1. {
-                        let r = 0.45 + (broto_sim::THORN_RADIUS - 0.45) * k;
-                        self.fade(
-                            RING,
-                            d.pos + Vec3::Y * 0.09,
-                            v(r, 1., r),
-                            color(d.kind.color()),
-                            0.7 * (1. - k),
-                        );
+                        for j in 0..14 {
+                            let yaw = j as f32 * 2.4;
+                            let ray = Quat::from_rotation_y(yaw) * Vec3::Z;
+                            let tip = d.pos + Vec3::Y * (0.24 + 0.5 * k * (1. - k))
+                                + ray * (0.45 + (broto_sim::THORN_RADIUS - 0.45) * (1. - (1. - k).powi(2)));
+                            self.add(CONE, tip, v(0.085, 0.37, 0.085), color(d.kind.color()),
+                                Quat::from_rotation_arc(Vec3::Y, ray), (1. - k).sqrt());
+                        }
                     }
                 }
             } else {
@@ -691,20 +691,28 @@ impl DrawList {
             }
         }
         for f in &g.fields {
-            if powers::custom_field(&f.kind)
-                || f.kind == "pulse"
-                || (f.kind == "warning"
-                    && f.owner != 0
-                    && !g
-                        .enemies
-                        .iter()
-                        .any(|z| z.id == f.owner && z.hp > 0.0 && z.wind > 0. && !z.boss_melee))
-            {
+            if powers::custom_field(&f.kind) || f.kind == "pulse" {
                 continue;
+            }
+            if f.kind == "warning" && f.owner != 0 {
+                let Some(z) = g.enemies.iter().find(|z| {
+                    z.id == f.owner && z.hp > 0. && z.wind > 0. && !z.boss_melee
+                }) else {
+                    continue;
+                };
+                if z.kind == "bomba" {
+                    // The horde bomber carries the two charges on his back.
+                    let turn = Quat::from_rotation_y(z.angle);
+                    for side in [-1., 1.] {
+                        let tip = z.pos + turn * v(side * 0.44, 1.7, -0.35) * z.scale;
+                        self.burning_fuse(tip, 0.23 * z.scale, t, reduced, Some(f));
+                    }
+                    continue;
+                }
             }
             let p = f.pos;
             let c = color(&f.color);
-            let radius = if f.kind == "mine" { 0.46 } else { f.r };
+            let radius = f.r;
             let progress = (1.0 - f.life / f.max.max(0.01)).clamp(0.0, 1.0);
             let warn = matches!(f.kind.as_str(), "danger" | "spires" | "warning");
             let edge = if f.bot_side == Some(false) {
@@ -714,7 +722,9 @@ impl DrawList {
             } else {
                 c
             };
-            self.marker(p, radius, edge, true, t);
+            if warn || f.kind == "heal" {
+                self.marker(p, radius, edge, true, t);
+            }
             if warn {
                 let r = radius * progress;
                 self.marker(p, r, c, true, t);
@@ -732,7 +742,7 @@ impl DrawList {
                     );
                 }
             } else if f.kind == "keg" {
-                self.keg(g, f, t, reduced, kegs.get(&f.id));
+                self.keg(f, t, reduced, kegs.get(&f.id));
             } else if f.kind == "peel" {
                 for i in 0..9 {
                     let a = i as f32 * 2.4;
@@ -793,38 +803,11 @@ impl DrawList {
                     v(p.x, p.y + 0.28, p.z),
                     v(0.33, 0.24, 0.33),
                     "#be6933",
-                    Quat::from_rotation_y(t * 1.2),
+                    Quat::from_rotation_y(if reduced { 0. } else { t * 1.2 }),
                 );
-                self.draw(
-                    LIGHT,
-                    v(p.x, p.y + 0.51, p.z),
-                    v(0.086, 0.07, 0.086),
-                    if (t * 9.0).sin() > 0.0 {
-                        "#ff552f"
-                    } else {
-                        "#fff794"
-                    },
-                );
+                self.burning_fuse(p + Vec3::Y * 0.51, 0.2, t, reduced, Some(f));
             } else {
-                for j in 0..13 {
-                    let j = j as f32;
-                    let a = j * 2.4 + t * 0.7;
-                    let h = (j * 0.27 + t).rem_euclid(1.0);
-                    let s = match f.kind.as_str() {
-                        "mist" => 0.96,
-                        "fire" => 0.43,
-                        _ => 0.17,
-                    };
-                    let point = v(
-                        p.x + a.sin() * radius * 0.87,
-                        p.y + h * 0.89,
-                        p.z + a.cos() * radius * 0.87,
-                    );
-                    self.fade(CLOUD, point, v(s, s * 1.42, s), c, 0.35 * (1.0 - h));
-                    if f.kind == "fire" || f.kind == "acid" {
-                        self.fade(GLOW, point, Vec3::splat(s * 0.66), c, 0.25);
-                    }
-                }
+                self.residue(g, f, edge, reduced);
             }
         }
     }
@@ -879,7 +862,7 @@ impl DrawList {
             if b.kind == "bomba" {
                 let (rotation, radius) =
                     visual.map_or((q, s), |shot| shot.primary_barrel(b, q, view));
-                self.barrel(pos, rotation, radius, t);
+                self.barrel(pos, rotation, radius, t, reduced, None);
                 let start = self.0.len();
                 self.shot_line(tail, pos, 0.035, trail, 0.65);
                 self.mark_emitters(start, external);
@@ -1086,6 +1069,8 @@ impl DrawList {
         if g.buried() {
             let p = &g.player;
             self.tunnel(p.pos, std::f32::consts::PI - p.yaw, p.velocity, t, reduced);
+        } else if g.player.hp > 0. && g.player.conditions.crown_acid_until > g.time {
+            self.caustic_drops(g.player.pos, 0.56, g.player.conditions.crown_acid_until - g.time, reduced);
         }
         for z in g
             .allies
@@ -1105,6 +1090,9 @@ impl DrawList {
                 g.world.support_below(p, 0., p.y)
             };
             self.shadow_on(p, r * 1.5, support);
+            if z.conditions.crown_acid_until > g.time {
+                self.caustic_drops(p, r + 0.075, z.conditions.crown_acid_until - g.time, reduced);
+            }
             if z.kind == "geada" {
                 self.ice_guard(p, z.angle, r, z.d.height * z.scale, z.ice_guard, z.shield);
             }
@@ -1221,6 +1209,7 @@ impl Props {
         let mut meshes = decode(include_bytes!("../assets/props.gz")).meshes;
         debug_assert_eq!(meshes.len(), TRAP_LEAF);
         meshes.push(trap::leaf());
+        meshes.push(area::pool_mesh());
         Self::with_meshes(meshes)
     }
 
@@ -1253,7 +1242,8 @@ impl Props {
             muzzles: HashMap::new(),
             previous_muzzles: HashMap::new(),
             paired_muzzles: HashMap::new(),
-            sentry_muzzles: HashMap::new(),
+            shield_emitters: HashMap::new(),
+            hive_mounts: HashMap::new(),
             shells: Vec::new(),
             keg_rotations: HashMap::new(),
             projectiles: HashMap::new(),
@@ -1341,7 +1331,9 @@ impl Props {
             &e.color
         });
         let actor = e.actor.or_else(|| e.gun.then_some(0));
-        let weapon = kind == "beam" && (actor.is_some() || e.style == "seed");
+        let weapon = kind == "beam"
+            && (actor.is_some()
+                || matches!(e.style.as_str(), "seed" | "shell_return" | "keg_splinter"));
         if matches!(
             kind,
             "beam" | "ring" | "explosion" | "slash" | "bite" | "clash"
@@ -1375,7 +1367,14 @@ impl Props {
             // Freeze the arc at the contact pose. Clip every segment against
             // real cover so a slash cannot misleadingly appear behind a wall.
             let mut sweep = Vec::new();
-            if kind == "slash" {
+            if kind == "ring" && e.style == "boiler_vent" {
+                sweep = powers::steam_jets(game, e);
+            } else if kind == "slash" {
+                let reach = if e.name == "shadow_cut" {
+                    e.r
+                } else {
+                    e.r * 0.79
+                };
                 for j in 0..=18 {
                     let u = j as f32 / 9. - 1.;
                     let angle = e.value * u * if e.n == 1 { -1. } else { 1. };
@@ -1385,7 +1384,7 @@ impl Props {
                         &game.world.obstacles,
                         e.pos,
                         dir,
-                        e.r * 0.79,
+                        reach,
                         0.,
                     );
                     sweep.push(e.pos + dir * (distance - 0.045).max(0.));
@@ -1395,21 +1394,7 @@ impl Props {
                 && e.id != 0
                 && actor.is_none()
                 && game.clear_from_defense(e.id, e.a, e.b, 0.);
-            let sentry = if device && !e.name.is_empty() {
-                self.sentry_muzzles.get(&e.id)
-            } else {
-                None
-            };
-            let origin = if let Some(pair) = sentry {
-                let bore = pair[usize::from(e.value > 0.)];
-                if game.clear_from_defense(e.id, e.a, bore, 0.)
-                    && game.clear_from_defense(e.id, bore, e.b, 0.)
-                {
-                    bore
-                } else {
-                    e.a
-                }
-            } else if kind == "beam" {
+            let origin = if kind == "beam" && !device {
                 self.weapon_origin(game, actor, e.a, e.b, muzzle)
             } else {
                 e.a
@@ -1419,12 +1404,8 @@ impl Props {
             } else if kind == "ring" && e.style == "shell_heat" {
                 sweep = game.shell_front(e.a, e.b - e.a, e.r);
             }
-            let style = if weapon && e.style == "seed" && (actor == Some(0) || sentry.is_some()) {
-                if sentry.is_some() {
-                    e.name.as_str()
-                } else {
-                    &game.hero.id
-                }
+            let style = if weapon && e.style == "seed" && actor == Some(0) {
+                &game.hero.id
             } else if weapon && e.style == "medico" && e.color == "#80ffc1" {
                 // give_aid uses this fixed tint for both teams, unlike a damaging round.
                 "healing"
@@ -1549,27 +1530,7 @@ impl Props {
             } else if draw.power_impact(game, e, f, reduced) {
                 // The impact geometry is supplied by the corresponding power.
             } else if matches!(e.kind.as_str(), "ring" | "explosion") {
-                let r = e.radius * (1.0 - f * f) + 0.08;
-                let p = e.pos + Vec3::Y * (0.10 * u + 0.03);
-                draw.fade(RING, p, v(r, 1.0, r), e.color, f);
-                draw.fade(
-                    RING,
-                    p + Vec3::Y * 0.08,
-                    v(r * 0.83, 1.0, r * 0.83),
-                    e.color,
-                    f * 0.7,
-                );
-                if e.kind == "explosion" && f > 0.16 {
-                    let w = r * 0.55;
-                    draw.fade(GLOW, e.pos, v(w, w * 0.7, w), e.color, 0.48 * f);
-                    draw.fade(
-                        CLOUD,
-                        e.pos + Vec3::Y * (0.15 + u),
-                        v(w * 0.74, w * 0.64, w * 0.74),
-                        e.color,
-                        0.30 * f,
-                    );
-                }
+                draw.scatter(game, e, f, reduced);
             } else if e.style == "spark" {
                 let mut last = e.a;
                 let amplitude = (e.a.distance(e.b) * 0.052).min(0.19);
@@ -1744,13 +1705,15 @@ impl Props {
         self.track_mortar_origins(g, muzzle);
         let mut draw = DrawList(std::mem::take(&mut self.scratch));
         let t = g.scene_time();
-        draw.objective(g, t, &self.sentry_muzzles);
+        draw.objective(g, t);
         draw.actors(g, t, reduced);
         self.draw_harpoons(&mut draw, g, muzzle, reduced);
         draw.fields(g, t, reduced, &self.kegs);
         draw.orchard(g, t, reduced);
-        draw.vanguard(g, t, reduced);
-        draw.artifacts(g, t, reduced);
+        draw.vanguard(g, t, reduced, &self.hive_mounts);
+        self.hive_mounts.clear();
+        draw.artifacts(g, t, view, &self.shield_emitters);
+        self.shield_emitters.clear();
         draw.power_fields(g, t, reduced, &self.mortar_origins);
         draw.bullets(g, t, view, &mut self.projectiles);
         self.projectiles

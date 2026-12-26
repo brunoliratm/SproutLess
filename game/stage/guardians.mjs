@@ -115,7 +115,7 @@ export function lanePath(points){
         const {x,z,dx,dz}=sample(t);
         return [x+u*dz,z-u*dx];
     }
-    function strip(k,start,end,left,right,y,color,skirt=false){
+    function strip(k,start,end,left,right,y,color,skirt=false,type='trail'){
         const rows=[sample(start),...sections.filter(s=>s.t>start&&s.t<end),sample(end)];
         const vertices=[];
         const edge=({x,z,dx,dz},u,h=y)=>[x+u*dz,h,z-u*dx];
@@ -132,7 +132,7 @@ export function lanePath(points){
         const geo=new T.BufferGeometry();
         geo.setAttribute('position',new T.Float32BufferAttribute(vertices,3));
         geo.computeVertexNormals();
-        k.part(geo,[0,0,0],[1,1,1],color,[0,0,0],'ground');
+        k.part(geo,[0,0,0],[1,1,1],color,[0,0,0],type);
     }
     return {length,at,sample,strip};
 }

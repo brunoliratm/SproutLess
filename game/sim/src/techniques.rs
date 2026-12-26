@@ -9,6 +9,8 @@ pub(crate) const UPDRAFT_LIFE: f32 = 3.2;
 pub const UPDRAFT_RADIUS: f32 = 1.8;
 pub(crate) const MORTAR_LIFE: f32 = 3.3;
 pub(crate) const MORTAR_RADIUS: f32 = 3.65;
+pub(crate) const PRIMARY_BARREL_RADIUS: f32 = 2.6;
+pub(crate) const KEG_BLAST_RADIUS: f32 = 3.8;
 const MORTAR_BEATS: [(f32, f32); 6] = [
     (0., 0.88),
     (0.17, 1.09),
@@ -159,7 +161,7 @@ impl Game {
             let a = angle + i as f32 * TAU / 3.;
             for turn in [0., 0.43, -0.43] {
                 let v = Vec3::new((a + turn).cos(), 0., (a + turn).sin());
-                let floor = self.surface(f.pos + v * 3.45);
+                let floor = self.surface(f.pos + v * 2.25);
                 if !self.world.can_stand_height(floor, 0.15, 0.4) {
                     continue;
                 }
@@ -173,7 +175,7 @@ impl Game {
                     thrown: Some(source),
                     keg_apex: Some(apex),
                     pos: floor,
-                    r: 2.15,
+                    r: 1.55,
                     life: fuse,
                     max: fuse,
                     sequence: i as u8,
@@ -196,6 +198,12 @@ impl Game {
         }
     }
 
+    // The wide edge may overlap the shield holder before the central ray
+    // reaches the shield plane. Only an exposed body can take this graze.
+    pub(crate) fn blade_edge_clear(&self, from: Vec3, body: Vec3, friendly: bool) -> bool {
+        self.between(from, body) && self.shield_crossing(from, body, friendly).is_none()
+    }
+
     pub(crate) fn bot_windblade(
         &mut self,
         actor: Target,
@@ -205,15 +213,18 @@ impl Game {
         reach: f32,
     ) {
         let limit = wall_distance(&self.world.obstacles, start, dir, reach, 0.);
+        let block = self.shot_block(start, dir, limit, WIND_WIDTH, z.ally);
+        let limit = block.map_or(limit, |(d, _)| d);
         let mut hits = Vec::new();
         for foe in self.team_targets(!z.ally) {
             if !self.target_alive(foe) {
                 continue;
             }
-            let (radius, height) = if foe == Target::Player {
-                (0.38, 1.85)
+            let height = self.target_hit_height(foe);
+            let radius = if foe == Target::Player {
+                0.38
             } else {
-                (self.bot(foe).d.radius, self.bot(foe).d.height)
+                self.bot(foe).d.radius
             };
             let t = body_distance(
                 start,
@@ -226,22 +237,32 @@ impl Game {
             if t.is_finite()
                 && (body_distance(start, dir, self.target_pos(foe), radius, height, limit)
                     .is_finite()
-                    || self.between(start, self.target_body(foe)))
+                    || self.blade_edge_clear(start, self.target_body(foe), z.ally))
             {
                 hits.push((t, foe));
             }
         }
         hits.sort_by(|a, b| a.0.total_cmp(&b.0));
-        let end = start + dir * hits.last().map_or(limit, |h| h.0);
+        let stop = if block.is_some() {
+            limit
+        } else {
+            hits.last().map_or(limit, |h| h.0)
+        };
+        let end = start + dir * stop;
         let color = if z.ally { "#6dffdb" } else { "#ff946a" };
         self.emit(
             "beam",
             Event {
-                missed: hits.is_empty() && limit >= reach - 0.001,
+                missed: hits.is_empty() && block.is_none() && limit >= reach - 0.001,
                 ..Event::ray(start, end, "windblade", color, Some(z.id))
             },
         );
-        if hits.is_empty() && limit < reach - 0.001 {
+        if let Some((distance, object)) = block {
+            let damage = z.d.damage
+                * ballistics::falloff("bambu", distance)
+                * 0.84f32.powi(hits.len() as i32);
+            self.hit_block(object, damage, z.ally, start);
+        } else if hits.is_empty() && limit < reach - 0.001 {
             self.hit_cover(
                 end,
                 0.,
@@ -482,10 +503,11 @@ impl Game {
                 continue;
             }
             let p = self.target_pos(t);
-            let (height, radius) = if t == Target::Player {
-                (1.8, PLAYER_RADIUS)
+            let height = self.target_hit_height(t);
+            let radius = if t == Target::Player {
+                PLAYER_RADIUS
             } else {
-                (self.bot(t).d.height, self.bot(t).d.radius)
+                self.bot(t).d.radius
             };
             let gap = impact.distance(p + Vec3::Y * (impact.y - p.y).clamp(0., height));
             if gap > f.r + radius

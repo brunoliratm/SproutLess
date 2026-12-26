@@ -3,9 +3,11 @@ use glam::Quat;
 
 const LIFE: f32 = 5.5;
 pub const BLOOM_AT: f32 = 4.4;
-pub const BLOOM_RADIUS: f32 = 2.6;
+pub const BLOOM_RADIUS: f32 = 3.8;
 pub const BUD_HEALTH: f32 = 32.;
-const PICKUP_RADIUS: f32 = 0.76;
+const PICKUP_RADIUS: f32 = 2.4;
+const FAR_BUD: f32 = 9.5;
+pub(super) const REACH: f32 = FAR_BUD + PICKUP_RADIUS;
 const COLLECT_INTERVAL: f32 = 2.6;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -87,11 +89,13 @@ impl Game {
         let mut places: Vec<Vec3> = Vec::with_capacity(3);
         // Prefer the aimed route. Find a nearby, safe alternate patch
         // rather than planting through a wall or silently dropping a bud.
-        for distance in [1.35, 2.9, 4.6] {
+        for reach in [2.3, 5.8, FAR_BUD] {
             let mut choice = None;
-            // A throw from the edge of a crate needs room to fall clear
-            // of the lip. Test a longer arc when the normal ring is blocked.
-            'arcs: for distance in [distance, distance + 0.52, distance - 0.62] {
+            // Keep the original short throws available in tight passages.
+            'arcs: for distance in [reach, 4.6, 2.9, 1.35, 0.73] {
+                if distance > reach {
+                    continue;
+                }
                 for turn in [0., 0.22, -0.22, 0.50, -0.50, 0.92, -0.92, 1.67, -1.67] {
                     let wish = origin + Quat::from_rotation_y(turn) * direction * distance;
                     let terrain = self.world.ground_position(wish, 0.12);
@@ -118,7 +122,7 @@ impl Game {
 
     pub(super) fn lavender_preview(&self) -> PowerPreview {
         let pos = self.player.pos;
-        let mut p = PowerPreview::new(pos, 0., LIFE, "botoes", true);
+        let mut p = PowerPreview::new(pos, PICKUP_RADIUS, LIFE, "botoes", true);
         p.centers = self.lavender_locations(pos, self.forward());
         if p.centers.len() != 3 {
             return p.invalid("Sem espaço para os três botões.");
@@ -282,9 +286,14 @@ impl Game {
                                 max - hp > 1.
                             }
                     })
-                    .max_by(|&a, &b| {
-                        self.aid_priority(a, true, 0.)
-                            .total_cmp(&self.aid_priority(b, true, 0.))
+                    .max_by(|&left, &right| {
+                        // The first bud now reaches its caster even when standing still.
+                        (self.actor_id(left) != b.owner)
+                            .cmp(&(self.actor_id(right) != b.owner))
+                            .then_with(|| {
+                                self.aid_priority(left, true, 0.)
+                                    .total_cmp(&self.aid_priority(right, true, 0.))
+                            })
                     });
                 if let Some(t) = patient {
                     if self.orchard_heal(b.owner, b.friendly, t, 34., "#d7baf9") > 0. {
@@ -312,6 +321,72 @@ mod tests {
     use crate::orchard::tests::{ally, arena};
 
     #[test]
+    fn injured_caster_leaves_near_bud_for_ally_and_reaches_distant_teammates() {
+        let mut g = arena("lavanda");
+        g.player.hp = 20.;
+        let near = ally(&mut g, "vitoria", Vec3::NEG_Z * 2.);
+        let far = ally(&mut g, "milho", Vec3::NEG_Z * 11.8);
+        let side = ally(&mut g, "bambu", Vec3::new(3.7, 0., -5.8));
+        g.bot_mut(near).hp -= 40.;
+        g.bot_mut(far).hp = 20.;
+        g.bot_mut(side).hp = 20.;
+        let near_hp = g.bot(near).hp;
+        let p = g.orchard_preview();
+        assert_eq!(p.radius, 2.4);
+        assert_eq!(p.centers, [2.3, 5.8, 9.5].map(|d| Vec3::NEG_Z * d));
+        g.orchard_cast(&p);
+        assert_eq!(
+            g.orchard.buds.iter().map(|b| b.pos).collect::<Vec<_>>(),
+            p.centers
+        );
+        g.tick_orchard(1.);
+        assert_eq!(g.player.hp, 20.);
+        assert_eq!(g.bot(near).hp, near_hp + 34.);
+        assert_eq!(g.bot(far).hp, 54.);
+        assert_eq!(g.bot(side).hp, 20.);
+        assert_eq!(g.orchard.buds.len(), 1);
+        assert!(g.orchard.valid());
+        g.tick_orchard(BLOOM_AT - 1.);
+        assert_eq!(g.bot(side).hp, 33.);
+    }
+
+    #[test]
+    fn short_hall_keeps_three_buds_and_blocks_collection_and_bloom_through_walls() {
+        let mut g = arena("lavanda");
+        for (x, z, w, d) in [
+            (-1.1, 0., 0.2, 24.),
+            (1.1, 0., 0.2, 24.),
+            (0., -5.4, 4., 0.2),
+        ] {
+            g.world.obstacles.push(Obstacle {
+                x,
+                z,
+                w,
+                d,
+                h: 3.,
+                base: 0.,
+                shape: 0,
+            });
+        }
+        let mate = ally(&mut g, "vitoria", Vec3::new(2., 0., -2.3));
+        g.bot_mut(mate).hp = 20.;
+        let p = g.orchard_preview();
+        assert!(p.valid);
+        g.orchard_cast(&p);
+        assert_eq!(g.orchard.buds.len(), 3);
+        assert!(g
+            .orchard
+            .buds
+            .iter()
+            .all(|b| b.pos.x.abs() < 1. && b.pos.z > -5.3));
+        g.tick_orchard(1.);
+        assert_eq!(g.orchard.buds.len(), 3);
+        g.tick_orchard(BLOOM_AT - 1.);
+        assert!(g.orchard.buds.iter().all(|b| b.bloomed));
+        assert_eq!(g.bot(mate).hp, 20.);
+    }
+
+    #[test]
     fn solo_can_collect_but_interval_reserves_next_bud_and_survivor_blooms() {
         let mut g = arena("lavanda");
         g.player.hp = 20.;
@@ -319,10 +394,8 @@ mod tests {
         assert_eq!(p.centers.len(), 3);
         g.orchard_cast(&p);
         g.tick_orchard(0.95);
-        g.player.pos = p.centers[0];
-        g.tick_orchard(0.1);
         assert_eq!(g.orchard.buds.len(), 2);
-        assert!(g.player.hp > 20.);
+        assert_eq!(g.player.hp, 54.);
         g.player.pos = p.centers[1];
         g.tick_orchard(0.1);
         assert_eq!(g.orchard.buds.len(), 2);
@@ -333,7 +406,7 @@ mod tests {
         assert_eq!(g.orchard.buds.len(), 1);
         let mate = ally(&mut g, "vitoria", p.centers[2] + Vec3::X);
         g.bot_mut(mate).hp = 20.;
-        g.tick_orchard(3.3);
+        g.tick_orchard(3.4);
         assert!(g.orchard.buds[0].bloomed);
         assert!(g.bot(mate).hp > 20.);
     }

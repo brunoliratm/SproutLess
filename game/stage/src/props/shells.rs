@@ -173,13 +173,6 @@ impl Props {
                         false,
                     )
                 }
-                "beam" if e.style == "seed" && e.id != 0 && !e.name.is_empty() => {
-                    let origin = self
-                        .sentry_muzzles
-                        .get(&e.id)
-                        .map(|p| p[usize::from(e.value > 0.)]);
-                    (&e.name, origin, (e.b - e.a).normalize_or_zero(), false)
-                }
                 _ => continue,
             };
             let (Some(material), Some(origin)) = (material(kind), origin) else {

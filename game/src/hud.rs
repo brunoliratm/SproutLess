@@ -1,4 +1,5 @@
 use crate::{
+    controls::Ability,
     paint::*,
     profile::Settings,
     scene::{Camera, PortraitForm, Scene},
@@ -365,8 +366,9 @@ fn adverse_effects(p: &mut Paint, g: &Game, left: f32, bottom: f32) {
     }
     badge("snow", "Gelado", ice, SKY);
     badge("fire", "Em chamas", c.burn_until - now, rgb(0xff9a5c));
-    badge("flask", "Corrosão", c.acid_until - now, LIME);
-    if pollen <= 0. && ice <= 0. && peel <= 0. && c.acid_until <= now {
+    let acid = c.acid_until.max(c.crown_acid_until);
+    badge("flask", "Corrosão", acid - now, LIME);
+    if pollen <= 0. && ice <= 0. && peel <= 0. && acid <= now {
         badge("clock", "Lentidão", a.slow, GOLD);
     }
     badge(
@@ -487,7 +489,8 @@ impl Hud {
         let pl = &g.player;
         let pov = scene.camera;
         let boss = g.alive().find(|e| e.d.boss);
-        let scope = matches!(g.hero.id.as_str(), "bambu" | "mergulhador" | "arqueiro")
+        let scope = pl.down <= 0.
+            && matches!(g.hero.id.as_str(), "bambu" | "mergulhador" | "arqueiro")
             && pl.aim > 0.77
             && pl.reload <= 0.
             && !scene.in_ability_view();
@@ -598,6 +601,33 @@ impl Hud {
                 p.center(&m.hostile.to_string(), 739., d.cy(), 30., RED);
             }
         }
+        if pl.down > 0. {
+            p.gradient(
+                r(v.x, v.bottom() - 195., v.w, 195.),
+                DEEP.a(0.),
+                DEEP.a(0.68),
+                true,
+            );
+            let y = v.bottom() - 65.;
+            let label = format!("Você renasce em {} s", pl.down.ceil() as u32);
+            let watching = scene
+                .watching(g)
+                .map(|z| format!("Observando {}", z.d.name));
+            let name_width = watching
+                .as_ref()
+                .map_or(0., |name| p.width(name, 18., true));
+            let width = p.width(&label, 26., true).max(name_width) + 50.;
+            let h = if watching.is_some() { 80. } else { 52. };
+            p.slant(around(640., y + 26. - h * 0.5, width, h), 5., DEEP.a(0.91));
+            if let Some(name) = watching {
+                p.center(&name, 640., y - 34., 18., SKY);
+            }
+            p.center(&label, 640., y - 1., 26., GOLD);
+            if g.teams {
+                self.ally_respawns(p, g, left, top);
+            }
+            return;
+        }
         if let Some(b) = boss {
             let y = top + 21.;
             p.slant(around(640., y + 7., 397., 57.), 4., DEEP.a(0.9));
@@ -697,7 +727,7 @@ impl Hud {
         if !scope {
             let y = top + if s.radar { 169. } else { 15. };
             let text = if g.mode == "treino" {
-                format!("{}  alvo   ·   {}  movimento", s.key(10), s.key(11))
+                format!("{}  alvo   ·   {}  movimento", s.key(9), s.key(10))
             } else {
                 format!("{} pts", g.score)
             };
@@ -761,7 +791,7 @@ impl Hud {
                     } else if price > m.funds {
                         format!("Faltam {} pts para reparar", price - m.funds)
                     } else {
-                        format!("{}   Recuperar toda a vida", s.key(11))
+                        format!("{}   Recuperar toda a vida", s.key(10))
                     }
                 } else if blocked_pot.is_none()
                     && pot.is_some_and(|d| d.time <= 0.)
@@ -769,11 +799,11 @@ impl Hud {
                 {
                     format!(
                         "{}   Trocar semente       {}   Plantar",
-                        s.key(10),
-                        s.key(11)
+                        s.key(9),
+                        s.key(10)
                     )
                 } else {
-                    format!("{}   Trocar semente", s.key(10))
+                    format!("{}   Trocar semente", s.key(9))
                 };
                 p.block(r(left + 14., y + 80., width - 28., 1.), PALE.a(0.23));
                 p.fit_title(&txt, left + 16., y + 96., 17., width - 32., GOLD);
@@ -988,7 +1018,7 @@ impl Hud {
                     } else if let Some(reason) = blocked_pot {
                         reason.into()
                     } else {
-                        format!("{}  Plantar", s.key(11))
+                        format!("{}  Plantar", s.key(10))
                     };
                     caption(
                         p,
@@ -1180,19 +1210,6 @@ impl Hud {
             let w = p.width(&self.tip, 20., true) + 44.;
             p.slant(around(640., 531., w, 34.), 3., DEEP.a(0.8));
             p.center(&self.tip, 640., 531., 20., LIME);
-        }
-        if pl.down > 0. {
-            p.gradient(
-                r(v.x, v.bottom() - 224., v.w, 224.),
-                DEEP.a(0.),
-                DEEP.a(0.62),
-                true,
-            );
-            let y = v.bottom() - 144.;
-            let label = format!("Você renasce em {} s", pl.down.ceil() as u32);
-            let width = p.width(&label, 26., true) + 50.;
-            p.slant(around(640., y, width, 52.), 5., DEEP.a(0.9));
-            p.center(&label, 640., y - 1., 26., GOLD);
         }
         if !notice && m.cart.countdown <= 0. && pl.down <= 0. {
             if g.sheltered(pl.pos, true) {
@@ -1396,7 +1413,7 @@ impl Hud {
                 caption(p, g.power_name(), 640., bottom - 49., 21., LIME);
                 return;
             }
-            let label = format!("{}    {}", s.key(7), g.power_name());
+            let label = format!("{}    {}", s.key(Ability::Power.key()), g.power_name());
             let width = (p.width(&label, 23., true) + 114.).max(224.);
             let x = 640. - width * 0.5;
             p.slant(r(x, bottom - 69., width, 63.), 5., DEEP.a(0.92));
@@ -1422,23 +1439,51 @@ impl Hud {
             caption(p, "-35% de dano", left + 186., y, 17., GOLD);
         }
         // The only round count lives next to the sight. A melee stance
-        // carries separate information (reach, parry and combo progress).
+        // carries separate information (reach, guard and combo progress).
         if let Some(m) = broto_sim::melee(&g.hero.id) {
             let inner = p.width(g.weapon_name(), 20., true).clamp(145., 170.);
             let x = right - inner - 17.;
             p.slant(r(x - 17., bottom - 76., inner + 34., 76.), 6., DEEP.a(0.88));
             p.fit_title(g.weapon_name(), x, bottom - 56., 20., inner, c);
-            let parry = g.hero.id == "vitoria" && a.aim > 0.5 && !a.swing.active();
-            p.icon(
-                if parry { "shield" } else { "duel" },
-                x + 10.,
-                bottom - 29.,
-                22.,
-                if parry { SKY } else { CREAM },
-            );
-            let text = if parry {
-                "Aparando".into()
-            } else if a.swing.active() && g.hero.id == "pitaya" {
+            if let Some(guard) = g.hand_shield(0, true) {
+                let (text, tone) = if guard.lock > 0. {
+                    (format!("Quebrado  ·  {} s", scaled(guard.lock)), RED)
+                } else {
+                    let hp = guard.hp.ceil() as u32;
+                    let max = guard.max_hp() as u32;
+                    let color = if guard.raised { SKY } else { PALE };
+                    (format!("Mouse 2   {hp}/{max}"), color)
+                };
+                p.slant(r(x - 17., bottom - 120., inner + 34., 40.), 5., DEEP.a(0.85));
+                p.icon("shield", x + 9., bottom - 103., 19., tone);
+                p.fit_title(&text, x + 25., bottom - 103., 17., inner - 25., tone);
+                bar(
+                    p,
+                    r(x, bottom - 90., inner, 4.),
+                    guard.hp / guard.max_hp(),
+                    tone,
+                );
+            } else if g.hero.id == "dioneia" {
+                let stance = a.stance;
+                let (time, fill, tone) = if stance.recovery > 0. {
+                    (stance.recovery, 1. - stance.recovery / broto_sim::RETRACT_COOLDOWN, PALE)
+                } else if stance.active() {
+                    (stance.left, stance.left / broto_sim::RETRACT_SECONDS, SKY)
+                } else {
+                    (0., 1., LIME)
+                };
+                let text = if time > 0. {
+                    format!("Mouse 2   {} s", scaled(time))
+                } else {
+                    "Mouse 2   Recolher".to_owned()
+                };
+                p.slant(r(x - 17., bottom - 120., inner + 34., 40.), 5., DEEP.a(0.85));
+                p.icon("sprout", x + 9., bottom - 103., 19., tone);
+                p.fit_title(&text, x + 25., bottom - 103., 17., inner - 25., tone);
+                bar(p, r(x, bottom - 90., inner, 4.), fill, tone);
+            }
+            p.icon("duel", x + 10., bottom - 29., 22., CREAM);
+            let text = if a.swing.active() && g.hero.id == "pitaya" {
                 format!("Golpe {} de 3", a.swing.combo + 1)
             } else {
                 format!("{} m", m.reach).replace('.', ",")
@@ -1479,28 +1524,21 @@ impl Hud {
                 } else {
                     g.hero.icon.as_str()
                 },
-                7,
+                Ability::Power,
                 q_cd,
                 q_ring,
                 c,
             ),
             (
                 "dash",
-                8,
+                Ability::Dash,
                 a.dash_cd,
                 1. - a.dash_cd / (3.8 * a.cooldown),
                 LIME,
             ),
             (
-                broto_sim::support(&g.hero.id).icon(),
-                9,
-                if a.charge >= 100. { 0. } else { -1. },
-                a.charge * 0.01,
-                GOLD,
-            ),
-            (
                 "bolt",
-                14,
+                Ability::Surge,
                 if a.surge.active() {
                     a.surge.remaining
                 } else if a.surge.charge >= 100. {
@@ -1516,10 +1554,10 @@ impl Hud {
                 lilac,
             ),
         ];
-        for (i, (icon, k, cool, ratio, col)) in powers.into_iter().enumerate() {
-            let x = 640. + (i as f32 - 1.5) * 84.;
+        for (i, (icon, ability, cool, ratio, col)) in powers.into_iter().enumerate() {
+            let x = 640. + (i as f32 - 1.) * 84.;
             let y = bottom - 39.;
-            let boost = if self.cast > 0. && i == 0 {
+            let boost = if self.cast > 0. && ability == Ability::Power {
                 (1. - (now - self.cast) / 0.42).max(0.)
             } else {
                 0.
@@ -1527,13 +1565,13 @@ impl Hud {
             let rad = 32. + if s.reduced { 0. } else { 8. * boost };
             let ready = cool == 0.;
             p.disc(x, y, rad + 3., DEEP.a(0.89));
-            if k == 14 && a.surge.active() {
+            if ability == Ability::Surge && a.surge.active() {
                 p.disc(x, y, rad - 2., lilac.a(0.24));
                 p.ring(x, y, rad + 4., 1.8, 1., lilac.a(0.8));
             }
             p.ring(x, y, rad, 3.5, 1., PALE.a(0.22));
             p.ring(x, y, rad, 3.5, ratio.clamp(0., 1.), col);
-            if i == 0 && g.hero.id == "maquinista" {
+            if ability == Ability::Power && g.hero.id == "maquinista" {
                 for j in 0..2 {
                     let lit = j < a.gauge.pressure;
                     let tone = if a.gauge.steady > 0. { SKY } else if lit { GOLD } else { PALE.a(0.28) };
@@ -1542,7 +1580,7 @@ impl Hud {
                     p.disc(px, y - rad - 3., 3.8, tone);
                 }
             }
-            if i == 0 && g.hero.id == "cacau" && a.alternate {
+            if ability == Ability::Power && g.hero.id == "cacau" && a.alternate {
                 p.ring(x, y, rad + 5., 3.3, 1., DEEP);
                 p.ring(x, y, rad + 5., 3.3, a.gauge.heat, rgb(0xff9038));
             }
@@ -1552,10 +1590,7 @@ impl Hud {
                     &if cool > 0. {
                         scaled(cool)
                     } else {
-                        format!(
-                            "{}%",
-                            if k == 14 { a.surge.charge } else { a.charge } as u32
-                        )
+                        format!("{}%", a.surge.charge as u32)
                     },
                     x,
                     y,
@@ -1563,20 +1598,19 @@ impl Hud {
                     CREAM,
                 );
             }
-            let kw = (p.width(s.key(k), 15., true) + 12.).max(25.);
+            let key = s.key(ability.key());
+            let kw = (p.width(key, 15., true) + 12.).max(25.);
             p.slant(
                 around(x, y + 33., kw, 20.),
                 2.,
                 if ready { col } else { PALE },
             );
-            p.center(s.key(k), x, y + 33., 15., INK);
+            p.center(key, x, y + 33., 15., INK);
         }
         let active = a.bonus_time.max(a.shield_time).max(a.team_boost);
-        // C has its own countdown. Keep F or a timed boost legible beside it.
-        let support = g.hero.support_name();
         let return_hint;
         let status = if a.pop_prepare > 0. {
-            Some(("Criando raízes · 45% menos dano", a.pop_prepare, GOLD))
+            Some(("Estouro de pipoca", a.pop_prepare, GOLD))
         } else if g.cable_remaining() > 0. {
             let label = if a.tow_left > 0. {
                 "Tração"
@@ -1585,14 +1619,10 @@ impl Hud {
             };
             Some((label, g.cable_remaining(), SKY))
         } else if g.return_window() > 0. {
-            return_hint = format!("{}   {}", s.key(7), g.power_name());
+            return_hint = format!("{}   {}", s.key(Ability::Power.key()), g.power_name());
             Some((return_hint.as_str(), g.return_window(), c))
         } else if a.ice_guard > 0. && a.shield > 0.5 {
             Some(("Couraça de gelo", a.ice_guard, SKY))
-        } else if a.support_time > 0. {
-            Some((support, a.support_time, GOLD))
-        } else if let Some(device) = g.support_device() {
-            Some((support, device.time, GOLD))
         } else if active > 0. {
             let label = if a.bonus_time >= active {
                 if g.hero.id == "milho" {
@@ -1610,8 +1640,11 @@ impl Hud {
             None
         };
         let y = bottom - 96.;
-        let timed = if let Some(name) = g.repeat_name() {
-            let key = s.key(7);
+        let timed = if g.hero.id == "milho" && a.stance.active() && a.pop_prepare <= 0. {
+            let key = s.key(Ability::Power.key());
+            Some((format!("{key}   Sair da sentinela   ·   {} s", scaled(a.stance.left)), GOLD))
+        } else if let Some(name) = g.repeat_name() {
+            let key = s.key(Ability::Power.key());
             let label = if a.pop_prepare > 0. {
                 format!("{key}   {name}   ·   {} s", scaled(a.pop_prepare))
             } else {
@@ -1791,7 +1824,12 @@ impl Hud {
             }
         }
         let aid = g.aiding();
-        if let Some(action) = aid {
+        let linked = g.hero.id == "hortela" && g.orchard.mint.iter().any(|m|
+            m.owner == 0 && m.friendly && m.target.is_some() && m.active
+        );
+        if linked {
+            caption(p, "Raiz conectada", 640., 421., 17., LIME);
+        } else if let Some(action) = aid {
             caption(p, action, 640., 421., 17., LIME);
         } else if a.draw > 0. {
             bow_tension(p, center, a.draw);

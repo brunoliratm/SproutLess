@@ -974,11 +974,13 @@ upperArm=function(p,id,d,side) {
     [-.172,side*.014,.018,r*(short?1.14:1.04),r*(short?1.05:1.00),coat,.025],
     [-.197,side*.015,.023,r*(short?1.13:1.04),r*(short?1.07:.98),short?hem:coat,.04],
     [-.207,side*.015,.024,r*(short?1.02:.99),r*(short?.97:.96),short?hem:coat],
-    [-.217,side*.016,.027,r*.96,r*.93,joint],
-    [-.265,side*.018,.036,r*.94,r*.94,joint],
-    [-.304,side*.018,.036,r*.88,r*.89,joint],
-    [-.345,side*.018,.036,r*.56,r*.57,joint],
-    [-.361,side*.018,.036,r*.12,r*.12,joint]
+    // End both profiles at the same joint. A deep round cap here makes
+    // a second elbow when the forearm turns inward to hold a weapon.
+    [-.217,side*.016,.027,r*.93,r*.90,joint],
+    [-.246,side*.018,.033,r*.82,r*.83,joint],
+    [-.270,side*.018,.036,r*.77,r*.76,joint],
+    [-.295,side*.018,.036,r*.61,r*.62,joint],
+    [-.310,side*.018,.036,r*.22,r*.20,joint]
   ];
   let sleeveRows=rows;
   if(stripedSleeves.includes(id)){
@@ -1004,7 +1006,7 @@ const leftGrip=new Set(['escudo','roqueiro','ninja','capitao','matriarca','almir
 function closedGrip(p,id,d,side,r,end,color) {
   const x=side*.012, palmWidth=r*(d.big?1.02:.86);
   const vertical=side===1?['marujo','ninja','capitao','geada','matriarca','ilusionista','zelador'].includes(id):
-    ['ferreiro','ninja','zelador','escudo'].includes(id);
+    ['ferreiro','ninja'].includes(id);
   let handleX=id==='marujo'?.027:id==='geada'||id==='matriarca'?.014:0;
   let handleZ=id==='geada'||id==='matriarca'?.177:id==='ilusionista'?.117:.13;
   handleX+=x*.15;
@@ -1170,14 +1172,21 @@ function mechanicalArm(p,d,side){
 // The native weapon builder supplies fingers wrapped around the actual grip.
 // Keep the chart in the cartographer's free hand and the wand/hive one-handed.
 const carriedGuns=new Set(['cuspidor','mergulhador','geada','bomba','apicultor','medico','cartografo']);
+// Wrist pitch and depth of each handle in the original hand sculpture.
+const angledGrips={
+  capitao:     [1.12,.130],
+  matriarca:   [.40,.177],
+  ilusionista: [.50,.117],
+  zelador:     [.44,.140],
+};
 lowerArm=function(p,id,d,side,hand=p) {
   if(d.robot){mechanicalArm(p,d,side);return;}
   if(id==='arqueiro'){
     const x=side*.013;
     uniformProfile(p,[
-      [-.210,x,.035,.048,.045,d.shade],
-      [-.271,x,.036,.087,.087,d.skin],
-      [-.293,x,.040,.088,.085,d.skin],
+      [-.235,x,.036,.029,.028,d.shade],
+      [-.270,x,.036,.079,.078,d.skin],
+      [-.293,x,.040,.082,.079,d.skin],
       [-.308,x,.045,.093,.092,0x75503a],
       [-.325,x,.049,.093,.092,d.trim],
       [-.335,x,.053,.090,.085,0x77533e],
@@ -1201,10 +1210,10 @@ lowerArm=function(p,id,d,side,hand=p) {
   const wristColor=gloveColors[id]??(glove?d.shoe:d.skin);
   const cuffY=end+.13;
   uniformProfile(p,[
-    [-.204,x,.038,r*.31,r*.30,fabric],
-    [-.241,x,.034,r*.77,r*.79,fabric],
-    [-.276,x,.038,r*.94,r*.93,fabric],
-    [-.319,x,.052,r*.91,r*.97,fabric,long?.041:.01],
+    [-.234,x,.036,r*.24,r*.24,fabric],
+    [-.256,x,.036,r*.65,r*.64,fabric],
+    [-.276,x,.038,r*.78,r*.76,fabric],
+    [d.big?-.319:-.302,x,.051,r*.82,r*.82,fabric,long?.027:.01],
     [cuffY+.050,wristX,.061,r*(flared?1.00:.84),r*(flared?1.13:.83),fabric,long?.045:0],
     [cuffY+.022,wristX,.065,r*(cuff?1.06:.77),r*(cuff?1.04:.77),cuff?clothShade(cuffColor,.18):fabric],
     [cuffY+.009,wristX,.068,r*(cuff?1.14:.73),r*(cuff?1.10:.72),cuff?cuffColor:fabric],
@@ -1214,6 +1223,7 @@ lowerArm=function(p,id,d,side,hand=p) {
     [end+.045,wristX,.085,r*.68,r*.71,wristColor],
   ]);
   if(carriedGuns.has(id)&&(side>0||!['geada','apicultor','cartografo'].includes(id)))return;
+  const handStart=p.geometries.length;
   if(id!=='roqueiro') fittedHand(p,id,d,side,r,end,glove,(side===1?rightGrip:leftGrip).has(id));
   if(id==='roqueiro') {
     for(let i=-1;i<=1;i++) p.gem(STEEL,i*r*.60,cuffY,.174,.024,.023,.024);
@@ -1221,14 +1231,24 @@ lowerArm=function(p,id,d,side,hand=p) {
     p.cyl(0x524471,wristX,cuffY-.044,.070,r*1.12,r*1.14,.028);
   }
   if(paddedSleeves.has(id)||id==='ferreiro') {
-    p.tube(clothShade(d.coat,.27),[[side*r*.77,-.290,.075],
+    p.tube(clothShade(d.coat,.27),[[side*r*.68,-.290,.073],
       [side*r*.80,-.326,.084],[side*r*.78,cuffY+.033,.094]],.008,5);
   }
-  // The original equipment functions are the patched versions from the
-  // recruit roster. Their position and parent forearm stay the same.
-  if(id!=='roqueiro') {
-    if(side===1) rightWeapon(p,id,d,end);
-    else leftWeapon(p,id,d,end);
+  if(id==='roqueiro')return;
+  if(side===-1){
+    leftWeapon(p,id,d,end);
+    return;
+  }
+  rightWeapon(p,id,d,end);
+  // A vertical shaft pointing back along the forearm cuts through the cuff
+  // even with an extended elbow. Turn the fist and all fittings together
+  // about the grip, keeping the wrist seated in the end of the sleeve.
+  const grip=angledGrips[id];
+  if(grip){
+    const [angle,z]=grip;
+    for(const geometry of p.geometries.slice(handStart)){
+      geometry.translate(0,-end,-z).rotateX(angle).translate(0,end-.042,z+.025);
+    }
   }
 };
 
@@ -1366,8 +1386,10 @@ leg=function(p,id,d,side,lower,foot) {
     lower.poly(color,side*.015,-.393,r*.66+.016,
       [[-r*.80,.075],[-r*.48,.105],[r*.45,.103],[r*.77,.061],[r*.67,-.070],
         [0,-.104],[-r*.73,-.064]],r*.37,.017,.13);
-    lower.tube(d.trim,[[side*.015-r*.55,-.380,r*.90+.018],
-      [side*.015,-.368,r*.99+.020],[side*.015+r*.52,-.380,r*.90+.018]],.009,5);
+    // Lay the stripe on the bevelled face, parallel to the tilted plate.
+    const face=r*.37/2+.017;
+    lower.tube(d.trim,[[-r*.55,.013,face],[0,.025,face+.003],[r*.52,.013,face]],.009,5);
+    lower.geometries.at(-1).rotateX(.13).translate(side*.015,-.393,r*.66+.016);
   } else if(!bare&&['marujo','maquinista','zelador','apicultor','cartografo'].includes(id)) {
     const seam=clothShade(pants,.25);
     p.tube(seam,[[side*r*1.1,.020,.015],[side*r*1.17,-.058,.030],
@@ -1401,12 +1423,19 @@ leg=function(p,id,d,side,lower,foot) {
     for(let i=0;i<3;i++) foot.rod(0xece1b3,[-r*.38,-.619-i*.016,.124+i*.043],
       [r*.38,-.617-i*.016,.124+i*.043],.009,.009,6);
   } else if(id==='mergulhador') {
-    foot.poly(0x536f70,0,-.753,.245,[[-r*1.33,-.03],[r*1.33,-.03],[r*1.05,.03],[-r*1.05,.03]],
-      .22,.014,Math.PI/2);
-    for(let i=-1;i<=1;i++)foot.box(0x819796,i*.077,-.709,.25,.025,.023,.12);
+    // Extrusion becomes thickness after the quarter turn. The blade seats
+    // under the toe and the ridges start at the front edge of the shoe.
+    foot.poly(0x536f70,0,-.762,.28,[[-r,-.105],[r,-.105],[r*1.33,.135],[-r*1.33,.135]],
+      .058,.009,Math.PI/2);
+    for(let i=-1;i<=1;i++)foot.box(0x819796,i*.077,-.721,.35,.025,.023,.118);
   } else if(['mineiro','bruto','ferreiro','faroleiro','capitao','almirante','escudo'].includes(id)){
-    foot.poly(0x98704e,0,-.624,.145,[[-r*.83,.024],[r*.83,.021],[r*.74,-.022],[-r*.77,-.027]],.022,.007,.18);
-    foot.box(d.trim,0,-.626,.166,r*.46,.034,.016);
+    const front=facing(foot.geometries[bootStart]);
+    const band=[-1,-.5,0,.5,1].map(t=>{
+      const x=side*.006+t*r*.79,y=-.623+.002*t;
+      return [x,y,front(x,y)+(Math.abs(t)===1?-.023:.006)];
+    });
+    foot.tube(0x98704e,band,.022,10);
+    foot.box(d.trim,side*.006,-.623,band[2][2]+.018,r*.46,.038,.016,0,-.65);
   }
 };
 

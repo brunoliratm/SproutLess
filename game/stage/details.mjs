@@ -64,13 +64,15 @@ class Kit {
     disc(x,z,r,d,c,y=.076,type='ground') {
         this.part(quad,[x,y,z],[r,d,1],c,[-PI/2,0,0],type);
     }
-    flush(asset) {
+    flush(asset,soil) {
         for(const [type,batch] of this.batches) {
             const g=new T.BufferGeometry();
             for(const [attr,value] of [['position',batch.p],['normal',batch.n],['color',batch.c]])
                 g.setAttribute(attr,new T.Float32BufferAttribute(value,3));
             const material=type==='light'?new T.MeshBasicMaterial():new T.MeshStandardMaterial();
-            asset.add(g,new T.Matrix4(),material,{casts:type==='solid'});
+            const motion={casts:type==='solid'};
+            if(type==='trail')motion.soil=soil+1;
+            asset.add(g,new T.Matrix4(),material,motion);
         }
     }
 }

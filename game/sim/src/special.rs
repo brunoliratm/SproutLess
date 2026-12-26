@@ -46,8 +46,8 @@ impl Game {
         if self.player.down > 0. || self.player.hp <= 0. || self.result_left > 0. {
             return None;
         }
-        if self.player.pop_prepare > 0. && self.player.pop_prepare <= kits::MILHO_RELEASE {
-            return Some("Estourar agora");
+        if self.hero.id == "milho" && self.player.stance.active() {
+            return Some("Sair da sentinela");
         }
         if self.player.tow_target.is_some() {
             return Some("Soltar cabo");
@@ -59,16 +59,14 @@ impl Game {
 
     pub(crate) fn repeat_power(&mut self) {
         match self.hero.id.as_str() {
-            "milho" => self.release_pop(Target::Player),
+            "milho" => self.player.stance.left = 0.,
             "mergulhador" => self.release_cable(Target::Player),
             "abacaxi" | "cebola" => self.repeat_orchard(),
-            "lirio" | "vitoria" => {
-                if self.hero.id == "lirio" {
-                    let p = self.artifacts_preview();
-                    if !p.valid {
-                        self.tip(p.reason);
-                        return;
-                    }
+            "lirio" => {
+                let p = self.artifacts_preview();
+                if !p.valid {
+                    self.tip(p.reason);
+                    return;
                 }
                 self.repeat_artifacts()
             }

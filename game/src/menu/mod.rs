@@ -103,6 +103,7 @@ pub enum Act {
     Training,
     Difficulty(usize),
     Option(usize),
+    OpenLink(&'static str),
     Change(Change),
     Bind(usize),
     Restore,

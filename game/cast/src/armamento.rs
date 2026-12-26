@@ -1,10 +1,11 @@
 //! First-person twin knives and world grips for playable undead.
+use super::contacts::{Bounds, Torso};
 use super::{
     archer_motion, gait_angle, matrix, rotation, smoothstep, Mat4, Model, Quat, State, Vec3,
 };
 
-// Both fists stay on guard. Only the lead knife sweeps through the centre,
-// the other draws back and counterbalances the lunge.
+// Keep the lead knife below the reticle as the arm extends. The other
+// hand draws back to counterbalance the lunge.
 pub(super) fn knives(time: f32, state: &State, left: bool) -> Mat4 {
     let t = match state.ability_pose {
         Some(("ninja_prepare", p)) => 0.60 * p,
@@ -23,7 +24,7 @@ pub(super) fn knives(time: f32, state: &State, left: bool) -> Mat4 {
     let guard = state.aim * (1. - draw.max(hit).max(follow));
     let mut hand = Vec3::new(
         side * (0.341 + 0.017 * step - 0.025 * guard) + 0.05 * state.sway_x,
-        -0.285 + 0.016 * step + 0.007 * breath + 0.010 * guard
+        -0.352 + 0.016 * step + 0.007 * breath + 0.010 * guard
             - 0.046 * state.sprint
             - 0.040 * state.landing
             + 0.035 * state.sway_y,
@@ -35,13 +36,15 @@ pub(super) fn knives(time: f32, state: &State, left: bool) -> Mat4 {
         0.06 + 0.042 * step + 0.085 * guard,
     );
     if active {
-        hand.x += side * (0.052 * draw - 0.15 * hit - 0.205 * follow);
-        hand.y += 0.029 * draw - 0.027 * hit - 0.146 * follow;
-        hand.z += 0.075 * draw - 0.22 * hit - 0.075 * follow;
+        // Drive the fist along the blade. The follow-through pulls the
+        // elbow back without dropping the tip below the other wrist.
+        hand.x += side * (0.042 * draw - 0.106 * hit - 0.115 * follow);
+        hand.y += -0.018 * draw - 0.033 * hit - 0.043 * follow;
+        hand.z += 0.089 * draw - 0.307 * hit - 0.142 * follow;
         wrist += Vec3::new(
-            0.14 * draw - 0.30 * hit - 0.08 * follow,
-            -0.25 * draw + 0.29 * hit + 0.48 * follow,
-            -0.42 * draw + 0.78 * hit + 0.34 * follow,
+            0.055 * draw - 0.154 * hit - 0.102 * follow,
+            -0.172 * draw + 0.12 * hit + 0.31 * follow,
+            -0.20 * draw + 0.53 * hit + 0.28 * follow,
         );
     } else {
         hand += Vec3::new(
@@ -65,6 +68,7 @@ pub(super) struct Grip {
     torso: usize,
     right: [usize; 3],
     left: Option<[usize; 3]>,
+    receiver: Bounds,
     trigger: Vec3,
     support: Vec3,
 }
@@ -78,6 +82,7 @@ impl Grip {
         let left = find("leftGrip").map(|w| [index("left"), index("leftFore"), w]);
         Some(Self {
             mount,
+            receiver: Bounds::new(model, index("npc-receiver")),
             rig: index("rig"),
             torso: index("upper"),
             right: [index("right"), index("rightFore"), index("rightGrip")],
@@ -87,22 +92,25 @@ impl Grip {
         })
     }
 
+    pub(super) fn two_handed(&self) -> bool { self.left.is_some() }
+
     // Both palms were sculpted around the same grip as in the viewmodel. Move
     // the receiver first, then solve the original jacket bones to both cuffs.
-    pub(super) fn pose(&self, model: &Model, s: &State, globals: &mut [Mat4]) {
+    pub(super) fn pose(&self, model: &Model, s: &State, globals: &mut [Mat4], body: &Torso) {
         let upper = globals[self.torso];
         let inv = upper.inverse();
         let (charge, raise, recoil) = archer_motion(s);
         let lean = (inv * globals[self.right[1]])
             .transform_point3(model.rig.nodes[self.right[2]].position);
-        let idle = if self.left.is_some() { 0.072 } else { 0.265 };
-        let mut anchor = Vec3::new(
-            idle + 0.025 * (lean.x - 0.32),
-            -0.190 + 0.060 * (lean.y + 0.36) + 0.093 * raise,
-            0.232 + 0.060 * (lean.z - 0.36) + 0.030 * charge - 0.016 * recoil,
+        let shoulder = model.rig.nodes[self.right[0]].position;
+        let two_handed = self.left.is_some();
+        let mut anchor = shoulder + Vec3::new(
+            if two_handed { -shoulder.x + 0.015 } else { 0.052 },
+            -0.171 + 0.080 * (lean.y - shoulder.y + 0.36) + 0.103 * raise,
+            0.332 + 0.060 * (lean.z - 0.36) + 0.032 * charge - 0.016 * recoil,
         );
         let kick = smoothstep(0.12, 0.80, s.attack) * (1. - smoothstep(0.8, 1., s.attack));
-        let carry = rotation(0.24, -0.25, -0.12);
+        let carry = if two_handed { rotation(0.20, -0.79, -0.08) } else { rotation(0.24, -0.15, -0.08) };
         let aimed = Quat::from_rotation_y(s.aim_yaw.clamp(-0.45, 0.45))
             * Quat::from_rotation_x(-s.aim_pitch.clamp(-0.65, 0.65) - 0.09 * kick);
         let chest = (globals[self.rig].inverse() * upper)
@@ -113,25 +121,22 @@ impl Grip {
         if let Some(("sludge_drink", progress)) = s.ability_pose {
             let drink = smoothstep(0., 0.30, progress) * (1. - smoothstep(0.70, 1., progress));
             // The valve sits on the rear collar of the tank. Lift it to
-            // chin height before clamping the wrists to their reach.
-            anchor = anchor.lerp(Vec3::new(0.038, 0.515, 0.357), drink);
+            // chin height before fitting the sleeves to both wrists.
+            anchor = anchor.lerp(Vec3::new(0.038, 0.561, 0.412), drink);
             turn = turn.slerp(rotation(0.42, -0.12, 0.12), drink);
         }
-        let origin = |i: usize| inv.transform_point3(globals[i].w_axis.truncate());
-        let reach = |[_, e, w]: [usize; 3]| {
-            model.rig.nodes[e].position.length() + model.rig.nodes[w].position.length() - 0.006
+        // Keep the same proportions and grasp as the first-person weapon.
+        // The two-handed models were sculpted for a much closer camera.
+        let size = Vec3::splat(if two_handed {0.69} else {0.85});
+        let mut local = matrix(anchor,turn,size);
+        local.w_axis.z += body.clearance(globals,upper*local,&self.receiver,upper.z_axis.truncate(),s.surge);
+        // Leave room for the trigger hand behind the long sleeve cuffs.
+        local.w_axis.z += match model.id.as_str() {
+            "medico" => 0.036,
+            "bomba" => 0.016,
+            "cuspidor" => 0.023,
+            _ => 0.,
         };
-        // A short stock shifts inside the shoulder triangle at high or low
-        // elevations. Limit the whole weapon, keeping both palms in contact.
-        for _ in 0..2 {
-            for (arm, point) in [(Some(self.right), self.trigger), (self.left, self.support)] {
-                if let Some(arm) = arm {
-                    let delta = anchor + turn * point - origin(arm[0]);
-                    anchor += delta.clamp_length_max(reach(arm)) - delta;
-                }
-            }
-        }
-        let local = matrix(anchor, turn, Vec3::ONE);
         globals[self.mount] = upper * local;
         for (i, node) in model.rig.nodes.iter().enumerate().skip(self.mount + 1) {
             if node.parent < self.mount as i32 {
@@ -151,7 +156,7 @@ impl Grip {
             self.right,
             local.transform_point3(self.trigger),
             turn,
-            Vec3::new(0.89, -1., -0.72),
+            Vec3::new(1.23, -0.76, -0.40),
         );
         if let Some(left) = self.left {
             model.archer_arm(
@@ -160,7 +165,7 @@ impl Grip {
                 left,
                 local.transform_point3(self.support),
                 turn,
-                Vec3::new(-0.8, -1., -0.28),
+                Vec3::new(-1.13, -0.82, -0.18),
             );
         }
     }
@@ -214,7 +219,48 @@ mod tests {
                     );
                     let reach = impact.matrices[i].transform_point3(point);
                     assert_eq!(reach.z < ready.z - 0.075, side == sign);
+                if id == "ninja" && side == sign {
+                    let drawn = pose(0.6).matrices[i].transform_point3(point);
+                    assert!(drawn.z - reach.z > 0.25, "{drawn:?} → {reach:?}");
+                    for t in 0..=20 {
+                        let tip = pose(t as f32 * 0.1).matrices[i].transform_point3(point);
+                        assert!((tip.y - ready.y).abs() < 0.15, "{t} {ready:?} → {tip:?}");
+                    }
+                }
                     assert!(pose(2.).matrices[i].abs_diff_eq(guard.matrices[i], 0.0001));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn kuro_thrusts_forward_with_the_leading_knife() {
+        let model = actor("ninja");
+        for (name, side) in [("rightFore", 1.), ("leftFore", -1.)] {
+            // The point is the furthest part along the forearm in bind space.
+            let (i, tip) = model.parts.iter().enumerate()
+                .filter(|(_, p)| model.rig.nodes[p.node].name == name && p.surge_root.is_none())
+                .flat_map(|(i, p)| p.vertices.iter().map(move |v| (i, Vec3::from_slice(v))))
+                .min_by(|a, b| a.1.y.total_cmp(&b.1.y)).unwrap();
+            for ranged in [true, false] {
+                for surge in [0., 1.] {
+                    let point = |attack_side, windup, attack| {
+                        model.pose(0., &State {
+                            attack_side, windup, attack, ranged, surge, ..Default::default()
+                        }).matrices[i].transform_point3(tip)
+                    };
+                    let guard = point(side, 0., 0.);
+                    let ready = point(side, 0.43, 0.);
+                    let hit = point(side, 0., 1.);
+                    let backup = point(-side, 0., 1.);
+                    assert!(hit.z > ready.z + 0.45 && hit.z > guard.z + 0.20, "{name} {ready:?} {hit:?}");
+                    assert!(hit.z > backup.z + 0.25 && hit.x.abs() < 0.25, "{name} {backup:?} {hit:?}");
+                    assert!((ready.y - hit.y).abs() < 0.22 && hit.y > 0.88, "{name} {hit:?}");
+                    for k in 1..=10 {
+                        let t = k as f32 / 10.;
+                        assert!((point(side, t, 0.).y - guard.y).abs() < 0.24);
+                        assert!((point(side, 0., t).y - guard.y).abs() < 0.24);
+                    }
                 }
             }
         }

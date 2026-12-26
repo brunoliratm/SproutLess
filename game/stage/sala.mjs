@@ -5,7 +5,7 @@ import * as T from 'three';
 export function buildClearing({worldBuilder, themes, layouts, windmill, cottage, sunflower}, asset) {
     const scene=new T.Scene();
     const w=worldBuilder(scene,{
-        ...themes.vila,layout:layouts.vila,grassy:true,ground:'#627946',ground2:'#a6994f',
+        ...themes.vila,layout:layouts.vila,soil:1,ground:'#627946',ground2:'#a6994f',
         cloud:null,leaves:['#446e51','#598444','#78a444','#aaa940']
     }, 632);
     const {box,cyl,rod,stone,ball,rand,choose,grass,tree,bush,flower,distanceBatch,glowBatch}=w;

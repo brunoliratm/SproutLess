@@ -101,7 +101,8 @@ vec4 grainSlope3(vec3 x){
 }
 // Terrain is tagged by the map painter. Work in metres so the soil crosses
 // mesh boundaries, and filter small marks out before they can shimmer.
-vec3 topsoil(vec3 base, inout vec3 normal){
+vec3 topsoil(vec3 base, inout vec3 normal, out vec3 glow){
+    glow=vec3(0.);
     vec2 x=p.xz;
     float pixelSize=max(length(dFdx(x)),length(dFdy(x)));
     float fine=1.-smoothstep(.012,.046,pixelSize);
@@ -112,25 +113,82 @@ vec3 topsoil(vec3 base, inout vec3 normal){
     float grit=pixelSize>=.026?0.:(grain(x*34.)-.5)*(1.-smoothstep(.008,.026,pixelSize));
     float rough=clod.x-.5+grit*.69;
     float patchiness=.55*broad+.26*broken+.19*clod.x+.12*grit;
-    vec3 earth=mix(vec3(.275,.131,.057),vec3(.52,.31,.128),clamp(.28+.37*broken+.47*rough,0.,1.));
-    float dirt;
-    if(ground==1){
-        vec3 green=base*mix(vec3(.52,.72,.59),vec3(1.06,1.12,.80),broken);
-        float rim=smoothstep(.44,.69,patchiness);
-        green=mix(green,vec3(.46,.318,.093),rim*.64);
-        dirt=smoothstep(.53,.63,patchiness);
-        base=mix(green,earth,dirt);
+    // Each draw has one profile. The even tag wears the same surface down
+    // along the route. Reuse the same filtered samples for all six finishes.
+    bool path=(ground&1)==0;
+    float wear=path?.58:1.;
+    float dirt=1.;
+    vec3 chip;
+    if(ground<=2){
+        vec3 earth=mix(vec3(.275,.131,.057),vec3(.52,.31,.128),clamp(.28+.37*broken+.47*rough,0.,1.));
+        if(!path){
+            vec3 green=base*mix(vec3(.52,.72,.59),vec3(1.06,1.12,.80),broken);
+            float rim=smoothstep(.44,.69,patchiness);
+            green=mix(green,vec3(.46,.318,.093),rim*.64);
+            dirt=smoothstep(.53,.63,patchiness);
+            base=mix(green,earth,dirt);
+        }else{
+            // The dark shoulders of a path wear into the surrounding turf.
+            float edge=1.-smoothstep(-.056,.021,p.y+.032*rough);
+            float worn=clamp(.22+.32*patchiness+.24*rough+edge*.25,0.,1.);
+            base=mix(base,earth,worn);
+            dirt=1.-edge*smoothstep(.36,.78,1.-patchiness);
+            base=mix(vec3(.245,.329,.065),base,dirt);
+        }
+        chip=mix(vec3(.57,.55,.115),vec3(.54,.362,.208),dirt);
+    }else if(ground<=4){
+        // Violet humus and blue-green mycelium. A frayed, luminous thread
+        // follows the edge of each colony, with spores clustered around it.
+        float colony=broken+.41*(broad-.5)+.16*rough;
+        float thread=1.-smoothstep(.009,.072,abs(colony-.51));
+        float moss=smoothstep(.48,.73,patchiness);
+        vec3 violet=mix(vec3(.046,.037,.097),vec3(.24,.115,.32),broken);
+        base=mix(base,mix(violet,vec3(.036,.179,.158),moss),.82*wear);
+        vec3 hypha=mix(vec3(.24,.29,.76),vec3(.079,.74,.55),broad);
+        float lace=thread*wear*(.35+.65*fine);
+        base=mix(base,hypha,lace*.47);
+        glow=hypha*lace*.16;
+        dirt=smoothstep(.25,.73,broken);
+        chip=mix(vec3(.64,.32,.72),vec3(.27,.89,.71),broad);
+    }else if(ground<=6){
+        // Blue ice shows through the packed snow. Keep white crests cool.
+        float ice=smoothstep(.44,.68,patchiness);
+        base=mix(base,vec3(.32,.55,.72),ice*(path?.39:.67));
+        base*=1.+.21*(broken-.5);
+        chip=vec3(.85,.97,1.);
+    }else if(ground<=8){
+        // Broken basalt, with occasional cinders between patches of ash.
+        float crack=1.-smoothstep(.008,.052,abs(broken+.22*rough-.49));
+        float heat=crack*smoothstep(.44,.78,broad)*wear;
+        base*=mix(vec3(.45,.51,.66),vec3(1.39,1.15,1.04),patchiness);
+        base=mix(base,vec3(.81,.19,.035),heat*.77);
+        glow=vec3(.21,.039,.006)*heat;
+        chip=mix(vec3(.22,.17,.15),vec3(.79,.32,.079),smoothstep(.55,.8,broad));
+    }else if(ground<=10){
+        // Broken reflections in rain pools below the violet and cyan signs.
+        float wet=smoothstep(.50,.61,patchiness);
+        vec3 signColor=mix(vec3(.041,.22,.34),vec3(.27,.08,.36),broken);
+        base*=.68+.51*broken;
+        base=mix(base,signColor,wet*(.18+.42*clod.x)*wear);
+        chip=vec3(.16,.21,.29);
+    }else if(ground<=12){
+        // Wind combs parallel ridges across the dry sand between outcrops.
+        float wave=fract(dot(x,vec2(.83,2.94))+1.7*broad+.36*broken);
+        float crest=1.-smoothstep(.04,.36,abs(wave-.5));
+        base*=.78+.32*broken+.24*crest*wear*fine;
+        base=mix(base,vec3(.57,.258,.078),smoothstep(.54,.78,patchiness)*.56);
+        chip=vec3(.68,.39,.16);
     }else{
-        // The dark shoulders of a path wear into the surrounding turf.
-        float edge=1.-smoothstep(-.056,.021,p.y+.032*rough);
-        float wear=clamp(.22+.32*patchiness+.24*rough+edge*.25,0.,1.);
-        base=mix(base,earth,wear);
-        dirt=1.-edge*smoothstep(.36,.78,1.-patchiness);
-        base=mix(vec3(.245,.329,.065),base,dirt);
+        // Worn concrete, recessed joints and streaks of iron oxide.
+        vec2 joint=abs(fract(x/2.6+.5)-.5)*2.6;
+        float seam=1.-smoothstep(.005,.026+pixelSize,min(joint.x,joint.y));
+        base*=1.-.38*seam*(1.-smoothstep(.012,.068,pixelSize));
+        base=mix(base,vec3(.31,.117,.063),smoothstep(.55,.75,patchiness)*.66);
+        chip=mix(vec3(.39,.43,.39),vec3(.44,.208,.092),broken);
     }
     base*=1.+.19*rough;
     if(paint && pixelSize<.027){
-        // Flecks of straw on grass and little stones in the worn patches.
+        // Scatter chips, spores or straw on the same metre grid.
         vec2 q=turn*x*4.3,cell=floor(q);
         float seed=hash(cell),scale=hash(cell+13.);
         vec2 center=.23+.54*vec2(hash(cell-18.),hash(cell+37.));
@@ -144,7 +202,6 @@ vec3 topsoil(vec3 base, inout vec3 normal){
         float aa=clamp(28.*pixelSize,.11,.85);
         float light=1.-smoothstep(1.-aa,1.+aa,d);
         float shade=1.-smoothstep(.75,1.7,length((offset-vec2(.014,.021))/size));
-        vec3 chip=mix(vec3(.57,.55,.115),vec3(.54,.362,.208),dirt);
         chip*=.7+.34*scale+.18*smoothstep(-.2,.1,local.y+.35*local.x);
         base=mix(base*(1.-.30*shade*fade),chip,.86*light*fade);
     }
@@ -297,7 +354,8 @@ void main(){
     }
     vec3 geometric=normal;
     vec3 base=albedo*tint;
-    if(ground!=0)base=topsoil(base,normal);
+    vec3 groundGlow=vec3(0.);
+    if(ground!=0)base=topsoil(base,normal,groundGlow);
     float uneven=0.;
     bool material=actor && surface>0 && surface<=7;
     if(material && (studio || paint)){
@@ -433,7 +491,7 @@ void main(){
         }
         c+=hitLight*(base*.27+vec3(1.,.51,.26)*(.105+.68*fresnel));
     }
-    c+=emit+flash;
+    c+=emit+flash+groundGlow;
     if(!studio)c=mix(c,fog,air)*exposure;
     // Soft highlight shoulder and sRGB transfer.
     c=max(c,vec3(.0));

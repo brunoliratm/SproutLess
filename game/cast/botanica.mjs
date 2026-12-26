@@ -518,8 +518,12 @@ function mint(m,p) {
     `  organicFace(m,p,.91,.421,.326,.09,.125,'sad',0,0,false,fit);
   mouth(m,p,0,.685,.447,.103,'frown',fit);`);
 
+  // The ear and its husks turn together. Leave the stalk and the low rosette
+  // planted when the player lowers the cob into a firing position.
+  change("  ball(m,.045,1.16,0,.35,.66,.30,'#dda03a','skin',quat(0,0,-.08));",
+    "  const ear=new Model(); ear.root.name='corn-head'; m.root.add(ear.root);\n  { const m=ear;\n  ball(m,.045,1.16,0,.35,.66,.30,'#dda03a','skin',quat(0,0,-.08));");
   // Corn: the face is an exposed patch of the cob with contiguous kernels.
-  change("popcorn(m,.06,1.92,0,.102);","popcorn(m,.09,1.835,0,.102);");
+  change("popcorn(m,.06,1.92,0,.102);","popcorn(m,.09,1.835,0,.102);\n  } ear.finish();");
   change("  ball(m,.045,1.16,0,.35,.66,.30,'#dda03a','skin',quat(0,0,-.08));",
     "  ball(m,.045,1.16,0,.35,.66,.30,'#dda03a','skin',quat(0,0,-.08));\n  const fit=plantSurface(m,.31);");
   change("if(Math.cos(a)>.86&&row>=5&&row<=7)continue;",
@@ -637,23 +641,23 @@ function mint(m,p) {
   change("leaf(b,[s*.10,c-.05,-.045],[s*.52,c-.40,.06],.228,'#cf4f9c',-.17,.25,[0,0,1]",
     "leaf(b,[s*.10,c-.05,-.095],[s*.52,c-.40,-.16],.228,'#cf4f9c',-.18,.25,[0,0,1]");
 
+  // Leave a corridor between the right-hand stalk leaf and the corolla.
+  change("[-.11,.93,-.02],[.39,1.16,.06]", "[-.11,.93,-.02],[.405,.878,.01]");
   // The centre lower lily petal projects forward with its entire assembly.
   change(`      anchored(b,'wind-leaf',[x*.13,cy+y*.13,-.05],[x*.67,cy+y*.67,.02],b=>{
       leaf(b,[x*.13,cy+y*.13,-.05],[x*.67,cy+y*.67,.02],.217,i%2?'#a0d3ea':'#d5f3f9',-.20,.20,[0,0,1],'skin',true);
       leaf(b,[x*.14,cy+y*.13,.015],[x*.46,cy+y*.46,.055],.062,'#9fc0ef',-.10,.18);`,
     `      const lower=i===3,diagonal=i===2||i===4;
-      const root=[x*(diagonal?.15:.13),cy+y*.13,lower?.075:diagonal?-.015:-.05];
-      const tip=[x*.67,cy+y*.67+(diagonal?.075:0),lower?.29:diagonal?.23:.02];
+      const root=[x*(diagonal?.177:.13),cy+y*.13,lower?.184:diagonal?.059:.015];
+      const tip=[x*.67,cy+y*.67+(diagonal?.075:0),lower?.29:diagonal?.186:.065];
       anchored(b,'wind-leaf',root,tip,b=>{
-      leaf(b,root,tip,.217,i%2?'#a0d3ea':'#d5f3f9',lower?.08:diagonal?.025:-.20,.20,[0,0,1],'skin',true);
-      const secondaryIndex=b.batches.skin.length;
-      leaf(b,[x*(diagonal?.23:.14),cy+y*(diagonal?.19:.13),lower?.09:diagonal?.08:.015],
-        [x*.46,cy+y*.46+(diagonal?.055:0),lower?.225:diagonal?.19:.055],
-        .062,'#9fc0ef',lower?.06:diagonal?.025:-.10,.18);`);
+      // The blue stripe is part of the curved petal. Both its crystals and
+      // freckles sit on the same triangulated surface, including under wind.
+      leaf(b,root,tip,.172,i%2?'#a0d3ea':'#d5f3f9',lower?.08:diagonal?.025:-.11,.20,
+        [0,0,1],'skin',true,0,false,false,'#9fc0ef');`);
   change("icy(b,x*.55,cy+y*.55,-.025,.039,'#d9f9ff',a);",
-    "icy(b,x*.55,cy+y*.55+(diagonal?.062:0),lower?.274:diagonal?.202:-.025,.039,'#d9f9ff',a);");
-  change("const petalFit=plantSurface(b,.015);",
-    "const petalFit=diagonal?plantSurface({batches:{skin:[b.batches.skin[secondaryIndex]]}},.11):plantSurface(b,.015);");
+    `const crystalY=cy+y*.55+(diagonal?.062:0);
+      icy(b,x*.55,crystalY,petalFit(x*.55,crystalY),.039,'#d9f9ff',a);`);
   change("const t=.23+j*.064,px=x*t+.018*Math.cos(a),py=cy+y*t-.018*Math.sin(a);",
     "const t=diagonal?.26+j*.05:.23+j*.064,px=x*t+.018*Math.cos(a),py=cy+y*t-.018*Math.sin(a)+(diagonal?.055*t/.46:0);");
 

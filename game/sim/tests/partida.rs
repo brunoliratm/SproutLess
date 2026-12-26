@@ -132,10 +132,11 @@ fn controller(g: &mut Game, nav: &mut broto_sim::Navigation) -> Input {
         }
     }
     let mut i = Input {
-        fire: visible && gap < range * 1.6,
+        // Silvo holds a fully drawn bow until the player releases the trigger.
+        fire: visible && gap < range * 1.6 && (g.hero.id != "arqueiro" || g.player.draw < 1.),
         aim: gap.is_finite() && gap > 12.,
         power: gap < 11.,
-        sentry: g.player.charge >= 100.,
+        surge: g.player.surge.charge >= 100.,
         target_move: g.mode == "defesa"
             && g.nearby_pot()
                 .is_some_and(|p| p.time <= 0. && g.pot_obstruction(p).is_none())

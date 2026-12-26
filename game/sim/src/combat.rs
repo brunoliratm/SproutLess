@@ -105,6 +105,28 @@ impl Game {
         };
         visible_segment(&self.world.obstacles, above(a), above(b), 0.)
     }
+    pub(crate) fn blast_distance(
+        &self,
+        pos: Vec3,
+        r: f32,
+        target: Target,
+        friendly: bool,
+    ) -> Option<f32> {
+        let feet = self.target_pos(target);
+        let height = self.target_hit_height(target);
+        let radius = if target == Target::Player {
+            PLAYER_RADIUS
+        } else {
+            self.bot(target).d.radius
+        };
+        let d = pos.distance(feet + Vec3::Y * (pos.y - feet.y).clamp(0., height));
+        let center = self.target_body(target);
+        (d <= r + radius
+            && self.between(pos, center)
+            && self.shield_crossing(pos, center, friendly).is_none())
+        .then_some(d)
+    }
+
     pub(crate) fn blast(
         &mut self,
         pos: Vec3,
@@ -134,10 +156,8 @@ impl Game {
             if !z.valid() || except == Some(i) {
                 continue;
             }
-            let dy = (pos.y - z.pos.y).clamp(0., z.d.height);
-            let d = pos.distance(z.pos + Vec3::Y * dy);
-            if d <= r + z.d.radius && self.between(pos, z.center()) {
-                self.hit(i, damage * ballistics::blast_scale(d, r), false, source);
+            if let Some(d) = self.blast_distance(pos, r, Target::Enemy(i), true) {
+                self.hit_from(i, damage * ballistics::blast_scale(d, r), false, source, Some(pos));
             }
         }
     }
@@ -153,7 +173,7 @@ impl Game {
             if !z.valid() {
                 continue;
             }
-            let h = z.d.height;
+            let h = z.hit_height();
             let t = body_distance(
                 eye,
                 dir,
@@ -240,11 +260,11 @@ impl Game {
                     dir,
                     z.pos,
                     z.d.radius * 1.055 + 0.048,
-                    z.d.height * 1.035,
+                    z.hit_height() * 1.035,
                     limit,
                 )
                 .is_finite()
-                    || self.between(eye, z.center())
+                    || self.blade_edge_clear(eye, z.center(), true)
             });
         }
         if !precision {
@@ -467,6 +487,7 @@ impl Game {
                 v,
                 gravity: spec.gravity,
                 kind: self.hero.id.clone(),
+                splinters: self.hero.id == "bomba" && self.player.surge.active(),
                 damage,
                 life: spec.life,
                 enemy: false,
@@ -509,8 +530,16 @@ impl Game {
     fn shot_ray(&mut self, spread: f32, offset: f32) -> Vec3 {
         let a = self.rand() * std::f32::consts::TAU;
         let r = self.rand().sqrt() * spread;
-        let yaw = self.player.yaw + offset + r * a.cos();
-        let pitch = self.player.pitch + r * a.sin();
+        // A replacement bot already aims from the muzzle, without a camera.
+        let (yaw, pitch) =
+            if self.sentry_view() && !(self.active_guest == Some(0) && self.garden_bot()) {
+                let aim = self.sentry_bore();
+                (aim.x.atan2(-aim.z), aim.y.clamp(-1., 1.).asin())
+            } else {
+                (self.player.yaw, self.player.pitch)
+            };
+        let yaw = yaw + offset + r * a.cos();
+        let pitch = pitch + r * a.sin();
         direction(yaw, pitch)
     }
     pub(crate) fn chord(&mut self, actor: Target, eye: Vec3, dir: Vec3, damage: f32, accent: bool) {
@@ -601,7 +630,9 @@ impl Game {
         if id == "cacau" && !shell {
             interval *= 1.95 - 0.95 * p.spin
         }
-        if let Some((count, pause)) = match id {
+        if id == "milho" && p.stance.active() {
+            interval = bastion::KERNEL_INTERVAL;
+        } else if let Some((count, pause)) = match id {
             "cacau" if shell => Some((3, 0.088)),
             "milho" => Some((3, 0.069)),
             "maracuja" => Some((2, 0.158)),
@@ -696,7 +727,10 @@ impl Game {
                         "bambu" | "medico" | "cartografo" | "orquidea" => id,
                         _ => "seed",
                     },
-                )
+                );
+                if id == "abacaxi" {
+                    self.crown_volley(Target::Player, eye, ray);
+                }
             }
         }
         self.player.burst = self.player.burst.saturating_sub(1);
@@ -823,9 +857,7 @@ impl Game {
             }
             "cacau" | "maquinista" => self.toggle_equipment(),
             "dioneia" => self.enter_tunnel(),
-            "milho" => {
-                self.start_pop(Target::Player);
-            }
+            "milho" => self.plant_corn(Target::Player),
             "mergulhador" => {
                 if let Some(i) = preview.enemy {
                     let movement = self.tether_motion(i);
@@ -949,6 +981,7 @@ impl Game {
                 team_owner: None,
                 shooter: Some(actor),
                 bounced: false,
+                splinters: false,
             },
             actor,
         );
@@ -996,7 +1029,7 @@ impl Game {
                         dir,
                         self.target_pos(obj),
                         (if p { 0.38 } else { 0.74 }) + b.size,
-                        if p { 1.93 } else { 1.45 },
+                        self.target_hit_height(obj) + if p { 0.08 } else { 0. },
                         nearest,
                     );
                     if n < nearest {
@@ -1081,10 +1114,14 @@ impl Game {
                 }
                 continue;
             }
-            // Explosive player ammunition resolves its blast once below.
-            // All other rounds stop at the device with no damage behind it.
+            // A barrier absorbs the round, including the explosive payload.
+            // Explosives hitting other devices still resolve their blast below.
             if let Some((_, object)) = block {
-                if b.enemy || b.team_owner.is_some() || b.kind == "arqueiro" {
+                let shield = matches!(
+                    object,
+                    special::ShotBlock::Device(artifacts::ArtifactContact::Leaf(_))
+                );
+                if shield || b.enemy || b.team_owner.is_some() || b.kind == "arqueiro" {
                     let scale = if b.enemy && b.team_owner.is_none() {
                         self.d.damage
                     } else {
@@ -1113,7 +1150,7 @@ impl Game {
                     let blocked = target.is_some_and(|t| self.target_friendly(t) != b.enemy);
                     if !blocked && damage > 0. {
                         if b.kind == "bomba" {
-                            self.stick_barrel(point, damage, owner, Some(!b.enemy));
+                            self.stick_barrel(point, damage, owner, Some(!b.enemy), b.splinters);
                             continue;
                         }
                         if let Some(victim) = target {
@@ -1168,7 +1205,7 @@ impl Game {
                 }
                 self.burst(point, 5, color);
             } else if b.kind == "bomba" {
-                self.stick_barrel(point, b.damage, 0, None);
+                self.stick_barrel(point, b.damage, 0, None, b.splinters);
             } else if let Some(radius) = fruit_radius(&b.kind) {
                 self.blast(point, radius, b.damage, color, "blast", None);
                 if let Some(j) = enemy {
@@ -1252,11 +1289,11 @@ impl Game {
         true
     }
 
-    fn stick_barrel(&mut self, point: Vec3, damage: f32, owner: u64, side: Option<bool>) {
+    fn stick_barrel(&mut self, point: Vec3, damage: f32, owner: u64, side: Option<bool>, splinters: bool) {
         self.field(
             "keg",
             point,
-            4.2,
+            techniques::PRIMARY_BARREL_RADIUS,
             0.50,
             shot_color("bomba"),
             damage * 1.1,
@@ -1266,6 +1303,7 @@ impl Game {
         // Keep the impact height even on a roof. Only a thrown Q barrel
         // carries submunitions, so primary ammo leaves 'thrown' empty.
         barrel.pos = point;
+        barrel.splinters = splinters;
         barrel.bot_side = side;
     }
 
@@ -1302,7 +1340,11 @@ impl Game {
                     if f.life <= 0. {
                         self.blast(f.pos, f.r, f.damage, &f.color, "blast", None);
                         if self.result_left <= 0. {
-                            self.split_keg(&f);
+                            if f.primary_barrel() && f.splinters {
+                                self.keg_splinters(Target::Player, f.pos);
+                            } else {
+                                self.split_keg(&f);
+                            }
                         }
                     }
                 }
@@ -1475,6 +1517,91 @@ mod shot_events {
         g.bullets.clear();
         g.world.obstacles.clear();
         g
+    }
+
+    #[test]
+    fn sentry_fires_from_the_plant_even_when_the_shoulder_can_see_over_cover() {
+        let mut g = arena("milho");
+        g.player.pos = Vec3::ZERO;
+        g.player.yaw = 0.;
+        g.player.pitch = 0.;
+        g.plant_corn(Target::Player);
+        g.player.stance.blend = 1.;
+        let eye = g.eye();
+        let lens = eye + g.sentry_boom() * g.sentry_arm();
+        let sight = g.sentry_direction(lens);
+        let center = lens + sight * ((-3. - lens.z) / sight.z);
+        let target = g.add_enemy("marujo", flat(center));
+        g.enemies[target].spawn_protection = 0.;
+        let hp = g.enemies[target].hp;
+        // The old uncorrected trajectory would miss this close target.
+        assert!(g.body_hits(eye, g.forward(), 10., 0.016).is_empty());
+        let bore = g.shot_ray(0., 0.);
+        let point = g.ability_aim_point();
+        assert!(point.z > -3. && point.z < -2.);
+        assert!(bore.dot((point - eye).normalize()) > 0.99999);
+        g.world.obstacles.push(Obstacle {
+            x: 0.,
+            z: -1.,
+            w: 3.,
+            d: 0.14,
+            h: 1.03,
+            base: 0.,
+            shape: 0,
+        });
+        assert!(visible_segment(&g.world.obstacles, lens, center, 0.));
+        assert!(g.ability_aim_point().z > -1.);
+        g.shoot();
+        assert_eq!(g.enemies[target].hp, hp);
+        let beam = g.events.iter().find(|e| e.kind == "beam").unwrap();
+        assert_eq!(beam.a, eye);
+        assert!(beam.b.z > -1. && beam.b.z < -0.8);
+        g.world.obstacles.clear();
+        g.shoot();
+        assert!(g.enemies[target].hp < hp);
+    }
+
+    #[test]
+    fn sentry_ignores_foes_behind_the_barrel() {
+        let mut g = arena("milho");
+        g.player.pos = Vec3::ZERO;
+        g.player.yaw = 0.;
+        g.player.pitch = 0.;
+        g.plant_corn(Target::Player);
+        g.player.stance.blend = 1.;
+        let aim = g.sentry_bore();
+        let lens = g.eye() + g.sentry_boom() * g.sentry_arm();
+        let i = g.add_enemy("marujo", flat(lens + g.sentry_direction(lens) * 1.8));
+        assert!(g.enemies[i].pos.z > 1.);
+        assert_eq!(g.sentry_bore(), aim);
+        assert!(aim.dot(g.forward()) > 0.98);
+    }
+
+    #[test]
+    fn horde_rounds_clear_a_lowered_stance_but_still_hit_the_base() {
+        for plant in ["dioneia", "milho"] {
+            let mut g = arena(plant);
+            g.player.pos = Vec3::ZERO;
+            g.player.stance.blend = 1.;
+            for (y, missed) in [(1.45, true), (0.5, false)] {
+                let from = Vec3::new(0., y, -1.);
+                g.bullets.push(Bullet {
+                    pos: from,
+                    source: from,
+                    enemy: true,
+                    v: Vec3::Z * 20.,
+                    life: 0.1,
+                    kind: "slime".into(),
+                    damage: 10.,
+                    size: 0.1,
+                    ..Default::default()
+                });
+                g.events.clear();
+                g.update_shots(0.1);
+                let contact = g.events.iter().find(|e| e.kind == "contact").unwrap();
+                assert_eq!(contact.missed, missed, "{plant} at {y}");
+            }
+        }
     }
 
     #[test]

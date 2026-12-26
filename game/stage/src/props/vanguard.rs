@@ -18,6 +18,17 @@ impl Body {
     fn at(self, x: f32, y: f32, z: f32) -> Vec3 {
         self.pos + self.side() * x + Vec3::Y * y + self.forward * z
     }
+
+    // A culled model has no pose. Approximate the jacket in rig units
+    // (two units tall) until the next visible frame.
+    fn hive_mount(self) -> Mat4 {
+        let scale = self.height * 0.5;
+        Mat4::from_scale_rotation_translation(
+            Vec3::splat(scale),
+            Quat::from_rotation_y(self.forward.x.atan2(self.forward.z)),
+            self.at(0., 1.05 * scale, -0.24 * scale),
+        )
+    }
 }
 fn body(g: &Game, id: u64) -> Option<Body> {
     if id == 0 {
@@ -55,8 +66,23 @@ fn edge(friendly: bool) -> Vec3 {
     color(if friendly { "#8ceacb" } else { "#ff986a" })
 }
 
+impl Props {
+    /// World-space back surface of the recipient, with +Z facing forward.
+    pub fn set_hive_mount(&mut self, id: u64, mount: Mat4) {
+        if mount.is_finite() {
+            self.hive_mounts.insert(id, mount);
+        }
+    }
+}
+
 impl DrawList {
-    pub(super) fn vanguard(&mut self, g: &Game, t: f32, reduced: bool) {
+    pub(super) fn vanguard(
+        &mut self,
+        g: &Game,
+        t: f32,
+        reduced: bool,
+        hive_mounts: &HashMap<u64, Mat4>,
+    ) {
         for q in &g.vanguard.rushes {
             if let Some(actor) = body(g, q.owner) {
                 self.forge_rush(g, q, actor, t, reduced)
@@ -72,7 +98,11 @@ impl DrawList {
         }
         for hive in &g.vanguard.hives {
             if let Some(actor) = body(g, hive.recipient) {
-                self.hive(g, hive, actor, t, reduced)
+                let mount = hive_mounts
+                    .get(&hive.recipient)
+                    .copied()
+                    .unwrap_or_else(|| actor.hive_mount());
+                self.hive(g, hive, mount, t, reduced)
             }
         }
         for swarm in &g.vanguard.swarms {
@@ -327,25 +357,31 @@ impl DrawList {
         }
     }
 
-    fn hive(&mut self, g: &Game, h: &Hive, recipient: Body, t: f32, reduced: bool) {
+    fn hive(&mut self, g: &Game, h: &Hive, mount: Mat4, t: f32, reduced: bool) {
         let fade = smooth(h.age / 0.18) * smooth((HIVE_TIME - h.age) / 0.28);
-        let mount = recipient.at(
-            -recipient.radius * 0.70,
-            recipient.height * 0.63,
-            -recipient.radius * 1.02,
-        );
-        let from = body(g, h.owner).map_or(mount, |owner| {
-            owner.at(
-                owner.radius * 0.76,
-                owner.height * 0.62,
-                owner.radius * 0.72,
-            )
-        });
-        let u = smooth(h.age / 0.21);
-        let center = from.lerp(mount, u) + Vec3::Y * (4. * u * (1. - u) * 0.16);
-        let back = -recipient.forward;
+        let side = mount.x_axis.truncate().normalize();
+        let up = mount.y_axis.truncate().normalize();
+        let back = -mount.z_axis.truncate().normalize();
+        let u = if h.owner == h.recipient {
+            1.
+        } else {
+            smooth(h.age / 0.21)
+        };
+        let scale = mount.y_axis.length() * (0.72 + 0.28 * u);
+        // Seat the inner face of each tube on the animated jacket.
+        let depth = 0.096 * scale;
+        let mut center = mount.w_axis.truncate() + back * (depth * 0.5);
+        if u < 1. {
+            if let Some(owner) = body(g, h.owner) {
+                let from = owner.at(
+                    owner.radius * 0.76,
+                    owner.height * 0.62,
+                    owner.radius * 0.72,
+                );
+                center = from.lerp(center, u) + Vec3::Y * (4. * u * (1. - u) * 0.16);
+            }
+        }
         let q = Quat::from_rotation_arc(Vec3::Y, back);
-        let scale = 0.72 + 0.28 * u;
         for (x, y) in [
             (0., 0.),
             (-0.105, 0.057),
@@ -355,11 +391,11 @@ impl DrawList {
             (0.105, 0.057),
             (0.105, -0.057),
         ] {
-            let p = center + recipient.side() * x * scale + Vec3::Y * y * scale;
+            let p = center + (side * x + up * y) * scale;
             self.add(
                 TUBE,
                 p,
-                v(0.064, 0.096, 0.064) * scale,
+                v(0.064 * scale, depth, 0.064 * scale),
                 color("#ba7b39"),
                 q,
                 fade,
@@ -383,15 +419,13 @@ impl DrawList {
         }
         for j in 0..if reduced { 3 } else { 5 } {
             let angle = t * 4.7 + j as f32 * TAU / 5.;
+            let (sin, cos) = angle.sin_cos();
             let p = center
-                + v(
-                    angle.cos() * 0.23,
-                    angle.sin() * 0.16,
-                    0.11 * (angle * 1.3).sin(),
-                );
+                + (side * cos * 0.16 + up * sin * 0.14) * scale
+                + back * (0.050 * scale + 0.076 + 0.014 * (angle * 2.).sin());
             self.bee(
                 p,
-                v(-angle.sin(), angle.cos() * 0.28, 0.14),
+                -side * sin + up * (0.65 * cos) + back * 0.14,
                 t,
                 j as f32 * 2.1,
                 fade,
@@ -528,51 +562,66 @@ impl DrawList {
         reduced: bool,
     ) {
         let mut rng = seed as u32 ^ 0x8643d;
-        for &p in points {
-            let count = if reduced { 3 } else { 5 };
-            for j in 0..count {
-                let a = rand(&mut rng) * TAU;
-                let r = radius * (0.13 + 0.30 * rand(&mut rng));
-                let size = radius * (0.42 + 0.16 * rand(&mut rng));
-                let Some(at) = floor(g, p + v(a.cos() * r, 0., a.sin() * r)) else {
+        let height = radius * 0.045;
+        for (index, &p) in points.iter().enumerate() {
+            let Some(at) = floor(g, p) else { continue };
+            let roll = rand(&mut rng) * TAU;
+            self.add(
+                POOL,
+                at,
+                v(radius, height * (0.94 + 0.15 * roll.sin()), radius),
+                color("#73a62e"),
+                Quat::from_rotation_y(roll),
+                fade,
+            );
+            // Only decorate the exposed banks. The middle joins adjacent
+            // samples with a continuous surface, including as the pool dries.
+            let forward = points
+                .get(index + 1)
+                .map(|next| *next - p)
+                .or_else(|| index.checked_sub(1).map(|j| p - points[j]))
+                .unwrap_or(Vec3::Z);
+            let side = v(forward.z, 0., -forward.x).normalize_or(Vec3::X);
+            for sign in [-1., 1.] {
+                let u = (t * if reduced { 0.46 } else { 1.34 } + rand(&mut rng)).fract();
+                let offset = radius * (0.39 + 0.48 * rand(&mut rng)) * sign;
+                let size = radius * (0.071 + 0.06 * rand(&mut rng));
+                let Some(mark) = floor(g, p + side * offset) else {
                     continue;
                 };
-                self.add(
+                if (mark.y - at.y).abs() > 0.18 {
+                    continue;
+                }
+                let foot = mark + Vec3::Y * height * 0.82;
+                let bubble = size * smooth(u * 3.) * smooth((1. - u) * 7.);
+                self.fade(
                     BALL,
-                    at + Vec3::Y * 0.006,
-                    v(size, 0.018, size * 0.82),
-                    color(if j % 2 == 0 { "#58733b" } else { "#4a6534" }),
-                    Quat::from_rotation_y(a),
-                    fade * 0.87,
+                    foot,
+                    v(bubble, bubble * 0.88, bubble),
+                    color("#a7ce45"),
+                    fade,
                 );
-                if j % 2 == 0 {
-                    self.add(
+                self.fade(
+                    LIGHT,
+                    foot + v(-0.3, 0.69, 0.37) * bubble,
+                    Vec3::splat(bubble * 0.27),
+                    color("#e3f780"),
+                    fade * 0.93,
+                );
+                if !reduced && u > 0.78 {
+                    let pop = (u - 0.78) / 0.22;
+                    let splash = foot
+                        + side * sign * pop * 0.11
+                        + Vec3::Y * (0.11 + pop * (1. - pop) * 0.52);
+                    self.fade(
                         BALL,
-                        at + Vec3::Y * 0.026,
-                        v(size * 0.65, 0.012, size * 0.48),
-                        color("#87a84c"),
-                        Quat::from_rotation_y(a),
-                        fade * 0.51,
+                        splash,
+                        Vec3::splat(size * 0.46 * (1. - pop)),
+                        color("#b1df45"),
+                        fade,
                     );
                 }
             }
-            let a = rand(&mut rng) * TAU;
-            let Some(at) = floor(
-                g,
-                p + v(a.cos() * radius * 0.37, 0., a.sin() * radius * 0.37),
-            ) else {
-                continue;
-            };
-            let u = (t * 0.93 + rand(&mut rng)).fract();
-            let size = (0.035 + 0.040 * u) * fade;
-            self.add(
-                BALL,
-                at + Vec3::Y * size * 0.48,
-                v(size, size * 0.66, size),
-                color("#a7bd67"),
-                Quat::IDENTITY,
-                fade * (1. - u * 0.45),
-            );
         }
     }
 
@@ -666,6 +715,50 @@ mod tests {
     use super::*;
 
     #[test]
+    fn hive_and_bees_follow_the_animated_back() {
+        let mut g = Game::new(
+            broto_sim::Config {
+                mode: "treino".into(),
+                side: "zombie".into(),
+                fighter: "apicultor".into(),
+                ..Default::default()
+            },
+            42,
+        );
+        g.vanguard.hives.push(Hive {
+            owner: 0,
+            recipient: 0,
+            friendly: true,
+            age: 0.1,
+        });
+        for (yaw, scale, reduced) in [(0., 0.82, true), (1.2, 0.975, false), (3., 1.35, false)] {
+            let mount = Mat4::from_scale_rotation_translation(
+                Vec3::splat(scale),
+                Quat::from_rotation_y(yaw) * Quat::from_rotation_x(0.36),
+                v(4., 1., -2.),
+            );
+            let mut list = DrawList(Vec::new());
+            list.vanguard(&g, 1.4, reduced, &HashMap::from([(0, mount)]));
+            let local = mount.inverse();
+            let cell = local * list.0[0].transform;
+            assert_eq!(list.0[0].mesh, TUBE);
+            assert!(cell.transform_point3(Vec3::NEG_Y * 0.5).length() < 0.001);
+            let bees = list
+                .0
+                .iter()
+                .filter(|i| i.mesh == BALL && i.transform.z_axis.length() > 0.07);
+            let mut count = 0;
+            for bee in bees {
+                let p = local.transform_point3(bee.transform.w_axis.truncate());
+                assert!((0.13..0.22).contains(&-p.z), "{p:?}");
+                assert!(p.truncate().length() <= 0.17, "{p:?}");
+                count += 1;
+            }
+            assert_eq!(count, if reduced { 3 } else { 5 });
+        }
+    }
+
+    #[test]
     fn drive_telegraph_matches_both_ranges() {
         for (id, reach) in [("ninja", NINJA_REACH), ("ferreiro", FORGE_REACH)] {
             let mut g = Game::new(
@@ -693,7 +786,7 @@ mod tests {
             });
             for reduced in [false, true] {
                 let mut list = DrawList(Vec::new());
-                list.vanguard(&g, 0.09, reduced);
+                list.vanguard(&g, 0.09, reduced, &HashMap::new());
                 let tip = list.0.iter().map(|i| i.transform.w_axis.z).fold(0., f32::max);
                 assert!((reach - 0.55..=reach).contains(&tip), "{id} limite {tip}");
             }

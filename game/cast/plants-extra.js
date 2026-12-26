@@ -205,13 +205,24 @@ function maracujaActor(m,p) {
       const tip=calyx.clone().addScaledVector(axis,.025).addScaledVector(radial,.145);
       leaf(m,calyx.toArray(),tip.toArray(),.043,'#5e9b49',.08,.25,radial.toArray(),'skin');
     }
-    const leafJoint=[side*.30,.81,-.22];
+    const leafJoint=[side*.36,.81,-.27];
     growth(m,[[-.163,.646,-.032],[side*.13,.69,-.11],leafJoint],[.033,.027,.018],p.leaf,'skin',0,true);
     flutter(m,leafJoint,b=>{
-      for(let i=-1;i<=1;i++) foliage(b,p,leafJoint,[side*(.70-.093*Math.abs(i)),1.15+i*.211,-.34],.098,.16,i%2?p.light:p.leaf,[0,0,-1]);
+      // The three petioles fan out from a shared moving socket. Give the
+      // blades distinct attachment points before their broad edges unfold.
+      for(const [angle,length,width,paint] of [[2,.44,.077,p.light],[44,.53,.086,p.leaf],[86,.55,.077,p.light]]){
+        const a=angle*PI/180;
+        const at=t=>[side*(.36+t*Math.cos(a)),.81+t*Math.sin(a),-.27-.11*t];
+        const root=at(.104);
+        growth(b,[leafJoint,at(.052),root],[.015,.011,.008],p.leaf,'skin',0,true);
+        foliage(b,p,root,at(length),width,.16,paint,[0,0,-1]);
+      }
       const spiral=[];
-      for(let i=0;i<17;i++){const a=i/16*2.3*PI,rr=.12*(1-i*.043);spiral.push([side*(.66+Math.cos(a)*rr),.93+Math.sin(a)*rr,.03]);}
-      pipe(b,[leafJoint,[side*.39,.83,-.04],...spiral],.014,p.leaf,'skin');
+      for(let i=0;i<17;i++){
+        const a=i/16*2.3*PI,rr=.12*(1-i*.043);
+        spiral.push([side*(.66+Math.cos(a)*rr),.93+Math.sin(a)*rr,.03]);
+      }
+      pipe(b,[leafJoint,[side*.45,.83,-.075],...spiral],.014,p.leaf,'skin');
     },.07,1.6);
   }
 }
@@ -579,10 +590,12 @@ function lilyDisk(m,x,y,z,rx,rz) {
 function waterPetal(m,a,ring) {
   const x=Math.sin(a), z=Math.cos(a), front=(1+z)*.5;
   const opening=ring===0?0:Math.min(1,1+z);
-  const reach=[.74,.63,.47][ring]*(1-.23*front**4)+.05*opening;
-  const h=[.71,.97,1.08][ring] * (1-.92*front**(ring===0?2.9:2.4));
-  const foot=.755+.043*ring, width=[.206,.182,.157][ring];
-  const root=[x*.105,foot,z*.105], end=[reach*x,foot+h,reach*z];
+  // Seat each whorl at a different radius and height in the cup.
+  const reach=[.81,.618,.445][ring]*(1-.23*front**4)+.05*opening;
+  const h=[.58,.91,1.11][ring]*(1-.92*front**(ring===0?2.9:2.4));
+  const foot=[.729,.898,1.002][ring], socket=[.158,.122,.068][ring];
+  const width=[.19,.171,.126][ring], slope=[.20,.24,.214][ring];
+  const root=[x*socket,foot,z*socket], end=[reach*x,foot+h,reach*z];
   anchored(m,'rosette-leaf',root,end,b=>{
     const pos=[],uv=[],colors=[],indices=[],uCount=16,vCount=14;
     const dark=color(['#b34080','#dc5a9d','#ed88a7'][ring]);
@@ -590,13 +603,12 @@ function waterPetal(m,a,ring) {
     for(let i=0;i<=uCount;i++)for(let j=0;j<vCount;j++){
       const t=i/uCount, b=j*2*PI/vCount, s=Math.sin(b), w=Math.cos(b);
       const profile=.012+Math.sin(t*PI)**.77*(.89+.22*t);
-      // Open the two inner rings around the cheeks before they rise.
-      const sweep=.35*Math.sign(x)*Math.max(0,(z-.3)/.7)*opening;
-      const ang=a+.088*t*(1-t)*4+sweep*Math.sin(PI*t);
-      const fold=(.073*w*w+.033*s)*profile;
-      const arch=[0,.21,.28][ring]*opening*Math.sin(PI*t)**.8;
-      const r=.105+(reach-.105)*t + (.144-.074*front)*Math.sin(t*PI)+arch-fold*h;
-      const across=width*profile*w;
+      const ang=a+.038*t*(1-t)*4;
+      const fold=(.043*w*w+.018*s)*profile;
+      const arch=[.038,.105,.111][ring]*opening*Math.sin(PI*t)**.8;
+      const r=socket+(reach-socket)*t + (.093-.038*front)*Math.sin(t*PI)+arch-fold*h;
+      // Leave lateral clearance for independent twist and bending.
+      const across=Math.min(width*profile,r*slope)*w;
       pos.push(Math.sin(ang)*r+Math.cos(ang)*across,foot+h*(.28*t+.72*t*t)+fold*reach+.034*Math.sin(PI*t),Math.cos(ang)*r-Math.sin(ang)*across);
       const shade=THREE.MathUtils.clamp(.12+.75*t+.12*w*w+.06*s+.022*Math.cos(w*17),0,1);
       const rgb=dark.clone().lerp(light,shade**1.58);
@@ -604,6 +616,13 @@ function waterPetal(m,a,ring) {
       if(i<uCount){
         const u=i*vCount+j,v=i*vCount+(j+1)%vCount;
         indices.push(u,u+vCount,v,v,u+vCount,v+vCount);
+      }
+    }
+    for(const row of [0,uCount]){
+      const first=row*vCount;
+      for(let j=1;j<vCount-1;j++){
+        if(row===0)indices.push(first,first+j,first+j+1);
+        else indices.push(first,first+j+1,first+j);
       }
     }
     const g=new THREE.BufferGeometry();
@@ -620,7 +639,7 @@ function vitoriaActor(m,p){
   ball(m,0,.82,.026,.251,.175,.235,'#4f9955','skin');
   for(let i=0;i<8;i++){
     const a=i*PI/4, x=Math.sin(a), z=Math.cos(a);
-    leaf(m,[x*.066,.676,z*.064],[x*.46,.832-.056*z,z*.428],.126,i%2?'#32875a':'#65ae5e',.18,.36,[x,-1,z],'skin',false);
+    leaf(m,[x*.066,.676,z*.064],[x*.46,.665-.025*z,z*.428],.126,i%2?'#32875a':'#65ae5e',.10,.36,[x,-1,z],'skin',false);
   }
   for(let i=0;i<12;i++) waterPetal(m,(i+.5)*PI/6,0);
   for(let i=1;i<10;i++) waterPetal(m,i*PI/5,1);
@@ -656,6 +675,13 @@ function vitoriaActor(m,p){
       for(let i=-1;i<=1;i++) leaf(b,[x,y+.043,z],[x+s*(.133-.064*i),y+.19-i*.061,z+i*.083],.063,i?'#72c568':'#abbf57',.15,.27,[0,0,1],'skin');
       ball(b,x,y,z,.055,.072,.052,'#488940','skin');
     },.064,1.61);
+    if(s>0){
+      // The outer bud on Iara's free hand follows the wrist, even in Surge.
+      const socket=new THREE.Group();
+      socket.name='shield-bud';
+      socket.position.set(.012,.029,.024);
+      m.motion[m.motion.length-1].root.add(socket);
+    }
   }
 }
 function vitoriaBud(m,p){

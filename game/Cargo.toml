@@ -1,6 +1,6 @@
 [package]
 name = "broto-bravo"
-version = "1.5.9"
+version = "1.6.0"
 edition = "2021"
 publish = false
 description = "Ação botânica em primeira pessoa, solo e em rede local"

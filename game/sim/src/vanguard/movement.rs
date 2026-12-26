@@ -387,22 +387,29 @@ impl Game {
                 continue;
             }
             s.tick -= dt;
-            if s.tick <= 0. {
+            let damage_tick = s.tick <= 0.;
+            if damage_tick {
                 s.tick = (s.tick + 0.35).max(0.001);
-                for foe in self.team_targets(!s.friendly) {
-                    if !self.target_alive(foe) || self.protected(foe) {
-                        continue;
-                    }
-                    let p = self.target_pos(foe);
-                    let Some(point) = s
-                        .points
-                        .iter()
-                        .copied()
-                        .filter(|&x| {
-                            flat(p - x).length() <= s.radius()
-                                && (p.y - x.y).abs() < 0.65
-                                && clear(self, x + Vec3::Y * 0.24, self.target_body(foe))
-                        })
+            }
+            // Contact slows immediately, even if a rival crosses a narrow
+            // edge of the trail between damage ticks.
+            let radius_sq = s.radius().powi(2);
+            for foe in self.team_targets(!s.friendly) {
+                if !self.target_alive(foe) || self.protected(foe) {
+                    continue;
+                }
+                let p = self.target_pos(foe);
+                let mut contacts = s
+                    .points
+                    .iter()
+                    .copied()
+                    .filter(|&x| {
+                        flat(p - x).length_squared() <= radius_sq
+                            && (p.y - x.y).abs() < 0.65
+                            && clear(self, x + Vec3::Y * 0.24, self.target_body(foe))
+                    });
+                if damage_tick {
+                    let Some(point) = contacts
                         .min_by(|a, b| a.distance_squared(p).total_cmp(&b.distance_squared(p)))
                     else {
                         continue;
@@ -414,10 +421,10 @@ impl Game {
                         if self.teams { 7.5 } else { 8.4 },
                         point,
                     );
-                    if self.target_alive(foe) {
-                        self.status_target(foe, 0.65, 0.);
-                    }
+                } else if contacts.next().is_none() {
+                    continue;
                 }
+                self.status_target(foe, 0.65, 0.);
             }
             if let Some(a) = owner.filter(|&t| t != Target::Player) {
                 if !self.is_human_id(s.owner) && self.can_drink(a, &s) {

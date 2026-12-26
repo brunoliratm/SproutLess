@@ -84,7 +84,6 @@ impl Game {
         if m.rounds {
             self.begin_wave()
         } else if self.mode == "treino" {
-            self.player.charge = 100.;
             self.player.surge.charge = 100.;
             self.train(0)
         }
@@ -317,11 +316,11 @@ impl Game {
         p.trace = forms::TunnelTrace::default();
         p.ice_guard = 0.;
         p.glide = 0.;
-        p.support_time = 0.;
         p.marked = 0.;
         p.team_boost = 0.;
         p.bonus_time = 0.;
         p.pop_prepare = 0.;
+        p.stance = Stance::default();
         p.clear_cable();
         p.shield_time = 0.;
         p.shield = 0.;
@@ -336,7 +335,7 @@ impl Game {
                             "power" | "boots" | "reload" => 3,
                             "damage" if self.mode == "defesa" => 6,
                             "health" | "repair" if self.mode == "defesa" => 5,
-                            "steal" | "turret" if self.mode == "defesa" => 4,
+                            "steal" | "surge" if self.mode == "defesa" => 4,
                             _ => usize::MAX,
                         };
                         self.perks.iter().filter(|id| **id == perk.id).count() < max
@@ -376,10 +375,7 @@ impl Game {
             }
             "power" => p.cooldown *= 0.75,
             "steal" => p.siphon += 6.,
-            "turret" => {
-                p.gain += 0.35;
-                p.turret_life += 4.
-            }
+            "surge" => p.surge.gain_bonus += 0.15,
             "boots" => {
                 p.speed *= 1.15;
                 p.wave_shield += 50.
@@ -420,7 +416,6 @@ impl Game {
             let p = &mut self.player;
             p.hp = p.hp_max;
             p.ammo = p.clip;
-            p.charge = 100.;
             if !p.surge.active() {
                 p.surge.charge = 100.;
             }
@@ -555,6 +550,34 @@ fn survival_still_rotates_all_bosses_on_every_third_wave() {
 }
 
 #[test]
+fn surge_perk_stacks_across_activations_and_only_rewards_eligible_charge() {
+    let mut g = Game::new(
+        Config {
+            mode: "defesa".into(),
+            ..Default::default()
+        },
+        19,
+    );
+    let perk = data().perks.iter().find(|p| p.id == "surge").unwrap();
+    g.player.surge.charge = 0.;
+    g.earn_surge(Target::Player, 20.);
+    assert_eq!(g.player.surge.charge, 20.);
+    for count in 1..=2 {
+        g.choices = Some(vec![perk]);
+        assert!(g.apply_perk(0));
+        g.earn_surge(Target::Player, 100.);
+        g.player_surge();
+        assert!(g.player.surge.active());
+        g.earn_surge(Target::Player, 20.);
+        assert_eq!(g.player.surge.charge, 0.);
+        g.player.surge.finish();
+        g.earn_surge(Target::Player, 20.);
+        let expected = 20. + 3. * count as f32;
+        assert!((g.player.surge.charge - expected).abs() < 0.0001);
+    }
+}
+
+#[test]
 fn defense_perks_keep_three_options_after_eighteen_selections_even_for_melee() {
     let mut g = Game::new(
         Config {
@@ -568,7 +591,7 @@ fn defense_perks_keep_three_options_after_eighteen_selections_even_for_melee() {
         ("power", 3),
         ("boots", 3),
         ("steal", 4),
-        ("turret", 4),
+        ("surge", 4),
         ("health", 4),
     ]
     .into_iter()

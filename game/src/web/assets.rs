@@ -100,7 +100,6 @@ pub fn required(app: &App) -> Vec<String> {
                 .chain(&game.allies)
                 .map(|z| z.kind.as_str()),
         );
-        actors.extend(game.defenses.iter().filter_map(|d| d.bloom_hero()));
         if !game.teams {
             // Training allows cycling targets during the step; waves and
             // boss reinforcements select and spawn enemies in the same step.

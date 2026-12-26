@@ -16,6 +16,10 @@ pub struct Gauge {
     charged_shot: bool,
 }
 
+pub(super) fn frontal(from: Vec3, pos: Vec3, front: Vec3) -> bool {
+    flat(from - pos).normalize_or_zero().dot(front) >= 0.5
+}
+
 impl Gauge {
     pub fn reach(self) -> f32 {
         SHELL_REACH * (0.65 + self.heat * 0.35)
@@ -48,7 +52,7 @@ impl Gauge {
     }
 
     pub(crate) fn absorb(&mut self, from: Vec3, pos: Vec3, front: Vec3, damage: f32) {
-        if damage > 0. && flat(from - pos).normalize_or_zero().dot(front) >= 0.5 {
+        if damage > 0. && frontal(from, pos, front) {
             self.heat = (self.heat + (damage / 44.).min(0.50)).min(1.);
             self.cooling = 1.5;
         }

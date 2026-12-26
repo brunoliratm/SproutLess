@@ -287,6 +287,35 @@ impl DrawList {
         }
     }
 
+    fn shadow_cut(&mut self, game: &Game, e: &Effect, f: f32, reduced: bool) {
+        // The steel swing already marks contact. Its echo travels out to
+        // full reach, losing blocked sections instead of bending around cover.
+        let front = if reduced { 1. } else { (1. - f) * 1.55 };
+        let alpha = (f * 2.4).min(1.);
+        let mut previous = None;
+        for (i, stop) in e.sweep.iter().enumerate() {
+            let s = 2. * i as f32 / (e.sweep.len() - 1) as f32 - 1.;
+            let crest = 1. - s * s;
+            let distance = e.radius * (0.44 + 0.56 * front.min(1.) - 0.085 * s * s);
+            let ray = *stop - e.pos;
+            if ray.length() + 0.05 < distance {
+                previous = None;
+                continue;
+            }
+            let point = e.pos + ray.normalize_or_zero() * (distance - 0.045).max(0.);
+            if let Some(a) = previous {
+                if broto_sim::space::visible_segment(&game.world.obstacles, a, point, 0.018) {
+                    let width = 0.016 + 0.042 * crest;
+                    self.shot_line(a, point, width, e.color, alpha * 0.79);
+                    if !reduced {
+                        self.shot_line(a, point, width * 0.32, color("#f1dcff"), alpha);
+                    }
+                }
+            }
+            previous = Some(point);
+        }
+    }
+
     pub(super) fn close_attack(&mut self, game: &Game, e: &Effect, f: f32, reduced: bool) {
         let u = 1. - f;
         let right = e.a.cross(Vec3::Y).normalize_or(Vec3::X);
@@ -294,6 +323,8 @@ impl DrawList {
         let white = e.color.lerp(Vec3::ONE, 0.73);
         if e.kind == "bite" {
             self.bite(game, e, f, reduced);
+        } else if e.style == "shadow_cut" {
+            self.shadow_cut(game, e, f, reduced);
         } else if e.kind == "clash" {
             // Contact marks belong to hits, never to empty swings.
             let heavy = matches!(e.style.as_str(), "ferreiro" | "bruto" | "mineiro");
@@ -373,6 +404,54 @@ impl DrawList {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shadow_cut_advances_to_full_range_on_the_swing_side_and_breaks_at_cover() {
+        let mut g = Game::new(broto_sim::Config::default(), 15);
+        g.world.obstacles.clear();
+        let mut props = Props::new();
+        for n in [0, 1] {
+            let event = Event {
+                kind: "slash".into(),
+                name: "shadow_cut".into(),
+                pos: Vec3::Y,
+                a: Vec3::NEG_Z,
+                color: "#bd89ff".into(),
+                r: 4.6,
+                value: 0.44,
+                n,
+                ..Default::default()
+            };
+            props.event(&g, &event, Vec3::ZERO);
+            let e = props.effects.last().unwrap();
+            assert_eq!(e.sweep[0].x > 0., n == 0);
+            let reach = |life, reduced| {
+                let mut draw = DrawList(Vec::new());
+                draw.close_attack(&g, e, life, reduced);
+                draw.0
+                    .iter()
+                    .map(|i| -i.transform.w_axis.z)
+                    .fold(0., f32::max)
+            };
+            assert!(reach(1., false) < 2.1);
+            assert!(reach(0.3, false) > 4.5);
+            assert_eq!(reach(1., true), reach(0.3, true));
+            g.world.obstacles.push(broto_sim::Obstacle {
+                shape: 0,
+                x: 0.,
+                z: -2.5,
+                w: 6.,
+                d: 0.16,
+                base: 0.,
+                h: 3.,
+            });
+            props.event(&g, &event, Vec3::ZERO);
+            let mut draw = DrawList(Vec::new());
+            draw.close_attack(&g, props.effects.last().unwrap(), 0.3, false);
+            assert!(draw.0.is_empty());
+            g.world.obstacles.clear();
+        }
+    }
 
     #[test]
     fn bite_effect_only_replaces_the_hidden_local_mouth() {

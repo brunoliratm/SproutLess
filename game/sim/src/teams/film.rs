@@ -4,7 +4,8 @@ use super::*;
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Cue {
-    goal: Vec3,
+    mark: Vec3,
+    stride: Vec3,
     remaining: f32,
     focus: Target,
     fire: bool,
@@ -40,16 +41,20 @@ impl Game {
         }
     }
 
-    /// The first mark is a spawn. Subsequent marks are destinations for the
-    /// *next* frame. Placing the body before step() loses the whole stride.
+    /// The first mark is a spawn. Later marks describe the scripted path,
+    /// not the body position after knockback, pulls or slows.
     pub fn film_mark(&mut self, i: usize, goal: Vec3, dt: f32, target: usize, fire: bool) {
         let actor = self.bot_mut(slot(i));
-        if dt == 0. {
+        let previous = if dt == 0. {
             actor.pos = goal;
             actor.velocity = Vec3::ZERO;
-        }
+            goal
+        } else {
+            actor.motion.film.map_or(actor.pos, |cue| cue.mark)
+        };
         actor.motion.film = Some(Cue {
-            goal,
+            mark: goal,
+            stride: goal - previous,
             remaining: dt,
             focus: slot(target),
             fire,
@@ -67,10 +72,14 @@ impl Game {
             if z.hp <= 0. || z.frozen > 0. {
                 continue;
             }
-            let delta = (cue.goal - z.pos) * (dt / cue.remaining.max(dt));
+            // A mark specifies voluntary travel. Preserve any displacement
+            // applied by the simulation between marking and walking.
+            let delta = cue.stride * (dt / cue.remaining.max(dt));
+            cue.stride -= delta;
             cue.remaining = (cue.remaining - dt).max(0.);
-            z.velocity = delta / dt;
-            z.pos += delta;
+            let travel = delta * if z.slow > 0. { 0.49 } else { 1. };
+            z.velocity = travel / dt;
+            z.pos += travel;
             let speed = flat(z.velocity).length();
             z.moving = (speed / 1.6).min(1.);
             z.running = ((speed - 2.8) / 2.2).clamp(0., 1.);
@@ -124,6 +133,51 @@ impl Game {
                 actor.last_aim = aim;
                 actor.shot_target = Some(foe);
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::aid::tests::{add_bot, team_arena};
+
+    #[test]
+    fn slowed_cast_does_not_catch_up_after_the_mark() {
+        let mut g = team_arena();
+        let actor = add_bot(&mut g, "marujo", false, Vec3::ZERO);
+        g.bot_mut(actor).slow = 1.;
+        g.film_mark(4, Vec3::X, 0.25, 0, false);
+        for _ in 0..2 {
+            g.advance_cast(0.125);
+        }
+        g.bot_mut(actor).slow = 0.;
+        g.film_mark(4, Vec3::X, 0.125, 0, false);
+        g.advance_cast(0.125);
+        assert!((g.bot(actor).pos.x - 0.49).abs() < 0.001);
+    }
+
+    #[test]
+    fn cast_marks_preserve_external_push_and_pull_during_a_stride() {
+        for distance in [-2.4, 2.9] {
+            let mut g = team_arena();
+            let actor = add_bot(&mut g, "marujo", false, Vec3::ZERO);
+            g.player.pos = Vec3::Z * 5.;
+            g.push_target(actor, -Vec3::X, distance);
+            for frame in 1..=24 {
+                let mark = Vec3::Z * (0.04 * frame as f32);
+                g.film_mark(4, mark, 1. / 30., 0, false);
+                for _ in 0..2 {
+                    g.advance_impulses(1. / 60.);
+                    g.advance_cast(1. / 60.);
+                }
+            }
+            let expected = Vec3::new(distance, 0., 0.96);
+            assert!(
+                g.bot(actor).pos.distance(expected) < 0.002,
+                "{:?}",
+                g.bot(actor).pos
+            );
         }
     }
 }

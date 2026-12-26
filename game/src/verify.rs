@@ -627,7 +627,6 @@ pub fn run(a: &mut App, g: &Device, save: bool) -> Result<(), String> {
     shot(a, "treino")?;
     for (k, id) in [
         (Key::Q, "poder"),
-        (Key::F, "sentinela"),
         (Key::E, "impulso"),
         (Key::C, "surto-previa"),
     ] {
@@ -644,8 +643,7 @@ pub fn run(a: &mut App, g: &Device, save: bool) -> Result<(), String> {
                 && g.player.dash_cd == 0.
                 && g.defenses.is_empty()
                 && g.player.surge.charge == 100.
-                && !g.player.surge.active()
-                && g.player.support_time == 0.,
+                && !g.player.surge.active(),
             "o cancelamento sem gasto",
         )?;
     }
@@ -657,7 +655,6 @@ pub fn run(a: &mut App, g: &Device, save: bool) -> Result<(), String> {
         a.game.as_ref().is_some_and(|g| {
             g.player.surge.active()
                 && g.player.surge.charge == 0.
-                && g.player.charge == 100.
                 && g.player.power_cd == 0.
                 && g.player.dash_cd == 0.
         }),
@@ -1059,6 +1056,22 @@ pub fn languages(a: &mut App, g: &Device) -> Result<(), String> {
     )?;
     a.act(Act::Go(Page::Options));
     show(a, "menu")?;
+    ensure(a.paint.has_sprite("#translate"), "o ícone de tradução")?;
+    click(a, MouseButton::Left, 200, 404);
+    show(a, "sobre")?;
+    for (key_code, url) in [
+        (Key::Right, "https://brunoliratm.github.io/SproutLess/"),
+        (Key::Down, "https://github.com/brunoliratm/SproutLess"),
+    ] {
+        key(a, key_code, true);
+        key(a, key_code, false);
+        ensure(
+            a.menu.focus == Some(Act::OpenLink(url)),
+            "os links da aba Sobre pelo teclado",
+        )?;
+    }
+    a.act(Act::Option(0));
+    a.frame(1280, 720, 0.05);
     for lang in [English, Spanish] {
         click(a, MouseButton::Left, 330, 498);
         ensure(
@@ -1083,7 +1096,7 @@ pub fn languages(a: &mut App, g: &Device) -> Result<(), String> {
             a.profile.settings.language == lang,
             "o idioma após restaurar os controles",
         )?;
-        for (tab, name) in [(1, "som"), (2, "teclas")] {
+        for (tab, name) in [(1, "som"), (2, "teclas"), (3, "sobre")] {
             a.act(Act::Option(tab));
             show(a, name)?;
         }

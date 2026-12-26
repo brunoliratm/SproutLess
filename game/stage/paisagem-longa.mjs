@@ -3,7 +3,7 @@
 // authored in the tactical plan, so it shares the shot and movement geometry.
 import * as T from 'three';
 import {Kit} from './details.mjs';
-import {soloNatural,tufo} from './folhagem.mjs';
+import {soloDoMapa,tufo} from './folhagem.mjs';
 
 const {PI,sin,cos}=Math;
 const rock=new T.IcosahedronGeometry(1,0);
@@ -32,15 +32,14 @@ function ground(asset,plan,p){
         colors.push(...dark.clone().lerp(light,f).toArray());
     }
     terrain.setAttribute('color',new T.Float32BufferAttribute(colors,3));
-    const motion={casts:false};
-    if(soloNatural(plan.id))motion.soil=1;
+    const motion={casts:false,soil:soloDoMapa(plan.id)};
     asset.add(terrain,new T.Matrix4(),new T.MeshStandardMaterial(),motion);
 }
 
 // Parallel strips sharing the same joins as the rails. At tight bends the
 // inside edge must stay inside the radius of curvature, even at the kerb.
-function railway(asset,rail,p){
-    const road=new T.BufferGeometry(),positions=[],colors=[];
+function railway(asset,plan,p){
+    const rail=plan.rail,positions=[],colors=[];
     const path=rail.map(([x,z])=>new T.Vector2(x,z));
     const tangent=i=>path[i+1].clone().sub(path[i]).normalize();
     path[0].addScaledVector(tangent(0),-1.15);
@@ -61,7 +60,16 @@ function railway(asset,rail,p){
             vertex(i-1,l,h,c);vertex(i-1,r,h,c);vertex(i,r,h,c);
         }
     };
+    const flush=motion=>{
+        const road=new T.BufferGeometry();
+        road.setAttribute('position',new T.Float32BufferAttribute(positions,3));
+        road.setAttribute('color',new T.Float32BufferAttribute(colors,3));
+        road.computeVertexNormals();
+        asset.add(road,new T.Matrix4(),new T.MeshStandardMaterial(),motion);
+        positions.length=colors.length=0;
+    };
     strip(-1.82,1.82,.045,p[3]);
+    flush({casts:false,soil:soloDoMapa(plan.id)+1});
     // Both markings lie on the bed, below the .052 m station paving.
     // The paving has its own raised dashes where the two routes meet.
     const paint=.0485;
@@ -69,10 +77,7 @@ function railway(asset,rail,p){
         strip(1.31*s-.20,1.31*s+.20,paint,p[2]);
         strip(1.65*s-.034,1.65*s+.034,paint,p[4]);
     }
-    road.setAttribute('position',new T.Float32BufferAttribute(positions,3));
-    road.setAttribute('color',new T.Float32BufferAttribute(colors,3));
-    road.computeVertexNormals();
-    asset.add(road,new T.Matrix4(),new T.MeshStandardMaterial(),{casts:false});
+    flush({casts:false});
 }
 
 function lanes(k,plan,p){
@@ -438,7 +443,7 @@ export function drawDistrict(asset,plan,animate){
     const p=palettes[plan.id];
     const k=new Kit(9241+plan.id.charCodeAt(0));
     ground(asset,plan,p);
-    railway(asset,plan.rail,p);
+    railway(asset,plan,p);
     lanes(k,plan,p);
     embankments(k,plan,p);
     panorama(k,plan,p,asset,animate);

@@ -3,7 +3,13 @@ import * as T from 'three';
 
 const volta=2*Math.PI;
 export const direcao=(x,z)=>x*7.31+z*4.17;
-export const soloNatural=id=>['vila','fazenda','ruinas','canais','farol','outono'].includes(id);
+
+// O shader usa o ímpar para o terreno e o par seguinte para o caminho.
+const solos={
+    vila:1,fazenda:1,ruinas:1,canais:1,farol:1,outono:1,
+    fungos:3,neve:5,vulcao:7,neon:9,deserto:11,porto:13,
+};
+export const soloDoMapa=id=>solos[id];
 
 // As margens de relva acompanham os mesmos trechos que o piso.
 export const caminhosDaFazenda=[

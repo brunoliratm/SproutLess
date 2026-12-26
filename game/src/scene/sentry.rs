@@ -393,10 +393,7 @@ mod apoio;
 mod broto;
 mod cultivares;
 pub(super) mod defenses;
-mod miniatura;
-mod scrap;
 mod vaso;
-pub(super) use miniatura::PlantPose;
 pub(super) struct Sentry {
     root: Mesh,
     stem: Mesh,
@@ -405,8 +402,6 @@ pub(super) struct Sentry {
     crown: Mesh,
     pod: Mesh,
     seed: Mesh,
-    bed: Mesh,
-    scrap: scrap::Scrap,
     defenses: defenses::Defenses,
     aid: apoio::AidForms,
     icebud: broto::Icebud,
@@ -508,42 +503,13 @@ impl Sentry {
             crown: crown().upload(g),
             pod: pod().upload(g),
             seed: seed.upload(g),
-            bed: miniatura::bed().upload(g),
-            scrap: scrap::Scrap::new(g),
             defenses: defenses::Defenses::new(g),
             aid: apoio::AidForms::new(g),
             icebud: broto::Icebud::new(g),
             planters: vaso::Planters::new(g),
         }
     }
-    /// The miniature rig is evaluated once per frame, shared by the lit
-    /// body, mobile shadow and the exact animated shooting sockets.
-    pub(super) fn poses(
-        &self,
-        game: &Game,
-        cast: &HashMap<String, Asset>,
-        props: &mut Props,
-    ) -> Vec<PlantPose> {
-        game.defenses
-            .iter()
-            .filter_map(|d| {
-                let hero = d.bloom_hero()?;
-                let t = d.turret.as_ref()?;
-                let pose = PlantPose::new(d, t, &cast.get(hero)?.model);
-                props.set_sentry_muzzles(d.id, pose.muzzles());
-                Some(pose)
-            })
-            .collect()
-    }
-
-    pub(super) fn draw(
-        &self,
-        shader: &Shader,
-        game: &Game,
-        light: Option<Mat4>,
-        cast: &HashMap<String, Asset>,
-        poses: &[PlantPose],
-    ) {
+    pub(super) fn draw(&self, shader: &Shader, game: &Game, light: Option<Mat4>) {
         use broto_sim::DefenseKind;
         for d in &game.defenses {
             if d.potted {
@@ -560,26 +526,16 @@ impl Sentry {
                 }
             }
             if let Some(t) = d.turret.as_ref() {
-                if let Some(hero) = d.bloom_hero() {
-                    if let Some(pose) = poses.iter().find(|p| p.id == d.id) {
-                        pose.draw(shader, d, light, &self.bed, &cast[hero]);
-                        continue;
-                    }
-                }
                 if light.is_none() {
                     shader.v3("flash", vec3(0.25, 0.10, 0.045) * d.hit.powi(2));
                 }
-                if d.kind == DefenseKind::Scrap {
-                    self.scrap.draw(shader, t, light)
-                } else {
-                    self.bloom(shader, t, light)
-                }
+                self.bloom(shader, t, light);
                 if light.is_none() {
                     shader.v3("flash", Vec3::ZERO);
                 }
             } else if d.kind == DefenseKind::Icebud {
                 self.icebud.draw(shader, d, light);
-            } else if matches!(d.kind, DefenseKind::Dew | DefenseKind::Coil) {
+            } else if d.kind == DefenseKind::Dew {
                 self.aid.draw(shader, d, light);
             } else {
                 self.defenses.draw(shader, d, light);

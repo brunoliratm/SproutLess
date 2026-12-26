@@ -152,6 +152,7 @@ impl Game {
             bot_side: Some(z.ally),
             sequence: 0,
             guard_earned: false,
+            splinters: false,
             // Let opponents react to the visible field before its first pulse.
             tick: if matches!(kind, "hail" | "pollen") {
                 0.5
@@ -374,7 +375,7 @@ impl Game {
             }
             "bambu" => gap < z.d.range * 0.80,
             "milho" => {
-                gap < MILHO_RADIUS + 0.4
+                (3.5..=z.d.range).contains(&gap)
                     && z.grounded()
                     && z.wind <= 0.
                     && z.hp > z.hp_max * 0.4
@@ -444,7 +445,7 @@ impl Game {
                 self.bot_mut(target).wind_shots = 0;
                 self.ring(pos + Vec3::Y * 0.3, 1.7, color);
             }
-            "milho" => self.start_pop(target),
+            "milho" => self.plant_corn(target),
             "melancia" => {
                 let shells = self.mortar_salvo(from, self.surface(at), color);
                 self.launch_salvo(shells, target);
@@ -508,7 +509,7 @@ impl Game {
             "bomba" => {
                 let a = self.bot_mut(target);
                 a.cd = a.cd.max(KEG_RELEASE + 0.42);
-                self.bot_field(&z, "keg", at, 5., 1.4, 74., color);
+                self.bot_field(&z, "keg", at, techniques::KEG_BLAST_RADIUS, 1.4, 74., color);
                 let barrel = self.fields.last_mut().unwrap();
                 barrel.thrown = Some(from);
                 barrel.keg_apex =
@@ -558,6 +559,9 @@ impl Game {
                 if f.life <= 0. {
                     if let Some(actor) = self.source_actor(f.owner, side) {
                         self.bot_splash(actor, f.pos, f.damage, None, f.r, &f.color);
+                        if f.splinters {
+                            self.keg_splinters(actor, f.pos);
+                        }
                     }
                 }
                 self.store_field(i, f);
@@ -567,15 +571,22 @@ impl Game {
             let targets_in = |this: &Game, r: f32| {
                 foes.iter()
                     .copied()
-                    .filter(|&t| {
-                        this.target_alive(t)
-                            && dist(this.target_pos(t), f.pos) < r
+                    .filter_map(|t| {
+                        if !this.target_alive(t) {
+                            return None;
+                        }
+                        if f.kind == "keg" {
+                            return this.blast_distance(f.pos, r, t, side).map(|d| (t, d));
+                        }
+                        let distance = dist(this.target_pos(t), f.pos);
+                        (distance < r
                             && visible_segment(
                                 &this.world.obstacles,
                                 f.pos + Vec3::Y * 0.45,
                                 this.target_body(t),
                                 0.015,
-                            )
+                            ))
+                        .then_some((t, distance))
                     })
                     .collect::<Vec<_>>()
             };
@@ -594,11 +605,11 @@ impl Game {
                         ..Default::default()
                     },
                 );
-                for t in targets_in(self, f.r) {
+                for (t, distance) in targets_in(self, f.r) {
                     let factor = if f.kind == "pulse" {
                         1.
                     } else {
-                        ballistics::blast_scale(dist(self.target_pos(t), f.pos), f.r)
+                        ballistics::blast_scale(distance, f.r)
                     };
                     self.bot_power_damage(f.owner, side, t, f.damage * factor, f.pos);
                 }
@@ -667,7 +678,7 @@ impl Game {
                         && self
                             .source_actor(f.owner, side)
                             .is_some_and(|a| a != Target::Player && self.bot(a).kind == "cebola");
-                    for t in targets_in(self, f.r) {
+                    for (t, _) in targets_in(self, f.r) {
                         if f.kind == "acid" && !self.acid_contact(t, &f, onion) {
                             continue;
                         }
@@ -1296,6 +1307,29 @@ mod tests {
         assert_eq!(g.fields.len(), 1);
         assert_eq!(g.fields[0].thrown, Some(origin));
         assert_eq!(g.fields[0].life, 1.4);
+    }
+
+    #[test]
+    fn thrown_bot_keg_uses_the_body_edge_and_height() {
+        let (mut g, actor) = arena("bomba", false, 5.);
+        g.maybe_bot_power(actor);
+        let f = &g.fields[0];
+        assert_eq!(f.r, 3.8);
+        let center = f.pos;
+        let edge = center + Vec3::X * (f.r + g.allies[0].d.radius);
+        g.allies[0].pos = edge - Vec3::X * 0.05;
+        let mut outside = g.allies[0].clone();
+        outside.id = g.id();
+        outside.pos = edge + Vec3::X * 0.05;
+        g.allies.push(outside);
+        let mut above = g.allies[0].clone();
+        above.id = g.id();
+        above.pos = center + Vec3::Y * 5.;
+        g.allies.push(above);
+        g.update_bot_fields(1.41);
+        assert!(g.allies[0].hp < 200.);
+        assert_eq!(g.allies[1].hp, 200.);
+        assert_eq!(g.allies[2].hp, 200.);
     }
 
     #[test]

@@ -107,7 +107,13 @@ impl Game {
                 }
             }
             "lirio" => {
-                let mut p = PowerPreview::new(pose.pos, 2.15, 8., "brotos", false);
+                let mut p = PowerPreview::new(
+                    pose.pos,
+                    crate::defenses::ICEBUD_RADIUS,
+                    8.,
+                    "brotos",
+                    false,
+                );
                 let Some(center) = self.place_bud(actor, aim) else {
                     return p.invalid("Mire no chão livre para plantar o broto.");
                 };
@@ -135,30 +141,8 @@ impl Game {
                 }
                 p
             }
+            "vitoria" => self.whirlpool_preview(actor, self.artifact_eye(actor), aim),
             "pitaya" => PowerPreview::new(pose.pos, 0., 5., "pessoal", true),
-            "vitoria" => {
-                let mut p = PowerPreview::new(pose.pos, 0., LEAF_LIFE, "pessoal", true);
-                let leaf = Leaf {
-                    id: 0,
-                    owner,
-                    friendly,
-                    pose,
-                    hp: LEAF_HP,
-                    life: LEAF_LIFE,
-                    hit: 0.,
-                    width: self.leaf_width(pose),
-                };
-                let center = leaf.center();
-                p.center = pose.pos;
-                if leaf.width < 0.24 {
-                    return p.invalid("Afaste-se da parede para erguer a folha.");
-                }
-                p.paths.push(vec![
-                    center - leaf.side() * leaf.width,
-                    center + leaf.side() * leaf.width,
-                ]);
-                p
-            }
             _ => PowerPreview::new(pose.pos, 0., 0., "pessoal", true)
                 .invalid("Habilidade indisponível."),
         }
@@ -180,7 +164,7 @@ impl Game {
         if !p.valid {
             return;
         }
-        let (owner, friendly, pose) = self.artifact_actor(actor);
+        let (owner, friendly, _) = self.artifact_actor(actor);
         match self.artifact_kind(actor) {
             "arqueiro" => {
                 if p.centers.len() != 2 {
@@ -208,28 +192,8 @@ impl Game {
                 }
             }
             "lirio" => self.plant_first(actor, p.center),
+            "vitoria" => self.cast_whirlpool(actor, p.center),
             "pitaya" => self.cast_ghost(actor),
-            "vitoria" => {
-                self.artifacts
-                    .shields
-                    .retain(|x| x.owner != owner || x.friendly != friendly);
-                if self.artifacts.shields.len() >= MAX_DEVICES {
-                    self.artifacts.shields.remove(0);
-                }
-                let id = self.id();
-                let width = self.leaf_width(pose);
-                self.artifacts.shields.push(Leaf {
-                    id,
-                    owner,
-                    friendly,
-                    pose,
-                    hp: LEAF_HP,
-                    life: LEAF_LIFE,
-                    hit: 0.,
-                    width,
-                });
-                self.world_sound(pose.pos, "leaf", 0.8);
-            }
             _ => {}
         }
     }
@@ -294,17 +258,15 @@ impl Game {
                 let side = direction(yaw + PI * 0.5, 0.);
                 pose.pos + to * (gap * 0.55).clamp(2.5, 4.5) - side * 1.65
             }
+            "vitoria" if gap <= 10. => target,
             "pitaya" if gap < 10. && (gap > 2.8 || z.hp < z.hp_max * 0.65) => pose.pos,
-            "vitoria" if gap < 16. && (gap > 2.9 || z.hp < z.hp_max * 0.8) => {
-                // Bring the leaf up facing the active lane. The regular bot
-                // movement and aim then continue to turn it with the owner.
-                self.bot_mut(actor).angle = PI - yaw;
-                pose.pos
-            }
             _ => return false,
         };
         let p = self.preview_artifact_for(actor, aim, yaw);
         if !p.valid {
+            return false;
+        }
+        if z.kind == "vitoria" && dist(target, p.center) > p.radius {
             return false;
         }
         self.cast_artifact_for(actor, &p);
@@ -340,22 +302,19 @@ impl Game {
         if self.artifacts.gardens.len() >= MAX_DEVICES {
             self.artifacts.gardens.remove(0);
         }
-        self.deploy(Defense::new(
-            DefenseKind::Icebud,
-            pos,
-            pose.yaw,
-            friendly,
-            owner,
-        ));
-        let first = self.defenses.last().unwrap().id;
+        let mut bud = Defense::new(DefenseKind::Icebud, pos, pose.yaw, friendly, owner);
+        bud.pulse_age = 0.;
+        self.deploy(bud);
+        let first = self.defenses.last().unwrap().clone();
         self.artifacts.gardens.push(Garden {
             owner,
             friendly,
-            first,
+            first: first.id,
             second: None,
             pending: GARDEN_WINDOW,
             planned: None,
         });
+        self.icebud_impact(&first);
     }
 
     pub(super) fn plant_second(&mut self, actor: Target, pos: Vec3) {
@@ -469,8 +428,125 @@ mod tests {
         g.remove_spent_defenses();
         assert!(g.garden_link(&g.artifacts.gardens[0]).is_none());
         g.enemies[i].pos = a + Vec3::Z * 1.1;
-        g.update_defenses(0.92);
+        g.update_defenses(1.7);
         assert!(g.enemies[i].hp < hp);
+    }
+
+    #[test]
+    fn garden_pulses_along_the_whole_segment_once_per_target() {
+        let mut g = lane("lirio");
+        let mid = Vec3::NEG_Z * 4.;
+        g.plant_first(Target::Player, mid - Vec3::X * 3.);
+        let center = g.add_enemy("marujo", mid + Vec3::Z * 2.1);
+        let edge = g.add_enemy("marujo", mid + Vec3::X * 4.);
+        let out = g.add_enemy("marujo", mid - Vec3::Z * 2.3);
+        let hp = g.enemies[center].hp;
+        g.plant_second(Target::Player, mid + Vec3::X * 3.);
+        assert!(g.garden_link(&g.artifacts.gardens[0]).is_some());
+        assert_eq!(g.enemies[edge].hp, hp);
+        for n in [1., 2.] {
+            g.update_defenses(1.66);
+            for i in [center, edge] {
+                assert_eq!(g.enemies[i].hp, hp - 14. * n);
+                assert_eq!(g.enemies[i].slow, 0.65);
+                assert!(g.enemies[i].conditions.ice_until > g.time);
+            }
+            assert_eq!(g.enemies[out].hp, hp);
+        }
+    }
+
+    #[test]
+    fn garden_pots_cut_off_by_new_cover_do_not_stack_or_see_through_it() {
+        let mut g = lane("lirio");
+        let mid = Vec3::NEG_Z * 3.;
+        g.plant_first(Target::Player, mid - Vec3::X * 1.5);
+        g.plant_second(Target::Player, mid + Vec3::X * 1.5);
+        assert!(g.garden_link(&g.artifacts.gardens[0]).is_some());
+        let i = g.add_enemy("marujo", mid + Vec3::Z);
+        let hp = g.enemies[i].hp;
+        let wall = Obstacle {
+            x: mid.x,
+            z: mid.z,
+            w: 0.2,
+            d: 0.2,
+            base: 0.,
+            h: 2.,
+            shape: 0,
+        };
+        g.world.obstacles.insert(0, wall);
+        assert!(g.garden_link(&g.artifacts.gardens[0]).is_none());
+        g.update_defenses(1.7);
+        assert_eq!(g.enemies[i].hp, hp - 8.);
+        g.world.obstacles[0].z += 0.5;
+        g.world.obstacles[0].w = 4.;
+        assert!(g.garden_link(&g.artifacts.gardens[0]).is_some());
+        g.update_defenses(1.7);
+        assert_eq!(g.enemies[i].hp, hp - 8.);
+    }
+
+    #[test]
+    fn garden_respects_hostile_shields_and_spawn_protection() {
+        let mut g = lane("vitoria");
+        let caster = Target::Enemy(g.add_enemy("marujo", Vec3::X * 6.));
+        let hp = g.player.hp;
+        g.set_shield(Target::Player, true);
+        g.plant_first(caster, Vec3::NEG_Z * 2.);
+        assert_eq!((g.player.hp, g.player.slow), (hp, 0.));
+        g.set_shield(Target::Player, false);
+        g.player.spawn_protection = 1.;
+        g.update_defenses(1.7);
+        assert_eq!((g.player.hp, g.player.slow), (hp, 0.));
+        g.player.spawn_protection = 0.;
+        g.update_defenses(0.25);
+        assert!(g.player.hp < hp);
+        assert_eq!(g.player.slow, 0.65);
+        assert!(g.player.conditions.ice_until > g.time);
+    }
+
+    #[test]
+    fn garden_impact_and_pulse_credit_the_lan_guest() {
+        let config = Config {
+            mode: "equipes".into(),
+            ..Default::default()
+        };
+        let guest = Config {
+            plant: "lirio".into(),
+            ..config.clone()
+        };
+        let mut g = Game::new_lan(config, guest.clone(), 58).unwrap();
+        let owner = g.partner_id().unwrap();
+        let caster = g.source_actor(owner, true).unwrap();
+        let mut client = Game::new_replica(guest, 58, owner).unwrap();
+        let a = Vec3::new(-1.5, 0., -3.);
+        let b = Vec3::new(1.5, 0., -3.);
+        g.world.obstacles.clear();
+        g.world.walkable.clear();
+        g.world.bases = None;
+        g.player.pos = Vec3::ZERO;
+        g.bot_mut(caster).pos = Vec3::ZERO;
+        for z in &mut g.enemies {
+            z.pos = Vec3::X * 10.;
+        }
+        g.enemies[0].pos = Vec3::NEG_Z * 2.;
+        g.enemies[0].spawn_protection = 0.;
+        let hp = g.enemies[0].hp;
+        g.plant_first(caster, a);
+        assert_eq!(g.enemies[0].hp, hp - 18.);
+        g.plant_second(caster, b);
+        assert_eq!(g.defenses.len(), 2);
+        g.update_defenses(1.7);
+        assert_eq!(g.enemies[0].hp, hp - 28.);
+        assert_eq!(g.stats.damage, 0.);
+        client
+            .apply_snapshot(&g.partner_snapshot().unwrap())
+            .unwrap();
+        assert_eq!(client.stats.damage, 28.);
+        let garden = &client.artifacts.gardens[0];
+        assert_eq!(garden.owner, 0);
+        for id in [garden.first, garden.second.unwrap()] {
+            let d = client.defense(id).unwrap();
+            assert_eq!((d.owner, d.pulse_age), (0, 0.));
+        }
     }
 
     #[test]

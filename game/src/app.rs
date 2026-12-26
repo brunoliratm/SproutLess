@@ -129,6 +129,11 @@ impl App {
             self.sound.stop_preview();
         }
         self.controls = Controls::default();
+        if self.menu.page == Page::Paused && page == Page::Play {
+            // An offline pause can leave a bow drawn until the next tick,
+            // including when focus is lost and restored between two frames.
+            self.controls.cancel_fire();
+        }
         self.dragging = false;
         self.sliding = None;
         if page == Page::Setup {
@@ -691,6 +696,19 @@ impl App {
                 self.menu.hits.clear();
                 self.menu.focus = Some(Act::Option(i));
             }
+            Act::OpenLink(url) => {
+                #[cfg(not(target_arch = "wasm32"))]
+                let failed = sdl2::url::open_url(url).is_err();
+                #[cfg(target_arch = "wasm32")]
+                let failed = web_sys::window().is_none_or(|window| {
+                    window
+                        .open_with_url_and_target_and_features(url, "_blank", "noopener")
+                        .is_err()
+                });
+                if failed {
+                    self.menu.toast("Não foi possível abrir o link no navegador.");
+                }
+            }
             Act::Change(c) => {
                 let x = (!self.menu.keyboard).then_some(self.menu.mouse.x);
                 if x.is_some() && c.range().is_some() {
@@ -1053,10 +1071,15 @@ impl App {
                 self.controls.cancel();
                 self.controls.map = false;
             }
-            let input = if playing {
+            let spectating = game.player.down > 0.;
+            let input = if playing && !spectating {
                 self.controls.step(dt)
             } else {
-                Default::default()
+                // The LAN host keeps simulating while a menu is open.
+                broto_sim::Input {
+                    cancel_fire: true,
+                    ..Default::default()
+                }
             };
             #[cfg(target_arch = "wasm32")]
             game.step(dt, &input);
@@ -1098,7 +1121,9 @@ impl App {
             if game.result_left > 0. {
                 self.controls.map = false;
                 self.controls.cancel();
-            } else if game.player.down > 0. || game.mission.cart.countdown > 0. {
+            } else if spectating || game.player.down > 0. {
+                self.controls.spectate();
+            } else if game.mission.cart.countdown > 0. {
                 self.controls.cancel();
             }
             if let Some(action) = self.controls.preview() {

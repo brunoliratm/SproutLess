@@ -66,7 +66,23 @@ impl Defender {
         let mut i = Input::default();
         let close = melee(&g.hero.id);
         let gap = contact.map_or(f32::INFINITY, |z| dist(p.pos, z.pos));
-        let delta = if let Some(z) = contact {
+        // With a clear lane the stand-in can face an injured ally or
+        // the Sprout, even while its garden is recharging.
+        let support = (g.hero.id == "hortela" && contact.is_none())
+            .then(|| {
+                let reachable = |pos| dist(p.pos, pos) <= 9.5
+                    && visible_segment(&g.world.obstacles, g.eye(), pos, 0.025);
+                if let Some(ally) = host.filter(|a| a.hp < a.hp_max * 0.88 && reachable(a.center())) {
+                    Some(ally.center())
+                } else if g.core.hp < g.core.hp_max - 12. && reachable(g.core.pos + Vec3::Y) {
+                    Some(g.core.pos + Vec3::Y)
+                } else {
+                    None
+                }
+            }).flatten();
+        let delta = if let Some(patient) = support {
+            patient - g.eye()
+        } else if let Some(z) = contact {
             let mut aim = z.center() - g.eye();
             if projectile_weapon(&g.hero.id) {
                 let shot = projectile_spec(&g.hero.id);
@@ -86,7 +102,9 @@ impl Defender {
         i.turn = (yaw / step).clamp(-7., 7.) / (2.65 * sensitivity);
         i.look = (pitch / step).clamp(-5., 5.) / (1.95 * sensitivity);
 
-        if let Some(z) = contact {
+        if support.is_some() {
+            i.aim = true;
+        } else if let Some(z) = contact {
             if let Some(m) = close {
                 let body = p.pos + Vec3::Y * 1.18;
                 let height = z.center().y - body.y;
@@ -96,7 +114,7 @@ impl Defender {
                     && height.abs() < 1.75
                     && visible_segment(&g.world.obstacles, body, z.center(), 0.025);
             } else {
-                i.aim = gap > 6. && p.reload <= 0.;
+                i.aim = g.uses_zoom() && gap > 6. && p.reload <= 0.;
                 i.fire = gap < ballistics::range(&g.hero.id).far
                     && p.reload <= 0.
                     && yaw.abs() < 0.08
@@ -104,6 +122,15 @@ impl Defender {
                     && visible_segment(&g.world.obstacles, g.eye(), g.eye() + delta, 0.015);
             }
             i.fire &= g.time >= self.fire_at;
+            if close.is_some() && !i.fire && yaw.abs() < 0.6 {
+                i.aim = match g.hero.id.as_str() {
+                    "vitoria" => gap < 12. && (z.wind > 0. || p.hurt > 0.
+                        || g.hand_shield(0, true).is_some_and(|s| s.raised)),
+                    "dioneia" => gap > 3. && (p.stance.active()
+                        || (p.hurt > 0. && p.hp < p.hp_max * 0.6)),
+                    _ => false,
+                };
+            }
         } else {
             i.reload = close.is_none() && p.reload <= 0. && p.ammo < p.clip / 2;
         }
@@ -164,20 +191,34 @@ impl Defender {
                 "lavanda" | "maracuja" => hurt,
                 "coco" => hurt || i.fire,
                 "dioneia" => gap < 6.,
+                "milho" => g.can_root_surge() && gap < MILHO_RADIUS,
                 _ if radius > 0. => gap < radius,
                 _ => i.fire,
             };
         if g.repeat_name().is_some() {
-            i.power = g.hero.id == "lirio" && i.fire && g.power_preview().valid;
+            i.power = match g.hero.id.as_str() {
+                "lirio" => i.fire && g.power_preview().valid,
+                "abacaxi" => i.fire,
+                "milho" => gap < 3. || gap > 18. || p.hp < p.hp_max * 0.3,
+                _ => false,
+            };
             return;
         }
         if p.power_cd > 0. || g.return_window() > 0. {
             return;
         }
         let use_power = match g.hero.id.as_str() {
-            "hortela" | "lavanda" => hurt,
-            "abacaxi" | "pimenta" | "cebola" | "orquidea" => gap < 8.,
-            "milho" => gap < MILHO_RADIUS,
+            "hortela" => {
+                let radius = crate::orchard::MINT_GARDEN_RADIUS;
+                p.hp < p.hp_max * 0.72
+                    || host.is_some_and(|a| a.hp < a.hp_max * 0.8 && dist(p.pos, a.pos) < radius)
+                    || (g.core.hp_max - g.core.hp > 30. && dist(p.pos, g.core.pos) < radius)
+            }
+            "lavanda" => hurt,
+            "abacaxi" => gap <= crate::orchard::CROWN_REACH && i.fire,
+            "pimenta" | "cebola" | "orquidea" => gap < 8.,
+            "milho" => (4.5..16.).contains(&gap) && i.fire && !hurt,
+            "vitoria" => gap < 8. && !i.aim,
             "pitaya" => (3.5..10.).contains(&gap),
             "cacau" => {
                 if g.armored() {

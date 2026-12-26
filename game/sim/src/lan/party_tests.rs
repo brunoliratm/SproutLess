@@ -385,6 +385,74 @@ fn party_delayed_power_and_private_support_credit_keep_the_correct_owner() {
 }
 
 #[test]
+fn party_surge_barrel_keeps_owner_and_fragments_once_after_the_surge_ends() {
+    let host = Config {
+        mode: "equipes".into(),
+        plant: "abacaxi".into(),
+        ..Default::default()
+    };
+    let guests = ["milho", "bambu", "bomba"].map(|id| {
+        let mut config = host.clone();
+        if id == "bomba" {
+            config.side = "zombie".into();
+            config.fighter = id.into();
+        } else {
+            config.plant = id.into();
+        }
+        config
+    });
+    let mut g = Game::new_party(host, &guests, 58).unwrap();
+    let owner = g.guest_id(2).unwrap();
+    let mut clients = [0, 1, 2].map(|i| replica_for(&g, i));
+    g.world.obstacles.clear();
+    g.world.walkable.clear();
+    g.player.pos = Vec3::ZERO;
+    g.player.spawn_protection = 0.;
+    g.player.invulnerable = 0.;
+    g.events.clear();
+    for z in g.allies.iter_mut().chain(&mut g.enemies) {
+        z.pos = Vec3::X * 18.;
+    }
+    for player in g.guests.iter_mut().flatten() {
+        player.events.clear();
+    }
+    g.with_member(2, |v| {
+        v.player.pos = Vec3::Z * 4.;
+        v.player.yaw = 0.;
+        v.player.pitch = -0.19;
+        v.player.surge.charge = 100.;
+        v.player_surge();
+        v.tick_surge(Target::Player, 6.95);
+        v.shoot();
+        v.tick_surge(Target::Player, 0.06);
+        assert!(!v.player.surge.active());
+    });
+    assert_eq!(g.bullets[0].team_owner, Some(owner));
+    assert!(g.bullets[0].splinters);
+    for _ in 0..30 {
+        g.update_projectiles(1. / 60.);
+        if g.bullets.is_empty() {
+            break;
+        }
+    }
+    assert!(g.fields.iter().any(|f| f.owner == owner && f.splinters));
+    let hp = g.player.hp;
+    g.update_areas(0.51);
+    g.update_areas(0.51);
+    g.relay_frame(0);
+    assert!(g.player.hp < hp);
+    assert!((row_stats(&g, owner).damage - (hp - g.player.hp)).abs() < 0.001);
+    assert_eq!(row_stats(&g, 0).damage, 0.);
+    let shards = |events: &[Event]| events.iter().filter(|e| e.style == "keg_splinter").count();
+    assert_eq!(shards(&g.events), 8);
+    for (i, client) in clients.iter_mut().enumerate() {
+        client.apply_snapshot(&g.guest_snapshot(i).unwrap()).unwrap();
+        assert_eq!(shards(&client.events), 8);
+        assert_eq!(client.stats.damage > 0., i == 2);
+    }
+}
+
+#[test]
 fn party_disconnect_extinguishes_only_the_departing_casters_burns() {
     let mut g = room("equipes", [false, true, false]);
     let departed = g.guest_id(0).unwrap();

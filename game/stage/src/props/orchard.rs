@@ -240,12 +240,12 @@ impl DrawList {
             let delta = s.pos - s.previous;
             let axis = delta.normalize_or((s.goal - s.from).normalize_or(Vec3::Y));
             let turn = Quat::from_rotation_arc(Vec3::Y, axis);
-            let base = s.pos - axis * 0.30;
+            let base = s.pos - axis * 0.37;
             // Pointed golden scales share a tapered, green collar.
             self.orchard_lit(
                 CONE,
-                s.pos - axis * 0.15,
-                v(0.12, 0.30, 0.12) * fade,
+                s.pos - axis * 0.185,
+                v(0.145, 0.37, 0.145) * fade,
                 color("#e6b049"),
                 turn,
                 0.10,
@@ -285,15 +285,15 @@ impl DrawList {
                 );
             } else if !reduced && delta.length_squared() > 0.002 {
                 self.line(
-                    s.pos - axis * 0.32,
-                    s.pos - axis * 0.50,
+                    s.pos - axis * 0.395,
+                    s.pos - axis * 0.62,
                     0.025,
                     color("#e5d478"),
                     fade * (if c.returning { 0.58 } else { 0.35 }),
                 );
                 self.fade(
                     LIGHT,
-                    s.pos - axis * 0.38,
+                    s.pos - axis * 0.475,
                     Vec3::splat(0.032),
                     color("#dec278"),
                     fade * (0.64 + 0.09 * (i as f32).sin()),

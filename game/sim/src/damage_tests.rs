@@ -34,7 +34,7 @@ fn range(hero: &'static Hero, dist: f32, head: bool, teams: bool, seed: u64) -> 
     g.player.clip = hero.ammo;
     g.player.ammo = hero.ammo;
     g.player.reload_time = hero.reload;
-    g.player.aim = 1.;
+    g.player.aim = if g.uses_zoom() { 1. } else { 0. };
     let dy = (if head { 1.64 } else { 1.05 }) - g.eye().y;
     let mut pitch = dy.atan2(dist);
     if matches!(
@@ -102,8 +102,12 @@ fn trial(hero: &'static Hero, dist: f32, teams: bool, seed: u64) -> Reading {
                 g.update_player(
                     DT,
                     &Input {
-                        aim: true,
-                        fire: pass == 2 || n == 0 || (hero.id == "arqueiro" && g.stats.shots == 0),
+                        aim: g.uses_zoom(),
+                        fire: if hero.id == "arqueiro" {
+                            g.player.draw < 1. && (pass == 2 || g.stats.shots == 0)
+                        } else {
+                            pass == 2 || n == 0
+                        },
                         ..Input::default()
                     },
                 );
@@ -143,6 +147,39 @@ fn trial(hero: &'static Hero, dist: f32, teams: bool, seed: u64) -> Reading {
     }
     r
 }
+#[test]
+fn silvo_fires_once_on_release_and_never_when_a_draw_is_cancelled() {
+    let hero = data().fighters.iter().find(|h| h.id == "arqueiro").unwrap();
+    for held in [1, 30, 360] {
+        let mut g = range(hero, 8., false, true, 1924);
+        let ammo = g.player.ammo;
+        for _ in 0..held {
+            g.update_player(DT, &Input { fire: true, ..Default::default() });
+        }
+        assert_eq!(g.stats.shots, 0);
+        assert_eq!(g.player.ammo, ammo);
+        assert!(g.player.draw > 0.);
+        if held == 360 {
+            assert_eq!(g.player.draw, 1.);
+            g.update_player(DT, &Input { cancel_fire: true, ..Default::default() });
+            g.update_player(DT, &Input::default());
+            assert_eq!(g.player.draw, 0.);
+            assert_eq!(g.stats.shots, 0);
+            for _ in 0..120 {
+                g.update_player(DT, &Input { fire: true, ..Default::default() });
+            }
+        }
+        g.update_player(DT, &Input::default());
+        assert_eq!(g.stats.shots, 1);
+        assert_eq!(g.player.ammo, ammo - 1);
+        assert_eq!(g.player.draw, 0.);
+        for _ in 0..90 {
+            g.update_player(DT, &Input::default());
+        }
+        assert_eq!(g.stats.shots, 1);
+    }
+}
+
 #[test]
 fn charged_arrow_leaves_a_full_health_bamboo_alive_on_normal() {
     // Use the actual minimum HP in a Normal team match. A mark can amplify

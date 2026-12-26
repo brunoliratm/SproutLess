@@ -58,6 +58,13 @@ impl Game {
     }
 
     pub fn garden_link(&self, garden: &Garden) -> Option<[Vec3; 2]> {
+        Some(
+            self.garden_buds(garden)?
+                .map(|d| d.pos + Vec3::Y * ROOT_HEIGHT),
+        )
+    }
+
+    pub fn garden_buds(&self, garden: &Garden) -> Option<[&Defense; 2]> {
         let a = self.defense(garden.first)?;
         let b = self.defense(garden.second?)?;
         if a.hp <= 0. || b.hp <= 0. || a.time <= 0. || b.time <= 0. {
@@ -75,17 +82,7 @@ impl Game {
         (dir != Vec3::ZERO
             && self.artifact_floor_line(first, second)
             && visible_segment(&self.world.obstacles, ends[0], ends[1], 0.025))
-        .then_some([
-            first + Vec3::Y * ROOT_HEIGHT,
-            second + Vec3::Y * ROOT_HEIGHT,
-        ])
-    }
-
-    pub(crate) fn icebud_linked(&self, id: u64) -> bool {
-        self.artifacts
-            .gardens
-            .iter()
-            .any(|g| (g.first == id || g.second == Some(id)) && self.garden_link(g).is_some())
+        .then_some([a, b])
     }
 
     pub(crate) fn tick_artifacts(&mut self, dt: f32) {
@@ -95,6 +92,7 @@ impl Game {
         self.finish_bot_gardens(dt);
         self.update_ghosts(dt);
         self.update_shields(dt);
+        self.tick_whirlpools(dt);
 
         let actors: Vec<_> = self
             .team_targets(true)
@@ -164,7 +162,7 @@ impl Game {
             .collect();
         for (friendly, ends) in links {
             for (target, frame) in &actors {
-                if frame.friendly == friendly || self.protected(*target) {
+                if frame.friendly == friendly || !self.exposed_target(*target) {
                     continue;
                 }
                 let Some(&before) = old.get(&(frame.id, frame.friendly)) else {
@@ -176,8 +174,11 @@ impl Game {
                 if foot.y <= root.y + 0.07
                     && foot.y + 0.9 >= root.y
                     && self.artifact_movement_clear(before, frame.pose.pos)
+                    && self
+                        .shield_crossing(root, self.target_body(*target), friendly)
+                        .is_none()
                 {
-                    self.status_target(*target, 1.75, 0.);
+                    self.garden_chill(*target, 1.75);
                     self.burst(foot + Vec3::Y * 0.14, 6, "#8ce7ff");
                     self.world_sound(root, "ice", 0.66);
                 }

@@ -31,7 +31,7 @@ pub struct Settings {
     bindings_version: u8,
 }
 
-pub const KEYS: [(&str, &str); 15] = [
+pub const KEYS: [(&str, &str); 14] = [
     ("Avançar", "W"),
     ("Recuar", "S"),
     ("Esquerda", "A"),
@@ -41,11 +41,10 @@ pub const KEYS: [(&str, &str); 15] = [
     ("Recarregar", "R"),
     ("Poder", "Q"),
     ("Impulso", "E"),
-    ("Apoio", "F"),
     ("Semente / alvo", "T"),
     ("Plantar / mover", "G"),
     ("Disparar", "Return"),
-    ("Mirar", "Z"),
+    ("Mirar / defesa", "Z"),
     ("Surto", "C"),
 ];
 impl Default for Settings {
@@ -68,7 +67,7 @@ impl Default for Settings {
             show_fps: false,
             reticle: 0,
             bindings: KEYS.iter().map(|p| p.1.into()).collect(),
-            bindings_version: 1,
+            bindings_version: 2,
         }
     }
 }
@@ -238,10 +237,13 @@ impl Profile {
         s.sensitivity = s.sensitivity.clamp(12, 200);
         s.fov = s.fov.clamp(52, 100);
         s.brightness = s.brightness.clamp(75, 125);
-        // Versionless saves had fourteen bindings, or an obsolete wave-start
-        // key at index 14. Only versioned saves use that index for Surge.
-        if s.bindings_version == 0 && s.bindings.len() == KEYS.len() {
+        // Old lists include Assist at slot 9. In versionless saves the
+        // optional fifteenth entry started a wave instead of triggering Surge.
+        if s.bindings_version == 0 && s.bindings.len() == 15 {
             s.bindings.pop();
+        }
+        if s.bindings_version < 2 && matches!(s.bindings.len(), 14 | 15) {
+            s.bindings.remove(9);
         }
         if s.bindings.len() == KEYS.len() - 1 {
             let key = std::iter::once('C')
@@ -259,7 +261,7 @@ impl Profile {
         {
             s.bindings = Settings::default().bindings;
         }
-        s.bindings_version = 1;
+        s.bindings_version = 2;
     }
     pub fn level(&self) -> u64 {
         1 + self.xp / 1000
@@ -542,12 +544,30 @@ impl Storage {
 mod tests {
     use super::*;
     #[test]
+    fn removing_assist_preserves_other_custom_bindings_and_round_trips() {
+        let mut kept = Settings::default().bindings;
+        kept[9..].clone_from_slice(&["N".into(), "H".into(), "F".into(), "V".into(), "X".into()]);
+        let mut old = kept.clone();
+        old.insert(9, "B".into());
+        let mut p: Profile = serde_json::from_value(serde_json::json!({
+            "settings": { "bindings_version": 1, "bindings": old }
+        }))
+        .unwrap();
+        p.validate();
+        assert_eq!(p.settings.bindings, kept);
+        let mut q: Profile = serde_json::from_value(serde_json::to_value(&p).unwrap()).unwrap();
+        q.validate();
+        assert_eq!(q.settings, p.settings);
+    }
+
+    #[test]
     fn surge_preserves_remapped_controls_from_both_legacy_save_formats() {
         for old_wave in [false, true] {
             let mut original = Settings::default().bindings;
             original.pop();
             original[1] = "N".into();
             let mut old = original.clone();
+            old.insert(9, "F".into());
             if old_wave {
                 old.push("B".into());
             }
@@ -556,13 +576,13 @@ mod tests {
             }))
             .unwrap();
             p.validate();
-            assert_eq!(&p.settings.bindings[..14], &original);
-            assert_eq!(p.settings.key(14), "C");
-            p.settings.assign(14, "V");
+            assert_eq!(&p.settings.bindings[..13], &original);
+            assert_eq!(p.settings.key(13), "C");
+            p.settings.assign(13, "V");
             let mut q: Profile = serde_json::from_value(serde_json::to_value(&p).unwrap()).unwrap();
             q.validate();
             assert_eq!(q.settings, p.settings);
-            assert_eq!(q.settings.key(14), "V");
+            assert_eq!(q.settings.key(13), "V");
         }
     }
     #[test]
@@ -570,14 +590,16 @@ mod tests {
         let mut original = Settings::default().bindings;
         original.pop();
         original[1] = "C".into();
+        let mut old = original.clone();
+        old.insert(9, "F".into());
         let mut p: Profile = serde_json::from_value(serde_json::json!({
-            "settings": { "bindings": original.clone() }
+            "settings": { "bindings": old }
         }))
         .unwrap();
         p.validate();
-        assert_eq!(&p.settings.bindings[..14], &original);
-        assert_ne!(p.settings.key(14), "C");
-        assert!(!original.contains(&p.settings.bindings[14]));
+        assert_eq!(&p.settings.bindings[..13], &original);
+        assert_ne!(p.settings.key(13), "C");
+        assert!(!original.contains(&p.settings.bindings[13]));
     }
     #[test]
     fn zombie_side_is_available_in_training_and_team_modes_only() {

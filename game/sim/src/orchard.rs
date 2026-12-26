@@ -9,6 +9,7 @@ mod guard;
 mod lavender;
 mod mint;
 pub use crown::{Crown, Spine};
+pub(crate) use crown::CROWN_REACH;
 pub use ember::{EmberSeed, EmberTrail, EMBER_BURN, EMBER_RADIUS};
 pub use guard::{OnionGuard, WeakCloud, CLOUD_RADIUS};
 pub use lavender::{LavenderBud, LavenderCollection, BLOOM_AT, BLOOM_RADIUS, BUD_HEALTH};
@@ -62,6 +63,9 @@ pub struct Orchard {
     pub mint: Vec<MintLink>,
     pub embers: Vec<EmberTrail>,
     pub crowns: Vec<Crown>,
+    // Only the host schedules pulses. Replicas display the victim's Conditions.
+    #[serde(skip)]
+    acid: Vec<crown::CrownAcid>,
     pub guards: Vec<OnionGuard>,
     pub clouds: Vec<WeakCloud>,
     pub buds: Vec<LavenderBud>,
@@ -85,6 +89,10 @@ impl Orchard {
             for id in c.hit_out.iter_mut().chain(&mut c.hit_back) {
                 id.swap(partner_id);
             }
+        }
+        for a in &mut self.acid {
+            swap_owner(&mut a.owner, &mut a.friendly, partner_id, rival);
+            a.target.swap(partner_id);
         }
         for g in &mut self.guards {
             swap_owner(&mut g.owner, &mut g.friendly, partner_id, rival);
@@ -193,6 +201,14 @@ impl Game {
         targets
     }
 
+    fn orchard_hidden(&self, target: Target) -> bool {
+        match target {
+            Target::Player => self.hidden(),
+            Target::Ally(_) | Target::Enemy(_) => self.bot(target).hidden(),
+            _ => false,
+        }
+    }
+
     fn orchard_heal(
         &mut self,
         owner: u64,
@@ -214,8 +230,11 @@ impl Game {
             self.restore_by(self.orchard_actor(owner, friendly), target, amount)
         };
         if heal > 0. {
-            let at = self.target_pos(target);
-            self.burst(at + Vec3::Y * 0.35, 4, color);
+            // The garden can heal a cloaked ally without giving them away.
+            if !self.orchard_hidden(target) {
+                let at = self.target_pos(target);
+                self.burst(at + Vec3::Y * 0.35, 4, color);
+            }
             if target == Target::Player {
                 self.emit(
                     "heal",
@@ -267,10 +286,7 @@ impl Game {
         match self.hero.id.as_str() {
             "hortela" => self.cast_mint(Target::Player),
             "pimenta" => self.cast_ember(Target::Player),
-            "abacaxi" => self.cast_crown(
-                Target::Player,
-                flat(self.forward()).normalize_or(Vec3::NEG_Z),
-            ),
+            "abacaxi" => self.cast_crown(Target::Player, self.forward()),
             "cebola" => self.cast_guard(Target::Player),
             "lavanda" => self.cast_lavender(Target::Player, &p.centers),
             _ => {}
@@ -282,22 +298,18 @@ impl Game {
         if !z.valid() || z.frozen > 0. || z.ability > 0. || self.is_partner(actor) {
             return false;
         }
-        let threat = self
+        let visible = self
             .team_targets(!z.ally)
             .into_iter()
             .filter(|&t| self.target_alive(t) && self.sees(&z, t, 14.))
-            .map(|t| self.target_pos(t))
-            .min_by(|a, b| dist(*a, z.pos).total_cmp(&dist(*b, z.pos)));
-        let threat = threat.or_else(|| z.awareness.memory(self.time));
+            .min_by(|&a, &b| {
+                dist(self.target_pos(a), z.pos).total_cmp(&dist(self.target_pos(b), z.pos))
+            });
+        let threat = visible.map(|t| self.target_pos(t)).or_else(|| z.awareness.memory(self.time));
         let nearby = threat.is_some_and(|p| dist(p, z.pos) < 10.0);
         match z.kind.as_str() {
             "hortela" => {
-                let friend = self.mint_recipient(actor);
-                let need = friend.is_some_and(|t| {
-                    let (hp, max) = self.orchard_health(t);
-                    max - hp >= 22.
-                });
-                if need || z.hp < z.hp_max * 0.68 {
+                if self.mint_garden_needed(actor) {
                     self.cast_mint(actor);
                     true
                 } else {
@@ -317,12 +329,18 @@ impl Game {
                 }
             }
             "abacaxi" => {
-                let Some(threat) = threat.filter(|p| dist(*p, z.pos) < 9.5) else {
+                let Some(threat) = threat.filter(|p| dist(*p, z.pos) <= CROWN_REACH) else {
                     return false;
                 };
                 if z.grounded() && z.wind <= 0. {
                     let heading = flat(threat - z.pos).normalize_or(Vec3::Z);
-                    self.cast_crown(actor, heading);
+                    let eye = Self::observer_eye(&z);
+                    let aim = visible.and_then(|target| {
+                        self.exposed_part(target, |p| {
+                            crate::tactics::line_of_sight(&self.world.obstacles, eye, p)
+                        })
+                    }).unwrap_or(threat + Vec3::Y * 1.1);
+                    self.cast_crown(actor, (aim - eye).normalize_or(heading));
                     self.crown_flank(actor, heading);
                     true
                 } else {
@@ -346,7 +364,7 @@ impl Game {
                     .into_iter()
                     .filter(|&t| {
                         self.target_alive(t)
-                            && dist(z.pos, self.target_pos(t)) < 9.
+                            && dist(z.pos, self.target_pos(t)) <= lavender::REACH
                             && self.orchard_visible(z.center(), t)
                     })
                     .filter(|&t| {

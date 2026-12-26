@@ -295,7 +295,7 @@ impl Session {
             }
         }
         if self.last_command.elapsed() > Duration::from_millis(330) {
-            self.keys = Input::default();
+            self.keys = Input { cancel_fire: true, ..Default::default() };
         }
         Ok(clicked)
     }

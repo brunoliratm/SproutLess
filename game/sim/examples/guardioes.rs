@@ -3,8 +3,8 @@
 use broto_sim::{
     ballistics, data, melee,
     space::{clear_path_body, direction, dist, flat, visible_segment},
-    Config, Defense, DefenseKind, Game, Input, Navigation, Support, Vec3, DEFENSE_BOSS_INTERVAL,
-    DEFENSE_WAVES,
+    Config, Defense, DefenseKind, Game, Input, Navigation, Vec3, DEFENSE_BOSS_INTERVAL,
+    DEFENSE_WAVES, DEW_RADIUS,
 };
 use std::{env, f32::consts::TAU, process::ExitCode};
 
@@ -158,7 +158,7 @@ fn planted(g: &Game) -> usize {
 // broto. Fall back to thorns while the balance is below the preferred cost.
 fn seed_for(g: &Game, pot: &Defense) -> Option<DefenseKind> {
     let has = |kind| g.defenses.iter().any(|d| d.potted && d.kind == kind);
-    let can_heal = dist(pot.pos, g.core.pos) <= Support::Dew.radius() && !has(DefenseKind::Dew);
+    let can_heal = dist(pot.pos, g.core.pos) <= DEW_RADIUS && !has(DefenseKind::Dew);
     let preferred = if can_heal && has(DefenseKind::Bloom) {
         [DefenseKind::Dew, DefenseKind::Bloom, DefenseKind::Thorn]
     } else {

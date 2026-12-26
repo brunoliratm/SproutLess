@@ -8,7 +8,7 @@ import { gardenDesign, lanePath } from './guardians.mjs';
 import { placeHeights } from './relevo.mjs';
 import { stationFloor } from './bases.mjs';
 import { routes } from './escolta.mjs';
-import { caminhosDaFazenda, direcao, leira, muda, samambaia, tufo } from './folhagem.mjs';
+import { caminhosDaFazenda, direcao, leira, muda, samambaia, soloDoMapa, tufo } from './folhagem.mjs';
 
 const PI=Math.PI, TAU=PI*2, wallThickness=.43;
 const box=new T.BoxGeometry(), cylinder=new T.CylinderGeometry(1,1,1,12);
@@ -4029,7 +4029,7 @@ function gardenGround(k,plan,p){
         strip(k,0,reach,-1.66,1.66,height,p.shade,true);
         strip(k,0,reach,-1.515,1.515,height+.004,tone);
         k.disc(gx,gz,1.71,1.71,p.shade,height+.006);
-        k.disc(gx,gz,1.50,1.50,tone,height+.012);
+        k.disc(gx,gz,1.50,1.50,tone,height+.012,'trail');
         for(let t=2.38,n=0;t<reach-.65;t+=1.35,n++){
             const {dx,dz}=sample(t);
             const rotation=Math.atan2(dx,dz);
@@ -4043,7 +4043,7 @@ function gardenGround(k,plan,p){
                 }
                 if(n%2===0||metallic){
                     const half=metallic?.635:.475;
-                    strip(k,t-half,t+half,side*1.57-.085,side*1.57+.085,height+.014,metallic?p.accent:p.trim);
+                    strip(k,t-half,t+half,side*1.57-.085,side*1.57+.085,height+.014,metallic?p.accent:p.trim,false,'ground');
                 }
                 const [x,z]=at(t,side*1.98);
                 if(!freeDecoration(plan,x,z,.35)||beds.some(([a,b])=>Math.hypot(a-x,b-z)<1.33)||length-t<8)continue;
@@ -4426,7 +4426,7 @@ export function buildTacticalMeshes(asset,plan,saveCover=null) {
     }
     if(!asset)return;
     if(plan.garden)gardenVerge(k,plan,p);
-    k.flush(asset);
+    k.flush(asset,soloDoMapa(plan.id));
     if(!plan.long)animatedTacticalDetail(asset,plan);
     return lights;
 }

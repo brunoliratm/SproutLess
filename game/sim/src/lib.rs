@@ -2,6 +2,9 @@ mod aid;
 #[cfg(any(target_arch = "wasm32", test))]
 pub mod demo;
 mod special;
+mod whirlpool;
+mod bastion;
+pub use bastion::{Stance, SENTRY_SECONDS, RETRACT_SECONDS, RETRACT_COOLDOWN};
 mod tide;
 pub mod gauge;
 pub mod orchard;
@@ -16,7 +19,7 @@ mod cover;
 #[cfg(target_arch = "wasm32")]
 pub use cover::{cover_ready, supply_cover};
 mod defenses;
-pub use defenses::{Defense, DefenseKind};
+pub use defenses::{Defense, DefenseKind, ICEBUD_PULSE_RADIUS, ICEBUD_RADIUS};
 mod escort;
 pub use escort::{Cart, Delivery, ESCORT_RADIUS};
 mod forms;
@@ -28,7 +31,7 @@ const PLAYER_RADIUS: f32 = 0.33;
 // Use the same firing interval multiplier for both humans and squad bots.
 const TEAM_BOOST_INTERVAL: f32 = 0.78;
 const MINT_DRAIN: f32 = 0.069;
-pub use garden::{DEFENSE_BOSS_INTERVAL, DEFENSE_WAVES, PLANT_REWARD, THORN_RADIUS};
+pub use garden::{DEFENSE_BOSS_INTERVAL, DEFENSE_WAVES, DEW_RADIUS, PLANT_REWARD, THORN_RADIUS};
 mod horde;
 pub const BOSS_MELEE_WINDUP: f32 = 0.78;
 mod kits;
@@ -52,7 +55,6 @@ pub use scoreboard::{MatchRow, MatchStats};
 mod sentry;
 mod support;
 mod surge;
-pub use support::{support, Support};
 pub use surge::{surge, Surge, SurgeSpec};
 mod spacing;
 mod strategy;
@@ -106,6 +108,9 @@ pub struct Input {
     pub turn: f32,
     pub look: f32,
     pub fire: bool,
+    /// A menu, ability preview or lost connection interrupted the hold.
+    #[serde(default)]
+    pub cancel_fire: bool,
     pub aim: bool,
     pub sprint: bool,
     pub jump: bool,
@@ -115,7 +120,6 @@ pub struct Input {
     pub power: bool,
     /// Physical aim modifier, including while previewing a power.
     pub power_alt: bool,
-    pub sentry: bool,
     pub surge: bool,
     pub reload: bool,
     pub next_target: i32,
@@ -140,8 +144,6 @@ pub struct Player {
     pub damage: f32,
     pub siphon: f32,
     pub cooldown: f32,
-    pub gain: f32,
-    pub turret_life: f32,
     pub next_shot: f32,
     pub burst: u32,
     pub reload: f32,
@@ -159,9 +161,7 @@ pub struct Player {
     pub alternate: bool,
     pub skill: f32,
     pub kick: f32,
-    pub charge: f32,
     pub surge: Surge,
-    pub support_time: f32,
     pub marked: f32,
     pub down: f32,
     pub power_cd: f32,
@@ -182,6 +182,7 @@ pub struct Player {
     trail: techniques::Trail,
     pub pop_prepare: f32,
     pub pop_origin: Vec3,
+    pub stance: Stance,
     pub gauge: gauge::Gauge,
     pub(crate) tide: tide::Tide,
     pub tow_target: Option<Vec3>,
@@ -220,15 +221,6 @@ impl Player {
         self.yaw += i.turn * dt * 2.65 * sensitivity;
         self.pitch = (self.pitch + i.look * dt * 1.95 * sensitivity).clamp(-1.31, 1.31);
     }
-    fn guards(&self, hero: &str, from: Vec3) -> bool {
-        hero == "vitoria"
-            && self.aim > 0.5
-            && !self.swing.active()
-            && flat(from - self.pos)
-                .normalize_or_zero()
-                .dot(direction(self.yaw, 0.))
-                > 0.49
-    }
     fn clear_cable(&mut self) {
         self.tow_target = None;
         self.tow_anchor = None;
@@ -251,8 +243,6 @@ impl Player {
             speed: hero.speed,
             damage: 1.,
             cooldown: 1.,
-            gain: 1.,
-            turret_life: 13.,
             ..Default::default()
         }
     }
@@ -300,10 +290,8 @@ pub struct Enemy {
     pub special: f32,
     pub hit: f32,
     pub ability: f32,
-    pub charge: f32,
     pub surge: Surge,
     pub marked: f32,
-    pub(crate) support_retry: f32,
     pub(crate) aid_flash_until: f32,
     pub death: f32,
     /// Locked at the lethal hit, even if the cart crosses a stop this tick.
@@ -351,6 +339,7 @@ pub struct Enemy {
     trail: techniques::Trail,
     pub pop_prepare: f32,
     pub pop_origin: Vec3,
+    pub stance: Stance,
     pub gauge: gauge::Gauge,
     pub(crate) tide: tide::Tide,
     pub tow_target: Option<Vec3>,
@@ -408,8 +397,11 @@ impl Enemy {
             yaw.sin().atan2(yaw.cos()).clamp(-0.45, 0.45),
         )
     }
+    pub fn hit_height(&self) -> f32 {
+        self.stance.height(&self.kind, self.d.height)
+    }
     pub fn center(&self) -> Vec3 {
-        self.pos + Vec3::Y * self.d.height * 0.65
+        self.pos + Vec3::Y * self.hit_height() * 0.65
     }
     pub fn valid(&self) -> bool {
         self.hp > 0. && self.burrow <= 0. && !self.buried()
@@ -452,6 +444,9 @@ pub struct Bullet {
     pub gravity: f32,
     pub source: Vec3,
     pub bounced: bool,
+    /// Committed at release, even if Surge expires before the fuse does.
+    #[serde(skip)]
+    pub splinters: bool,
 }
 /// The thrower's hand opens at this point in the warning window.
 pub const KEG_RELEASE: f32 = 0.13;
@@ -476,6 +471,8 @@ pub struct Field {
     /// Index within a mortar salvo or a cluster of secondary charges.
     pub sequence: u8,
     pub guard_earned: bool,
+    #[serde(skip)]
+    pub splinters: bool,
 }
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Zone {
@@ -797,8 +794,18 @@ impl Game {
         (self.rand() * len as f32).floor() as usize % len
     }
     pub fn eye(&self) -> Vec3 {
-        self.player.pos + Vec3::Y * (self.player.eye + self.player.step_offset)
+        let p = &self.player;
+        let y = match self.hero.id.as_str() {
+            "milho" => 0.73,
+            "dioneia" => 0.45,
+            _ => p.eye,
+        };
+        p.pos + Vec3::Y * (p.eye + (y - p.eye) * p.stance.amount() + p.step_offset)
     }
+    pub(crate) fn uses_zoom(&self) -> bool {
+        melee(&self.hero.id).is_none() && !matches!(self.hero.id.as_str(), "milho" | "hortela")
+    }
+
     pub fn forward(&self) -> Vec3 {
         direction(self.player.yaw, self.player.pitch)
     }
@@ -1052,17 +1059,6 @@ impl Game {
         self.result_left = RESULT_TIME;
         self.sound(if won { "win" } else { "lose" }, 1.);
     }
-    pub(crate) fn grant_charge(&mut self, value: f32) {
-        if self.mode == "treino" {
-            return;
-        }
-        let last = self.player.charge;
-        self.player.charge = (last + value * self.player.gain).min(100.);
-        if last < 100. && self.player.charge >= 100. {
-            self.sound("ready", 1.);
-            self.tip(&format!("{} disponível!", self.hero.support_name()));
-        }
-    }
     pub fn hit(&mut self, index: usize, amount: f32, head: bool, source: &str) -> f32 {
         self.hit_from(index, amount, head, source, None)
     }
@@ -1086,14 +1082,10 @@ impl Game {
         let relentless = self.relentless(&self.enemies[index]);
         let human = self.is_partner(Target::Enemy(index));
         let from = origin.unwrap_or(self.player.pos);
-        let block = human && self.partner_guards(Target::Enemy(index), from);
         let signal = self.teams && !human && !self.hidden();
         let z = &mut self.enemies[index];
         if let Some(muzzle) = origin.filter(|_| signal) {
             z.notice_impact(muzzle, self.time);
-        }
-        if block {
-            amount *= 0.5;
         }
         z.damage_at = self.time;
         if source == "gun" && z.kind == "escudo" && !head && z.poison <= 0. {
@@ -1115,7 +1107,7 @@ impl Game {
             }
             amount *= forms::SHELL_DAMAGE;
         }
-        amount *= z.surge.received(&z.kind) * kits::pop_received(&z.kind, z.pop_prepare);
+        amount *= z.surge.received(&z.kind) * z.stance.received(&z.kind) * kits::pop_received(&z.kind, z.pop_prepare);
         amount = self.orchard_absorb(Target::Enemy(index), amount);
         let z = &mut self.enemies[index];
         let shield_before = z.shield;
@@ -1157,11 +1149,11 @@ impl Game {
         if human {
             self.partner_hurt(Target::Enemy(index), from, actual);
         }
-        if (armored || block) && self.teams {
+        if armored && self.teams {
             self.credit_block(
                 Target::Enemy(index),
                 actual,
-                if block { 0.5 } else { forms::SHELL_DAMAGE },
+                (source != "dot").then_some(from),
             );
         }
         if boss && !dead {
@@ -1184,9 +1176,6 @@ impl Game {
             self.player.hit_kill = dead;
         }
         if source != "turret" {
-            self.grant_charge(
-                actual * if self.teams { 0.06 } else { 0.07 } + if dead { 4. } else { 0. },
-            );
             self.surge_hit(
                 Target::Player,
                 Target::Enemy(index),
@@ -1284,11 +1273,10 @@ impl Game {
         if armored {
             p.gauge.absorb(from, p.pos, direction(p.yaw, 0.), amount / forms::SHELL_DAMAGE);
         }
-        let block = p.guards(&self.hero.id, from);
-        let amount = if block { amount * 0.5 } else { amount };
         let amount = if p.marked > 0. { amount * 1.22 } else { amount };
         let amount = amount
             * p.surge.received(&self.hero.id)
+            * p.stance.received(&self.hero.id)
             * kits::pop_received(&self.hero.id, p.pop_prepare);
         let amount = self.orchard_absorb(Target::Player, amount);
         let p = &mut self.player;
@@ -1308,11 +1296,11 @@ impl Game {
             self.mission.pressure += lost / p.hp_max;
         }
         self.score_shield_absorbed(Target::Player, shield_before, absorbed);
-        if armored || block {
+        if armored {
             self.credit_block(
                 Target::Player,
                 lost,
-                if block { 0.5 } else { forms::SHELL_DAMAGE },
+                Some(from),
             );
         }
         self.emit(
@@ -1354,9 +1342,10 @@ impl Game {
             self.hero.id == "pitaya" && self.player.bonus_time > 0.;
         let orchid = self.hero.id == "orquidea";
         let locked = self.vanguard_locked(0);
+        let aiming = i.aim && self.uses_zoom();
         let p = &mut self.player;
         p.turn_from_keys(i, dt);
-        let rooted = p.pop_prepare > 0. || locked;
+        let rooted = p.pop_prepare > 0. || p.stance.active() || locked;
         let towing = p.tow_target.is_some() && p.tow_left > 0.;
         let mag = if rooted || towing {
             0.
@@ -1379,11 +1368,11 @@ impl Game {
             && i.sprint
             && mag > 0.1
             && !i.fire
-            && !i.aim
+            && !aiming
             && !p.swing.active();
         p.sprint += (if run { 1. } else { 0. } - p.sprint) * (dt * 11.).min(1.);
         p.move_amount += (mag.min(1.) - p.move_amount) * (dt * 15.).min(1.);
-        p.aim += (if !buried && i.aim && p.reload <= 0. {
+        p.aim += (if !buried && aiming && p.reload <= 0. {
             1.
         } else {
             0.
@@ -1535,7 +1524,7 @@ impl Game {
         if step && !buried {
             self.player_noise(if run {
                 13.
-            } else if i.aim {
+            } else if aiming {
                 5.5
             } else {
                 8.
@@ -1560,6 +1549,9 @@ impl Game {
         let underground = self.buried();
         let p = &mut self.player;
         p.power_alt = i.power_alt || i.aim;
+        if i.cancel_fire {
+            p.draw = 0.;
+        }
         countdown(
             &mut [
                 &mut p.power_cd,
@@ -1569,7 +1561,6 @@ impl Game {
                 &mut p.invulnerable,
                 &mut p.spawn_protection,
                 &mut p.team_boost,
-                &mut p.support_time,
                 &mut p.marked,
                 &mut p.slow,
                 &mut p.hurt,
@@ -1614,7 +1605,7 @@ impl Game {
         } else if self.mode == "defesa" && !underground {
             self.garden_input(i);
         }
-        self.tick_player_pop(dt, i);
+        self.tick_player_pop(dt);
         if self.result_left > 0. {
             return;
         }
@@ -1622,7 +1613,15 @@ impl Game {
             self.advance_return(dt);
             return;
         }
+        self.update_stance(dt, i);
         self.move_player(dt, i);
+        self.control_shield(i);
+        if self.hero.id == "hortela" {
+            self.control_mint(i);
+        }
+        if self.hero.id == "dioneia" && self.player.stance.active() {
+            return;
+        }
         if i.reload {
             self.reload()
         }
@@ -1660,13 +1659,9 @@ impl Game {
                 return;
             }
         }
-        if i.sentry && self.player.charge >= 100. {
-            self.use_support();
-            if self.result_left > 0. {
-                return;
-            }
+        if self.player.pop_prepare <= 0. {
+            self.primary_fire(dt, i.fire && !i.cancel_fire);
         }
-        self.primary_fire(dt, i.fire);
     }
     fn weapon_clock(&mut self, dt: f32, fire: bool) -> bool {
         let p = &mut self.player;
@@ -1699,8 +1694,7 @@ impl Game {
             self.swing_step(dt, fire, m);
             return;
         }
-        // A short tap sends a light arrow. Holding keeps a full draw and
-        // releases automatically, with the same recovery on mouse or key.
+        // Only a release looses an arrow. Silvo can wait at full draw while aiming.
         let mut firing = fire;
         if self.hero.id == "arqueiro" {
             let p = &mut self.player;
@@ -1709,7 +1703,7 @@ impl Game {
             } else if fire {
                 p.draw = (p.draw + dt / p.surge.bow_draw()).min(1.);
             }
-            firing = p.draw >= 1. || (!fire && p.draw > 0.);
+            firing = !fire && p.draw > 0.;
         }
         let p = &self.player;
         if (firing || p.burst > 0) && p.reload <= 0. && p.next_shot <= 0. && p.dash <= 0. {

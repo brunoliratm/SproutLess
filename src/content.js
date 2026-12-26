@@ -52,7 +52,7 @@ export const ZOMBIES=[
   enemy('cuspidor','Babão','Atirador',70,2.2,12,1.9,.44,'Cospe gosma roxa de longe. Use paredes como cobertura.',{range:15,interval:2.8,windup:.61,shot:'slime'}),
   enemy('escudo','Barricada','Blindado',150,1.86,19,2.12,.54,'Sua placa metálica reduz o dano frontal no corpo. Mire na cabeça ou nas costas.'),
   enemy('bruto','Estivador','Tanque',260,1.94,26,2.7,.72,'Luvas enormes e um soco pesado. Aproveite a preparação lenta para escapar.',{range:2.28,interval:1.85,windup:.71}),
-  enemy('bomba','Pavio Curto','Explosivo',66,3.75,36,1.65,.45,'Acende o pavio quando chega perto. Fuja do círculo e a explosão atingirá outros zumbis.',{range:2.45,windup:.94}),
+  enemy('bomba','Pavio Curto','Explosivo',66,3.75,36,1.65,.45,'Acende o pavio quando chega perto. Afaste-se para que a explosão acerte outros zumbis.',{range:2.45,windup:.94}),
   enemy('medico','Dr. Sutura','Curandeiro',92,2.45,10,1.94,.43,'Restaura a vida de companheiros próximos em pulsos verdes. Priorize este alvo.'),
   enemy('morcego','Asa Torta','Voador',56,3.9,10,1.15,.42,'Sobrevoa caixas e cospe do alto. Olhe para cima ao ouvir o disparo.',{range:8.5,interval:2.2,windup:.42,shot:'bat',fly:true}),
   enemy('mergulhador','Escafandro','Artilheiro',140,1.75,22,2.05,.5,'Seu arpão é rápido. Quando vir o aviso laranja, corra de lado.',{range:21,interval:3.35,windup:.85,shot:'harpoon'}),
@@ -73,7 +73,7 @@ export const PERKS=[
   {id:'reload',name:'Brotação rápida',text:'Recargas 25% mais rápidas e 20% mais munição.',icon:'reload',color:'#6bdcff'},
   {id:'power',name:'Fotossíntese',text:'Reduz em 25% o tempo de espera do poder e do impulso.',icon:'sun',color:'#ffaf54'},
   {id:'steal',name:'Seiva doce',text:'Recupere 6 de vida a cada eliminação.',icon:'drop',color:'#f887b0'},
-  {id:'turret',name:'Guarda extra',text:'Seu sentinela recarrega 35% mais rápido e dura mais 4 segundos.',icon:'sprout',color:'#b2f057'},
+  {id:'surge',name:'Surto acelerado',text:'Ganhe 15% mais carga de Surto.',icon:'sprout',color:'#b2f057'},
   {id:'boots',name:'Folhas ao vento',text:'Ganhe 15% de velocidade e um escudo de 50 pontos a cada onda.',icon:'wind',color:'#dc99ff'},
   {id:'repair',name:'Enxerto',text:'Restaure 120 de vida do broto e aumente sua vida máxima em 80.',icon:'shield',color:'#62e2bc'}
 ];

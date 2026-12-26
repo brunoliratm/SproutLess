@@ -5,8 +5,8 @@ use flate2::{write::ZlibEncoder, Compression, Decompress, FlushDecompress, Statu
 use serde_json::Value;
 use std::{collections::BTreeSet, io::Write};
 
-// Human actor IDs are part of the authoritative roster.
-const VERSION: u32 = 4;
+// Version 5 drops the auxiliary meter and temporary combat summons.
+const VERSION: u32 = 5;
 const FRAME_LIMIT: usize = 1024 * 1024;
 const MAX_EVENTS: usize = 4096;
 
@@ -115,32 +115,6 @@ pub(crate) mod defense_time {
     }
 }
 
-// Restore only known static species; never leak a string received over LAN.
-pub(crate) mod bloom_hero {
-    use serde::{de::Error, Deserialize, Deserializer, Serialize, Serializer};
-
-    pub fn serialize<S: Serializer>(
-        hero: &Option<&'static str>,
-        serializer: S,
-    ) -> Result<S::Ok, S::Error> {
-        hero.serialize(serializer)
-    }
-
-    pub fn deserialize<'de, D: Deserializer<'de>>(
-        deserializer: D,
-    ) -> Result<Option<&'static str>, D::Error> {
-        let hero = Option::<String>::deserialize(deserializer)?;
-        Ok(match hero.as_deref() {
-            Some("abacaxi") => Some("abacaxi"),
-            Some("pimenta") => Some("pimenta"),
-            Some("milho") => Some("milho"),
-            Some("coco") => Some("coco"),
-            None => None,
-            _ => return Err(D::Error::custom("Espécie de sentinela inválida")),
-        })
-    }
-}
-
 fn local_pos(p: Vec3) -> bool {
     p.is_finite() && p.abs().max_element() <= 1000.
 }
@@ -217,6 +191,7 @@ impl Snapshot {
                     || !(0. ..=1.).contains(&z.glide)
                     || !(0. ..=3.).contains(&z.ice_guard)
                     || !z.gauge.valid() || !z.tide.sound()
+                    || !z.stance.valid(&z.kind)
                     || !z.conditions.valid(self.time)
                     || !local_pos(z.pos)
                     || z.velocity.abs().max_element() > 200.
@@ -399,6 +374,7 @@ impl Snapshot {
             || !(0. ..=1.).contains(&self.player.glide)
             || !(0. ..=3.).contains(&self.player.ice_guard)
             || !self.player.gauge.valid() || !self.player.tide.sound()
+            || !self.player.stance.valid(&g.hero.id)
             || !self.player.conditions.valid(self.time)
             || !(0. ..=forms::TUNNEL_RETURN_WINDOW).contains(&self.player.trace.window)
             || self.player.swing.combo > 2
@@ -750,10 +726,10 @@ mod tests {
         let mut host = game("escolta", "abacaxi", 5);
         let mut guest = game("escolta", "abacaxi", 5);
         let initial = guest.world.obstacles.len();
-        host.deploy(Defense::new(DefenseKind::Bloom, Vec3::Z, 0., true, 0));
-        assert_eq!(host.defenses[0].bloom_hero(), Some("abacaxi"));
+        host.deploy(Defense::new(DefenseKind::Wall, Vec3::Z, 0., true, 0));
+        assert_eq!(host.defenses[0].kind, DefenseKind::Wall);
         guest.apply_snapshot(&host.snapshot().unwrap()).unwrap();
-        assert_eq!(guest.defenses[0].bloom_hero(), Some("abacaxi"));
+        assert_eq!(guest.defenses[0].kind, DefenseKind::Wall);
         assert_eq!(guest.world.obstacles.len(), initial + 1);
         host.defenses[0].time = 0.;
         host.remove_spent_defenses();

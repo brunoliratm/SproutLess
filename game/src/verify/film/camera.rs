@@ -11,7 +11,11 @@ fn camera_clearance(game: &Game) -> f32 {
     let p = &game.player;
     let forward = game.forward();
     let right = Vec3::new(p.yaw.cos(), 0., p.yaw.sin());
-    let offset = -forward * 4.2 + right * 1.10 + right.cross(forward) * 0.83;
+    let offset = if game.hero.id == "milho" {
+        game.sentry_boom()
+    } else {
+        -forward * 4.2 + right * 1.10 + right.cross(forward) * 0.83
+    };
     space::wall_distance(
         &game.world.obstacles,
         game.eye(),
@@ -173,8 +177,9 @@ pub(super) fn camera(a: &mut App, gl: &Device, path: &Path) -> io::Result<()> {
                 ("orquidea", 45) => key(a, Key::Space, false),
                 ("orquidea", 22) => a.controls.mouse(MouseButton::Left, true),
                 ("orquidea", 38) => a.controls.mouse(MouseButton::Left, false),
-                ("milho-parede", 25) => key(a, Key::LShift, true),
-                ("milho-parede", 26) => key(a, Key::LShift, false),
+                ("milho", 23) => a.controls.mouse(MouseButton::Left, true),
+                ("milho", 47) => a.controls.mouse(MouseButton::Left, false),
+                ("milho", 53) | ("milho-parede", 25) => tap(a, Key::Q),
                 _ => {}
             }
             a.frame(W, H, DT);
@@ -196,7 +201,11 @@ pub(super) fn camera(a: &mut App, gl: &Device, path: &Path) -> io::Result<()> {
                     0.06
                 ));
                 let (uv, depth) = a.scene.camera.project(g.ability_aim_point());
-                if depth > 0.045 && a.scene.in_ability_view() {
+                if g.sentry_view() {
+                    assert_eq!(a.scene.reticle, broto_sim::Vec2::splat(0.5));
+                    let lens = g.eye() + g.sentry_boom() * g.sentry_arm();
+                    assert!(lens.distance(a.scene.camera.eye) < 0.001);
+                } else if depth > 0.045 && a.scene.in_ability_view() {
                     assert!((a.scene.reticle - uv).length() < 0.0001);
                 }
             }
@@ -221,7 +230,7 @@ pub(super) fn camera(a: &mut App, gl: &Device, path: &Path) -> io::Result<()> {
             "{case} não retornou à primeira pessoa"
         );
         if case == "milho" {
-            assert!(g.stats.damage > 0. && g.player.bonus_time > 0.);
+            assert!(g.stats.shots >= 7 && !g.player.stance.active() && g.player.pop_prepare == 0.);
         } else if case == "milho-parede" {
             assert!(g.player.bonus_time == 0. && g.stats.damage == 0.);
         } else if case == "orquidea" {

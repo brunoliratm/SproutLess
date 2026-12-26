@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { capim, caminhosDaFazenda, direcao, girassol, soloNatural, trilha, tufo } from '../game/stage/folhagem.mjs';
+import { capim, caminhosDaFazenda, direcao, girassol, soloDoMapa, trilha, tufo } from '../game/stage/folhagem.mjs';
 
 export const MAPS = [
   {id:'vila', name:'Vila dos Ventos', description:'Casas solares, jardins floridos e um moinho à beira-mar.', accent:'#76b94f'},
@@ -161,7 +161,7 @@ function worldBuilder(scene, theme, seed) {
   const solidBatch = new Batch(staticGroup,material,true,true);
   const terrainBatch = new Batch(staticGroup,material,false,true);
   // Keep the dirt tracks separate from steps, building trim and painted shadows.
-  const trails = theme.grassy ? new Batch(staticGroup,material,false,true) : terrainBatch;
+  const trails = new Batch(staticGroup,material,false,true);
   const distanceBatch = new Batch(staticGroup,material,false,false);
   const glowBatch = new Batch(staticGroup,brightMaterial,false,false);
   const animations=[];
@@ -224,7 +224,8 @@ function worldBuilder(scene, theme, seed) {
     for(let j=0;j<points.length-1;j++) {
       const [x,z]=points[j], [a,b]=points[j+1];
       const len=Math.hypot(a-x,b-z), angle=Math.atan2(a-x,b-z);
-      if(theme.grassy && edge){
+      // Neon and Porto have level streets with straight, painted kerbs.
+      if(edge && !theme.flat){
         const strip=trilha(len,width,c,edge,direcao(x,z));
         trails.add(strip,(x+a)/2,0,(z+b)/2,1,1,1,'#ffffff',0,angle);
         disc(a,.023,b,width/2,width/2,c,trails);
@@ -329,15 +330,13 @@ function worldBuilder(scene, theme, seed) {
     g.setAttribute('color',new THREE.Float32BufferAttribute(colors,3));
     g.computeVertexNormals();
     const m=new THREE.Mesh(g,material); m.receiveShadow=true; staticGroup.add(m);
-    if(theme.grassy)m.userData.soil=1;
+    m.userData.soil=theme.soil;
     // the tessellated plain stays exactly flat inside the arena.
   }
   function finish() {
     solidBatch.finish(); terrainBatch.finish(); distanceBatch.finish(); glowBatch.finish();
-    if(theme.grassy){
-      const trail=trails.finish();
-      if(trail)trail.userData.soil=2;
-    }
+    const trail=trails.finish();
+    if(trail)trail.userData.soil=theme.soil+1;
     return {obstacles, shotMeshes, zones, spawns, pickups, update:(time, dt)=>{ for(const animate of animations) animate(time,dt); }};
   }
   function dynamic(x,y,z,build,animate) {
@@ -592,7 +591,7 @@ function villa(w) {
 
 export function buildWorld(scene,id='vila') {
   const key=themes[id]?id:'vila';
-  const w=worldBuilder(scene,{...themes[key],layout:layouts[key],grassy:soloNatural(key)}, MAPS.findIndex(map=>map.id===key)*193+364);
+  const w=worldBuilder(scene,{...themes[key],layout:layouts[key],soil:soloDoMapa(key)}, MAPS.findIndex(map=>map.id===key)*193+364);
   (builders[key]??villa)(w);
   decorate(w,key);
   return w.finish();

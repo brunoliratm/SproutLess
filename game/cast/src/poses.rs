@@ -250,7 +250,7 @@ pub(super) fn popcorn_surface(model: &Model, part: usize, amount: f32) -> Option
     let parent = usize::try_from(model.rig.nodes[p.node].parent).ok()?;
     if !matches!(
         model.rig.nodes[parent].name.as_str(),
-        "plant-body" | "weapon-body"
+        "corn-head" | "weapon-body"
     ) {
         return None;
     }

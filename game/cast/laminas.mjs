@@ -421,6 +421,45 @@ function hammerSleeve(root) {
   root.add(joint);
 }
 
+// Left forearm, independent of the right-hand weapon. The emitter mouth
+// sits at the group origin, shared with the in-world barrier projection.
+function shieldArm(root,forge) {
+  const arm=new THREE.Group(),m=new Sculpture();
+  arm.name='shield-arm';
+  const at=(z,x=0,y=0)=>local([x,y,z]);
+  if(forge){
+    m.rod(0x5b3c33,at(.23),at(.69),.096,.128,24);
+    m.rod(0x443641,at(.14),at(.34),.107,.133,24);
+    m.rod(0x62626b,at(.014),at(.23),.088,.107,32);
+    for(const [z,r,w] of [[.004,.094,.022],[.18,.112,.031],[.25,.135,.025],[.333,.142,.026]]){
+      m.rod(0xb87a42,at(z),at(z+w),r,r,32);
+      m.rod(0xf5ba60,at(z),at(z+.006),r+.003,r+.003,32);
+    }
+    for(let i=0;i<8;i++){
+      const a=PI*i/4, x=Math.cos(a),y=Math.sin(a);
+      m.rod(0x443641,at(.032,x*.088,y*.088),at(.165,x*.101,y*.101),.012,.013);
+      m.ball(0xffce6e,at(.211,x*.106,y*.106),[.011,.011,.011]);
+      m.rod(0x936440,at(.27,x*.117,y*.117),at(.333,x*.125,y*.125),.013,.013);
+    }
+    m.rod(0x4d3830,at(.003),at(.024),.076,.076,32);
+    m.ball(0xffbe5d,at(0),[.061,.061,.061],true);
+  } else {
+    m.tube(0x428552,[at(0),at(.14),at(.36,-.015,-.042),at(.54,-.06,-.094)], [.038,.044,.059,.078]);
+    for(let i=0;i<6;i++){
+      const angle=i*PI/3;
+      ribbon(m,(t,w,h)=>{
+        const span=Math.sin(PI*t)**.69, a=angle+.44*w*span;
+        const r=.048+span*(.03+.006*h+.006*w*w);
+        return at(.17-.22*t,r*Math.cos(a),r*Math.sin(a));
+      }, (t,w,h)=>mix(0x28634d,0xb3df7a,.1+.65*t+.18*h)
+         .lerp(new THREE.Color(0xf18cab),clamp((t-.69)*3.2)),false,12,12);
+    }
+    m.ball(0xb9ed87,at(0),[.038,.043,.038]);
+  }
+  m.finish(arm);
+  root.add(arm);
+}
+
 function grip(m,forge) {
   const wood=forge?0x674834:0x805d44;
   m.rod(wood,[0,-.15,0],[0,.452,0],.039,.032,16);
@@ -643,6 +682,7 @@ export function makeMelee(id) {
   }
   if(id==='ferreiro')hammerSleeve(root);
   if(id==='vitoria')lilyArm(root);
+  if(id==='vitoria'||id==='ferreiro')shieldArm(root,id==='ferreiro');
   const muzzle=new THREE.Object3D();muzzle.name='muzzle';
   muzzle.position.copy(V(tip).applyMatrix4(frame));root.add(muzzle);
   return {root,muzzle};

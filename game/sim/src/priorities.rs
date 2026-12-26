@@ -272,15 +272,7 @@ impl Game {
                 "hortela" | "medico" => Some((true, 0.)),
                 "apicultor" => Some((false, 48.)),
                 "lavanda" if z.ability <= 1. => Some((true, 0.)),
-                "vitoria" if z.ability <= 1. => Some((false, 65.)),
                 "roqueiro" => self.vanguard_rhythm_aid(actor),
-                _ if z.charge >= 100. => match support(&z.kind) {
-                    Support::Dew => Some((true, 0.)),
-                    Support::Roots => Some((true, 44.)),
-                    Support::Rally => Some((false, 31.)),
-                    Support::Gale => Some((false, 0.)),
-                    _ => None,
-                },
                 _ => None,
             };
             for t in self.team_targets(z.ally) {

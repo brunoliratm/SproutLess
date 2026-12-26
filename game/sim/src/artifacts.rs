@@ -1,6 +1,7 @@
-//! Persistent Q devices. Actors and devices use durable IDs so a swap of the
+//! Persistent devices. Actors and devices use durable IDs so a swap of the
 //! local controller, a respawn or removal from the bot roster preserves ownership.
 use crate::space::*;
+pub use crate::whirlpool::Whirlpool;
 use crate::*;
 use std::f32::consts::{PI, TAU};
 
@@ -16,10 +17,13 @@ const WIRE_HP: f32 = 28.;
 const WIRE_HEIGHT: f32 = 0.52;
 const GARDEN_WINDOW: f32 = 3.5;
 const ROOT_HEIGHT: f32 = 0.25;
-const LEAF_LIFE: f32 = 9.;
+const SHIELD_LOCK: f32 = 3.;
 const LEAF_HP: f32 = 160.;
 const LEAF_WIDTH: f32 = 1.08;
 const LEAF_HEIGHT: f32 = 0.95;
+const FORGE_HP: f32 = 180.;
+const FORGE_WIDTH: f32 = 1.4;
+const FORGE_HEIGHT: f32 = 1.2;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Wire {
@@ -87,19 +91,42 @@ pub struct Leaf {
     pub friendly: bool,
     pub pose: Pose,
     pub hp: f32,
-    pub life: f32,
+    pub raised: bool,
+    pub forge: bool,
+    /// Seconds since the barrier was projected, or since it was lowered.
+    pub age: f32,
+    /// Presentation only. A short tap reverses the unfolding motion in place.
+    pub projection: f32,
+    /// Reuse delay after the last hit shattered the barrier.
+    pub lock: f32,
     pub hit: f32,
     pub width: f32,
 }
 impl Leaf {
+    pub fn max_hp(&self) -> f32 {
+        if self.forge {
+            FORGE_HP
+        } else {
+            LEAF_HP
+        }
+    }
+    fn origin(pose: Pose, forge: bool) -> (Vec3, Vec3) {
+        let (reach, height) = if forge { (1.18, 1.27) } else { (0.86, 1.03) };
+        let from = pose.pos + Vec3::Y * height;
+        (from, from + direction(pose.yaw, 0.) * reach)
+    }
     pub fn center(&self) -> Vec3 {
-        self.pose.pos + direction(self.pose.yaw, 0.) * 0.86 + Vec3::Y * 1.03
+        Self::origin(self.pose, self.forge).1
     }
     pub fn side(&self) -> Vec3 {
         direction(self.pose.yaw + PI * 0.5, 0.)
     }
     pub fn half_height(&self) -> f32 {
-        LEAF_HEIGHT
+        if self.forge {
+            FORGE_HEIGHT
+        } else {
+            LEAF_HEIGHT
+        }
     }
 }
 
@@ -127,6 +154,7 @@ pub struct Artifacts {
     pub gardens: Vec<Garden>,
     pub ghosts: Vec<Ghost>,
     pub shields: Vec<Leaf>,
+    pub whirlpools: Vec<Whirlpool>,
     frames: Vec<ActorFrame>,
     history: Vec<History>,
 }
@@ -172,6 +200,9 @@ impl Artifacts {
         for x in &mut self.ghosts {
             remap(&mut x.owner, &mut x.friendly, partner, rival);
         }
+        for x in &mut self.whirlpools {
+            remap(&mut x.owner, &mut x.friendly, partner, rival);
+        }
         for x in &mut self.shields {
             remap(&mut x.owner, &mut x.friendly, partner, rival);
         }
@@ -188,7 +219,7 @@ impl Artifacts {
             self.marks.len(),
             self.gardens.len(),
             self.ghosts.len(),
-            self.shields.len(),
+            self.whirlpools.len(),
             self.history.len(),
         ]
         .into_iter()
@@ -219,12 +250,17 @@ impl Artifacts {
                     && !x.path.is_empty()
                     && x.path.iter().all(Pose::valid)
             })
+            && self.whirlpools.iter().all(Whirlpool::valid)
+            && self.shields.len() <= MAX_ACTORS
             && self.shields.iter().all(|x| {
                 x.pose.valid()
-                    && bounded(x.hp, LEAF_HP)
-                    && bounded(x.life, LEAF_LIFE)
+                    && bounded(x.hp, x.max_hp())
+                    && bounded(x.age, 10.)
+                    && bounded(x.projection, 1.)
+                    && bounded(x.lock, SHIELD_LOCK)
+                    && (!x.raised || x.hp > 0. && x.lock == 0.)
                     && bounded(x.hit, 1.)
-                    && bounded(x.width, LEAF_WIDTH)
+                    && bounded(x.width, if x.forge { FORGE_WIDTH } else { LEAF_WIDTH })
             })
             && self.frames.iter().all(|x| x.pose.valid())
             && self.history.iter().all(|x| {
@@ -243,6 +279,18 @@ pub(crate) enum ArtifactContact {
 }
 
 impl Game {
+    pub fn hand_shield(&self, owner: u64, friendly: bool) -> Option<&Leaf> {
+        self.artifacts
+            .shields
+            .iter()
+            .find(|x| x.owner == owner && x.friendly == friendly)
+    }
+
+    pub fn forge_shield(&self, owner: u64, friendly: bool) -> Option<&Leaf> {
+        self.hand_shield(owner, friendly)
+            .filter(|x| x.forge && x.raised)
+    }
+
     fn artifact_actor(&self, actor: Target) -> (u64, bool, Pose) {
         if actor == Target::Player {
             (
@@ -303,35 +351,22 @@ impl Game {
             {
                 Some("Plantar segundo broto")
             }
-            "vitoria"
-                if self
-                    .artifacts
-                    .shields
-                    .iter()
-                    .any(|x| x.owner == 0 && x.friendly && x.life > 0. && x.hp > 0.) =>
-            {
-                Some("Baixar folha")
-            }
             _ => None,
         }
     }
     pub(crate) fn repeat_artifacts(&mut self) {
-        match self.artifacts_repeat() {
-            Some("Plantar segundo broto") => {
-                let p = self.artifacts_preview();
-                if p.valid {
-                    self.plant_second(Target::Player, p.center);
-                }
+        if self.artifacts_repeat().is_some() {
+            let p = self.artifacts_preview();
+            if p.valid {
+                self.plant_second(Target::Player, p.center);
             }
-            Some("Baixar folha") => self.lower_leaf(Target::Player),
-            _ => {}
         }
     }
 
     pub(crate) fn artifact_attack(&mut self, actor: Target) {
         match self.artifact_kind(actor) {
             "pitaya" => self.reveal_ghost(actor),
-            "vitoria" => self.lower_leaf(actor),
+            "vitoria" | "ferreiro" => self.set_shield(actor, false),
             _ => {}
         }
     }

@@ -3,6 +3,30 @@
 use super::*;
 use broto_sim::space;
 
+// Fraction of a camera boom that fits inside the arena and clears solid geometry.
+pub(super) fn camera_reach(g: &Game, eye: Vec3, ray: Vec3) -> f32 {
+    let mut limit = 1.;
+    for (value, velocity, half) in [
+        (eye.x, ray.x, g.world.half[0]),
+        (eye.z, ray.z, g.world.half[1]),
+    ] {
+        if velocity.abs() > 0.0001 {
+            limit = f32::min(
+                limit,
+                (half - 0.14 - value * velocity.signum()) / velocity.abs(),
+            );
+        }
+    }
+    let reach = space::wall_distance(
+        &g.world.obstacles,
+        eye,
+        ray.normalize(),
+        limit.max(0.) * ray.length(),
+        0.18,
+    );
+    (reach - 0.034).max(0.) / ray.length()
+}
+
 #[derive(Default, Copy, Clone)]
 pub(super) struct Chase {
     arm: f32,
@@ -24,23 +48,8 @@ impl Chase {
         let player = &g.player;
         let eye = g.eye();
         let ray = Self::offset(player.yaw, player.pitch);
-        let mut limit = 1.;
-        // The decorative landscape outside the arena is never a camera path.
-        for (value, velocity, half) in [
-            (eye.x, ray.x, g.world.half[0]),
-            (eye.z, ray.z, g.world.half[1]),
-        ] {
-            if velocity.abs() > 0.0001 {
-                limit = f32::min(
-                    limit,
-                    (half - 0.14 - value * velocity.signum()) / velocity.abs(),
-                );
-            }
-        }
-        limit = limit.max(0.);
+        let mut limit = camera_reach(g, eye, ray);
         let boxes = &g.world.obstacles;
-        let reach = space::wall_distance(boxes, eye, ray.normalize(), limit * ray.length(), 0.18);
-        limit = (reach - 0.034).max(0.) / ray.length();
         // A waist-high prop may leave the arm clear while hiding the mound.
         // Find the longest visible segment, including in a retreat to a wall.
         let focus = player.pos + Vec3::Y * 0.27;
@@ -91,7 +100,7 @@ impl Chase {
 }
 
 /// Shoulder camera for abilities with an exposed player body. The camera
-/// and reticle use the simulation's eye and aim without changing either.
+/// and the simulation share the shoulder position for the sentry.
 #[derive(Default, Copy, Clone)]
 pub(super) struct AbilityChase {
     travel: f32,
@@ -122,6 +131,11 @@ impl AbilityChase {
             // A low, wider shoulder keeps the deployed crown above the
             // aim line. The camera position remains stable at steep pitches.
             -space::direction(p.yaw, 0.) * 4.35 + shoulder * 1.48 + Vec3::Y * 0.14
+        } else if g.hero.id == "milho" {
+            g.sentry_boom()
+        } else if g.hero.id == "dioneia" {
+            -space::direction(p.yaw, p.pitch.clamp(-0.45, 0.30)) * 4.12
+                + shoulder * 1.22 + Vec3::Y * 1.18
         } else {
             // Leave extra room for the anchor at the narrowest field of view.
             let lift = Self::high_hook(g);
@@ -138,6 +152,11 @@ impl AbilityChase {
             *self = Self::default();
             return;
         }
+        if g.sentry_view() {
+            self.travel = g.player.stance.blend;
+            self.arm = g.sentry_arm();
+            return;
+        }
         let delta = if g.ability_camera() {
             dt / 0.27
         } else {
@@ -148,52 +167,19 @@ impl AbilityChase {
             self.arm = 0.;
             return;
         }
-        let eye = g.eye();
-        let ray = Self::offset(g);
-        let mut limit = self.blend();
-        for (value, velocity, half) in [
-            (eye.x, ray.x, g.world.half[0]),
-            (eye.z, ray.z, g.world.half[1]),
-        ] {
-            if velocity.abs() > 0.0001 {
-                limit = limit.min((half - 0.19 - value * velocity.signum()) / velocity.abs());
-            }
-        }
-        let boxes = &g.world.obstacles;
-        let reach = space::wall_distance(
-            boxes,
-            eye,
-            ray.normalize(),
-            limit.max(0.) * ray.length(),
-            0.19,
+        // Popcorn shares the sentry boom, including when used on its own.
+        // A far obstacle by the target must not pull this camera forward.
+        let safe_shot = (g.hero.id != "milho").then(|| {
+            let eye = g.eye();
+            let shot = g.ability_aim_point();
+            eye.lerp(shot, (1. - 0.035 / shot.distance(eye).max(0.035)).max(0.))
+        });
+        self.arm = g.shoulder_arm(
+            Self::offset(g),
+            self.blend(),
+            self.arm + dt * 5.5,
+            safe_shot,
         );
-        limit = limit.min((reach - 0.025).max(0.) / ray.length()).max(0.);
-        let focus = g.player.pos + Vec3::Y * 1.03;
-        // Keep the actor and the actual shot contact visible even when the
-        // lens itself fits behind a corner or above a low prop.
-        let shot = g.ability_aim_point();
-        let safe_shot = eye.lerp(shot, (1. - 0.035 / shot.distance(eye).max(0.035)).max(0.));
-        let visible = |t: f32| {
-            let at = eye + ray * t;
-            space::visible_segment(boxes, focus, at, 0.055)
-                && space::visible_segment(boxes, safe_shot, at, 0.)
-        };
-        // Retraction must precede rendering. Recover the arm gently once
-        // it clears, and check the actual intermediate position too.
-        limit = limit.min(self.arm + dt * 5.5);
-        if !visible(limit) {
-            let mut free = 0.;
-            for _ in 0..9 {
-                let mid = (free + limit) * 0.5;
-                if visible(mid) {
-                    free = mid;
-                } else {
-                    limit = mid;
-                }
-            }
-            limit = free;
-        }
-        self.arm = limit;
     }
 
     pub(super) fn view(self, g: &Game, origin: Vec3) -> (Vec3, Vec3) {
@@ -201,6 +187,9 @@ impl AbilityChase {
             return (origin, g.forward());
         }
         let eye = g.eye() + Self::offset(g) * self.arm;
+        if g.sentry_view() {
+            return (eye, g.sentry_direction(eye));
+        }
         // Converge gently on the simulation ray at a fixed distance. The
         // HUD projects the true contact, compensating near-range parallax
         // without camera jumps when an actor crosses the line of fire.
@@ -218,7 +207,7 @@ impl AbilityChase {
     }
 
     pub(super) fn body_visible(self, g: &Game) -> bool {
-        self.body_mix(g) >= 1.
+        !g.buried() && self.body_mix(g) >= 1.
     }
 }
 
@@ -280,6 +269,15 @@ mod tests {
         g.player.pos = Vec3::ZERO;
         g.player.bonus_time = 3.;
         g
+    }
+
+    #[test]
+    fn hiding_in_the_tunnel_overrides_a_lingering_shoulder_camera() {
+        let mut g = game();
+        let camera = AbilityChase { arm: 1., ..Default::default() };
+        assert!(g.buried() && !camera.body_visible(&g));
+        g.player.bonus_time = 0.;
+        assert!(!g.buried() && camera.body_visible(&g));
     }
 
     #[test]
@@ -451,11 +449,100 @@ mod ability_tests {
     }
 
     #[test]
+    fn sentry_pan_across_distant_pillars_keeps_the_camera_at_arm_length() {
+        let mut g = Game::new(
+            Config {
+                mode: "equipes".into(),
+                map: "outono".into(),
+                plant: "milho".into(),
+                ..Default::default()
+            },
+            58,
+        );
+        g.enemies.clear();
+        g.allies.clear();
+        g.time = 12.;
+        g.player.pos = Vec3::new(-3.45, 0., 1.2);
+        g.player.grounded = true;
+        g.player.yaw = 90_f32.to_radians();
+        g.player.pitch = 0.095;
+        activate(&mut g);
+        g.player.stance.blend = 1.;
+        let mut chase = AbilityChase::default();
+        chase.step(&g, 0.35);
+        let radius = chase.view(&g, g.eye()).0.distance(g.eye());
+        assert!(radius > 4.2);
+        // The aim crosses multiple edges on both sides of the lane. There
+        // is room for a full orbit behind the player throughout this arc.
+        // Return over the bench with the barrel pointed up.
+        let pan = (102..=260).map(|i| (i as f32 * 0.5, 0.095));
+        let back = (102..260).rev().map(|i| {
+            let yaw = i as f32 * 0.5;
+            (yaw, (0.095 + (130. - yaw) * 0.013).min(0.56))
+        });
+        for (yaw, pitch) in pan.chain(back) {
+            if pitch > 0.095 {
+                g.player.stance = Default::default();
+                g.player.pop_prepare = 0.65;
+            }
+            g.player.yaw = yaw.to_radians();
+            g.player.pitch = pitch;
+            chase.step(&g, 1. / 60.);
+            let (lens, _) = chase.view(&g, g.eye());
+            let d = lens.distance(g.eye());
+            assert!(chase.body_visible(&g));
+            assert!((d - radius).abs() < 0.001, "yaw {yaw}°, radius {d}");
+            assert!(space::visible_segment(
+                &g.world.obstacles,
+                g.eye(),
+                lens,
+                0.1
+            ));
+        }
+    }
+
+    #[test]
+    fn sentry_sight_stays_centered_when_the_depth_changes() {
+        let mut g = arena("milho");
+        activate(&mut g);
+        g.player.stance.blend = 1.;
+        let mut chase = AbilityChase::default();
+        g.player.pitch = 0.06; // Clear the ground at the far edge.
+        for depth in [3., 21., 4., 38.] {
+            // Priming the Surge on top of Q must keep the centred sight.
+            g.player.pop_prepare = if depth > 20. { 0.65 } else { 0. };
+            assert!(g.sentry_view());
+            g.world.obstacles.clear();
+            g.world.obstacles.push(Obstacle {
+                x: 0.,
+                z: -depth,
+                w: 12.,
+                d: 0.2,
+                h: 4.,
+                base: 0.,
+                shape: 0,
+            });
+            chase.step(&g, 0.3);
+            let (lens, look) = chase.view(&g, g.eye());
+            let contact = g.ability_aim_point();
+            assert!((contact.z + depth).abs() < 0.15, "{depth} m, {contact:?}");
+            for fov in [52., 71., 96.] {
+                let cam = Camera::from(lens, lens + look, Vec3::Y, 16. / 9., fov);
+                let (uv, _) = cam.project(contact);
+                assert!(uv.distance(Vec2::splat(0.5)) < 0.001, "{depth} m, {uv:?}");
+            }
+        }
+    }
+
+    #[test]
     fn exposed_ability_camera_retracts_at_walls_and_returns_after_cancellation() {
         let mut g = arena("milho");
         activate(&mut g);
         let mut chase = AbilityChase::default();
-        chase.step(&g, 0.30);
+        for _ in 0..22 {
+            g.step(1. / 60., &Input::default());
+            chase.step(&g, 1. / 60.);
+        }
         let (open, _) = chase.view(&g, g.eye());
         assert!(chase.body_visible(&g) && open.z > 3.9);
         let original_ray = g.forward();
@@ -488,22 +575,27 @@ mod ability_tests {
             shape: 0,
         };
         for _ in 0..30 {
+            g.step(1. / 60., &Input::default());
             chase.step(&g, 1. / 60.);
         }
         let (low, _) = chase.view(&g, g.eye());
         assert!(low.y < 2.0 && space::visible_segment(&g.world.obstacles, g.eye(), low, 0.10));
         g.world.obstacles.clear();
+        g.step(1. / 60., &Input::default());
         chase.step(&g, 1. / 60.);
         assert!(chase.view(&g, g.eye()).0.distance(low) < 0.45);
         g.step(
             1. / 60.,
             &Input {
-                sprint: true,
+                power: true,
                 ..Default::default()
             },
         );
         assert!(!g.ability_camera());
-        chase.step(&g, 0.26);
+        for _ in 0..16 {
+            g.step(1. / 60., &Input::default());
+            chase.step(&g, 1. / 60.);
+        }
         assert_eq!(chase.view(&g, g.eye()), (g.eye(), original_ray));
     }
 

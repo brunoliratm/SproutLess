@@ -44,13 +44,13 @@ export function finishPlants(code, patch) {
   change(code.slice(start,end), String.raw`
 // A closed, cambered blade with a tapered edge, fine vascular ridges and
 // a waxy upper side. The contour still follows the original growth axis.
-function leaf(m,a,b,width,c,curve=.15,thickness=.17,normal=[0,0,1],material='skin',vein=false,serration=0,smoothFace=false,near=false){
+function leaf(m,a,b,width,c,curve=.15,thickness=.17,normal=[0,0,1],material='skin',vein=false,serration=0,smoothFace=false,near=false,inlay=null){
   const start=V(...a), end=V(...b), axis=end.clone().sub(start), len=axis.length();
   if(len<.001)return;
   const y=axis.clone().normalize(),x=y.clone().cross(V(...normal)).normalize();
   if(x.lengthSq()<.001)x.copy(y).cross(V(1,0,0)).normalize();
   const z=x.clone().cross(y).normalize();
-  const large=len>.22&&width>.065, n=near?54:serration?26:large?20:12, sides=near?32:12;
+  const large=len>.22&&width>.065, n=near?54:serration?26:large?20:12;
   const positions=[],indices=[],uv=[],colors=[];
   const base=color(c), green=base.g>base.r*.85&&base.g>base.b*.86;
   if(m.wind&&large&&green&&!smoothFace){
@@ -62,6 +62,12 @@ function leaf(m,a,b,width,c,curve=.15,thickness=.17,normal=[0,0,1],material='ski
   // A face-bearing leaf has its own split midrib. Leave the blade last
   // in the skin batch so the eyes and mouth are fitted to the blade itself.
   const vascular=!smoothFace&&(vein||green&&large);
+  // The veins share edges with the blade itself, including at the tips.
+  // Sample more densely around the centre on the front of the leaf.
+  const face=vascular&&!near?[1,.866,.66,.44,.28,.072,0,-.072,-.28,-.44,-.66,-.866,-1]:null;
+  const sides=face?face.length+5:near?32:12;
+  const stripe=inlay&&color(inlay);
+  const ink=base.clone().lerp(color(green?'#d5e7a1':'#b86f89'),green?.58:.50);
   const profile=t=>Math.pow(Math.sin(PI*t),.8)*(.84+.35*(1-t));
   const silhouette=t=>profile(t)*(1-serration*.5*(1+Math.cos(t*PI*18)))+.006;
   function surface(t,lateral,up){
@@ -77,11 +83,16 @@ function leaf(m,a,b,width,c,curve=.15,thickness=.17,normal=[0,0,1],material='ski
   for(let i=0;i<=n;i++){
     const t=i/n;
     for(let j=0;j<sides;j++){
-      const u=j/sides*2*PI, column=Math.cos(u),up=Math.sin(u)>0?1:-1;
-      // Concentrate samples around the raised midrib. On the close leaves
-      // veins are part of the blade, so the tips cannot float or flicker.
+      const u=face?(j-face.length+1)*PI/6+PI:j/sides*2*PI;
+      const column=face?.[j]??Math.cos(u),up=face?(j<face.length?1:-1):Math.sin(u)>0?1:-1;
       const lateral=near?column*Math.abs(column)**.72:column;
-      positions.push(...surface(t,lateral,up).toArray());uv.push(j/sides,t);
+      const v=Math.abs(lateral),fan=Math.sin(PI*t);
+      const midrib=face&&up>0&&v<.001?fan**.44:0;
+      const branches=face&&large&&up>0?
+        Math.pow(.5+.5*Math.cos(PI*9.5*(t-.18*v-.24)),6)*fan*v*(1-v):0;
+      const band=stripe&&up>0?THREE.MathUtils.smoothstep(.65-t,0,.09)*(1-THREE.MathUtils.smoothstep(v,.075,.33)):0;
+      const point=surface(t,lateral,up).addScaledVector(z,width*(.023*midrib+.024*branches+.037*band*fan));
+      positions.push(...point.toArray());uv.push(j/sides,t);
       // Keep the rim a little warmer and the underside deeper. A brighter
       // band along the raised midrib stays in contact during flutter.
       const edge=Math.pow(Math.abs(lateral),7);
@@ -91,8 +102,9 @@ function leaf(m,a,b,width,c,curve=.15,thickness=.17,normal=[0,0,1],material='ski
       const pigment=vascular&&up>0?.047*Math.sin(t*PI*5-Math.abs(lateral)*1.7)*Math.abs(lateral):0;
       const tint=base.clone().lerp(light,top+.22*t+edge*.23+mid*.14+side+pigment)
         .lerp(shade,(up<0?.36:.065)+.26*(1-t)**2);
+      if(band)tint.lerp(stripe,band*.93);
+      if(face)tint.lerp(ink,.63*midrib+1.43*branches);
       if(near){
-        const v=Math.abs(lateral),fan=Math.sin(PI*t);
         const midrib=Math.exp(-((v/.053)**2))*fan**.42;
         const branches=Math.pow(.5+.5*Math.cos(PI*12*(t-.17*v)),9)*fan*v*(1-v);
         tint.lerp(light,.79*midrib+.86*branches+.22*edge)
@@ -118,50 +130,6 @@ function leaf(m,a,b,width,c,curve=.15,thickness=.17,normal=[0,0,1],material='ski
   g.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));
   g.setIndex(indices);g.computeVertexNormals();g.userData.surface=1;
   m.add(g,'#ffffff',V(0,0,0),V(1,1,1),quat(),material);g.dispose();
-  if(vascular&&!near){
-    // Sample the actual triangulated face, including the serrations. This
-    // keeps the vascular ridges continuous over a bent or curled leaf.
-    function at(t,lateral){
-      const r=THREE.MathUtils.clamp(t*n,0,n-.00001),i=Math.floor(r),f=r-i;
-      const theta=Math.acos(THREE.MathUtils.clamp(lateral,-.999,.999))*sides/(2*PI);
-      const j=Math.floor(theta),v=theta-j;
-      const point=(row,col)=>V(...positions.slice((row*sides+col)*3,(row*sides+col)*3+3));
-      const a=point(i,j),b=point(i,j+1),c=point(i+1,j),d=point(i+1,j+1);
-      return f+v<=1 ? a.multiplyScalar(1-f-v).addScaledVector(c,f).addScaledVector(b,v) :
-        d.multiplyScalar(f+v-1).addScaledVector(b,1-f).addScaledVector(c,1-v);
-    }
-    const luminance=.2126*base.r+.7152*base.g+.0722*base.b;
-    const ink=base.clone().lerp(color(green?(luminance>.39?'#497d3d':'#d5e7a1'):
-      luminance>.46?'#b86f89':'#ffd5d0'),green?.58:.50);
-    // A narrow colored ridge has a broad central highlight and darker
-    // shoulders. Its geometry follows the same mesh under each pivot.
-    function ridge(from,to,spread,half,segments){
-      const coords=[],tex=[],rgb=[],faces=[];
-      for(let i=0;i<=segments;i++){
-        const q=i/segments,t=THREE.MathUtils.lerp(from,to,q),lateral=spread*q**1.22;
-        const taper=.18+.82*(1-q)**.55;
-        for(const across of [-1,0,1]){
-          const p=at(t,lateral+across*half*taper);
-          p.addScaledVector(z,Math.max(.0016,width*(across===0?.024:.009))*taper+.0010);
-          coords.push(...p.toArray());tex.push((across+1)/2,q);
-          const paint=ink.clone().lerp(across===0?light:shade,across===0?.13:.20);
-          rgb.push(...paint.toArray());
-        }
-        if(i<segments){const k=i*3;faces.push(k,k+1,k+3,k+1,k+4,k+3,k+1,k+2,k+4,k+2,k+5,k+4);}
-      }
-      const rib=new THREE.BufferGeometry();
-      rib.setAttribute('position',new THREE.Float32BufferAttribute(coords,3));
-      rib.setAttribute('color',new THREE.Float32BufferAttribute(rgb,3));
-      rib.setAttribute('uv',new THREE.Float32BufferAttribute(tex,2));
-      rib.setIndex(faces);rib.computeVertexNormals();rib.userData.surface=1;
-      m.add(rib,'#ffffff',V(0,0,0),V(1,1,1),quat(),'skin');rib.dispose();
-    }
-    ridge(.055,.96,0,large?.067:.058,n);
-    if(large)for(const root of [.24,.45,.66])for(const sign of [-1,1]){
-      const reach=.19*(1.21-root*.49);
-      ridge(root,root+reach,sign*.79,.032,7);
-    }
-  }
 }
 `);
   // The leaf constructor now draws its own secondary veins from the same

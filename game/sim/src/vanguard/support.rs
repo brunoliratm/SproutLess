@@ -118,16 +118,11 @@ impl Game {
     }
 
     /// A rocker can reposition for a recovery while the first rhythm is
-    /// still running, even though its initial ability is on cooldown. F's
-    /// independent shield goal is unchanged.
+    /// still running, even though its initial ability is on cooldown.
     pub(crate) fn vanguard_rhythm_aid(&self, a: Target) -> Option<(bool, f32)> {
         let z = self.bot(a);
         let heal = z.ability <= 1. || self.vanguard.rhythms.iter().any(|r| r.owner == z.id);
-        let shield = if z.charge >= 100. || z.surge.charge >= 100. {
-            31.
-        } else {
-            0.
-        };
+        let shield = if z.surge.charge >= 100. { 10. } else { 0. };
         (heal || shield > 0.).then_some((heal, shield))
     }
 

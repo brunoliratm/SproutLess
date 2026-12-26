@@ -264,14 +264,7 @@ impl Props {
         std::mem::swap(&mut self.muzzles, &mut self.previous_muzzles);
         self.muzzles.clear();
         self.paired_muzzles.clear();
-        self.sentry_muzzles.clear();
         self.keg_rotations.clear();
-    }
-
-    pub fn set_sentry_muzzles(&mut self, id: u64, pair: [Vec3; 2]) {
-        if pair.iter().all(|p| p.is_finite()) {
-            self.sentry_muzzles.insert(id, pair);
-        }
     }
 
     pub fn set_barrels(&mut self, id: u64, pair: [Vec3; 2]) {
@@ -744,6 +737,73 @@ impl DrawList {
         }
     }
 
+    // Short secondary rounds share the primary shot's contact and lens fade.
+    // The wood, shell and thorn each keep a different outline in flight.
+    fn surge_fragment(&mut self, e: &Effect, origin: Vec3, end: Vec3, f: f32, reduced: bool) {
+        let (length, tint) = match e.style.as_str() {
+            "crown_thorn" => (0.72, color("#fff4a2")),
+            "shell_return" => (0.54, color("#ffe0a5")),
+            _ => (0.43, color("#ffcb73")),
+        };
+        let age = (1. - f) * e.ttl;
+        if let Some(pulse) = Pulse::new(origin, end, age, length, reduced) {
+            let first = self.0.len();
+            let axis = (end - origin).normalize_or(Vec3::Z);
+            let frame = Quat::from_rotation_arc(Vec3::Y, axis);
+            let size = pulse.tip.distance(pulse.tail).min(0.32);
+            let at = pulse.tip - axis * (size * 0.5);
+            let alpha = pulse.opacity * 0.98;
+            self.shot_line(pulse.tail, at, 0.021, e.color, alpha * 0.68);
+            match e.style.as_str() {
+                "crown_thorn" => {
+                    self.add(CONE, at, v(0.045, size, 0.045), e.color, frame, alpha);
+                    self.add(
+                        CHIP,
+                        at - axis * size * 0.42,
+                        v(0.046, size * 0.23, 0.034),
+                        color("#99d943"),
+                        frame,
+                        alpha,
+                    );
+                }
+                "shell_return" => {
+                    self.add(
+                        CHIP,
+                        at,
+                        v(0.073, size * 0.50, 0.065),
+                        e.color,
+                        frame,
+                        alpha,
+                    );
+                    self.add(
+                        LIGHT,
+                        at + axis * size * 0.24,
+                        v(0.051, size * 0.21, 0.047),
+                        tint,
+                        frame,
+                        alpha,
+                    );
+                }
+                _ => {
+                    let twist = if reduced { 0. } else { e.phase + age * 31. };
+                    self.add(
+                        CHIP,
+                        at,
+                        v(0.066, size * 0.49, 0.033),
+                        color("#c26a32"),
+                        frame * Quat::from_rotation_y(twist),
+                        alpha,
+                    );
+                    self.shot_line(at, pulse.tip, 0.027, tint, alpha);
+                }
+            }
+            self.mark_emitters(first, external_shot(e));
+        }
+        if !e.missed {
+            self.fade(GLOW, end, Vec3::splat(0.085 * f), tint, f * 0.45);
+        }
+    }
+
     pub(super) fn weapon_effect(
         &mut self,
         game: &Game,
@@ -782,6 +842,8 @@ impl DrawList {
                     turning_keg(e.keg_rotation, end - e.a, u, reduced),
                     keg_size(e.keg_rotation, 0.215, u),
                     game.scene_time(),
+                    reduced,
+                    None,
                 );
             }
             let tail = e.a.lerp(end, (u - 0.13).max(0.));
@@ -814,7 +876,9 @@ impl DrawList {
         let ray = end - origin;
         let axis = ray.normalize_or(Vec3::Z);
         if external {
-            self.muzzle_release(game, e, muzzle.unwrap_or(e.a), end, f);
+            if e.style != "crown_thorn" {
+                self.muzzle_release(game, e, muzzle.unwrap_or(e.a), end, f);
+            }
             // A target overlapping the model can be struck before the
             // visual barrel tip. Show its actual contact and the muzzle
             // flash, without a misleading beam travelling backwards.
@@ -826,6 +890,10 @@ impl DrawList {
             }
         }
         match e.style.as_str() {
+            "crown_thorn" | "shell_return" | "keg_splinter" => {
+                self.surge_fragment(e, origin, end, f, reduced);
+                return;
+            }
             "windblade" => {
                 self.windblade(game, e, origin, end, f, reduced);
                 return;
@@ -1017,7 +1085,46 @@ impl DrawList {
         }
     }
 
-    pub(super) fn barrel(&mut self, p: Vec3, q: Quat, size: f32, time: f32) {
+    pub(super) fn burning_fuse(
+        &mut self,
+        tip: Vec3,
+        size: f32,
+        time: f32,
+        reduced: bool,
+        field: Option<&Field>,
+    ) {
+        let heat = field.map_or(0., |f| {
+            (1. - f.life / f.max.clamp(0.01, 0.8)).clamp(0., 1.)
+        });
+        let tint = field.map_or_else(|| color("#ff9327"), powers::edge);
+        let hot = color("#fff6a3");
+        let radius = size * (0.78 + heat * 0.65);
+        self.fade(GLOW, tip, Vec3::splat(radius), tint, 0.66 + heat * 0.24);
+        self.fade(LIGHT, tip, Vec3::splat(radius * 0.26), hot, 0.98);
+        if reduced {
+            return;
+        }
+        // Embers rise from the moving wick. Their short arcs stay local to
+        // the charge even while it tumbles or sticks to a wall.
+        for i in 0..3 {
+            let cycle = time * 3.2 + i as f32 / 3.;
+            let age = cycle.fract();
+            let a = i as f32 * 2.4 + cycle.floor() * 1.7;
+            let step = v(a.cos(), 1.8 - 0.82 * age, a.sin()) * radius;
+            let end = tip + step * age;
+            self.line(end - step * 0.21, end, radius * 0.069, hot, 1. - age);
+        }
+    }
+
+    pub(super) fn barrel(
+        &mut self,
+        p: Vec3,
+        q: Quat,
+        size: f32,
+        time: f32,
+        reduced: bool,
+        field: Option<&Field>,
+    ) {
         let scale = size / 0.118;
         let stretch = ((size - 0.118) / 0.097).clamp(0., 1.);
         let dimensions = v(scale, scale * (1. - 0.14 * stretch), scale);
@@ -1025,18 +1132,11 @@ impl DrawList {
             self.add(part, p, dimensions, Vec3::ONE, q, 1.);
         }
         let fuse = p + q * (dimensions * v(0.051, 0.174, -0.060));
-        self.fade(
-            GLOW,
-            fuse,
-            Vec3::splat(size * 0.42),
-            color("#ffac32"),
-            0.52 + 0.15 * (time * 20.).sin(),
-        );
+        self.burning_fuse(fuse, size, time, reduced, field);
     }
 
     pub(super) fn keg(
         &mut self,
-        _game: &Game,
         field: &Field,
         time: f32,
         reduced: bool,
@@ -1044,11 +1144,11 @@ impl DrawList {
     ) {
         if let Some(flight) = flight {
             if let Some((p, q, size)) = flight.pose(field, reduced) {
-                self.barrel(p, q, size, time);
+                self.barrel(p, q, size, time, reduced, Some(field));
             }
         } else if field.thrown.is_none() {
             // Primary barrels stay on the actual contact, including a roof.
-            self.barrel(field.pos, Quat::IDENTITY, 0.215, time);
+            self.barrel(field.pos, Quat::IDENTITY, 0.215, time, reduced, Some(field));
         }
     }
 }
@@ -1077,6 +1177,47 @@ mod tests {
             b: Vec3::Y + Vec3::Z * 4.,
             color: "#ff946a".into(),
             ..Default::default()
+        }
+    }
+
+    #[test]
+    fn surge_fragments_leave_the_correct_source_and_never_span_the_ray() {
+        let game = arena();
+        let mut props = Props::new();
+        let muzzle = v(0.13, 1.22, 0.12);
+        props.set_muzzle(27, muzzle);
+        for (style, actor, mesh) in [
+            ("crown_thorn", Some(0), CONE),
+            ("crown_thorn", Some(27), CONE),
+            ("shell_return", None, CHIP),
+            ("keg_splinter", None, CHIP),
+        ] {
+            let event = Event {
+                style: style.into(),
+                actor,
+                missed: true,
+                ..beam(0)
+            };
+            props.event(&game, &event, muzzle);
+            let effect = props.effects.last().unwrap();
+            let origin = if actor.is_some() { muzzle } else { event.a };
+            assert!(effect.weapon && effect.a == origin);
+            for reduced_motion in [false, true] {
+                let view = EffectView {
+                    first_person: actor == Some(0),
+                    reduced_motion,
+                    ..Default::default()
+                };
+                let mut draw = DrawList(Vec::new());
+                draw.weapon_effect(&game, effect, 1., view, None);
+                assert!(draw.0.iter().any(|p| p.mesh == mesh));
+                for p in &draw.0 {
+                    assert_ne!(p.mesh, GLOW);
+                    assert!(p.transform.y_axis.length() < 0.75);
+                    let anchor = if reduced_motion { event.b } else { origin };
+                    assert!(p.transform.w_axis.truncate().distance(anchor) < 0.81);
+                }
+            }
         }
     }
 
@@ -2078,8 +2219,37 @@ mod tests {
     }
 
     #[test]
+    fn charges_warn_at_the_fuse_in_both_motion_modes() {
+        let mut g = arena();
+        let i = g.add_enemy("bomba", Vec3::ZERO);
+        g.enemies[i].id = 27;
+        g.enemies[i].wind = 0.32;
+        for kind in ["keg", "mine", "warning", "shard"] {
+            g.fields = vec![Field {
+                kind: kind.into(),
+                owner: 27,
+                pos: Vec3::ZERO,
+                thrown: (kind == "shard").then_some(Vec3::Y),
+                keg_apex: Some(0.58),
+                r: 4.2,
+                life: 0.15,
+                max: 0.84,
+                color: "#ff4b3c".into(),
+                ..Default::default()
+            }];
+            for reduced in [false, true] {
+                let mut list = DrawList(Vec::new());
+                list.fields(&g, 1., reduced, &HashMap::new());
+                list.power_fields(&g, 1., reduced, &HashMap::new());
+                assert!(list.0.iter().all(|i| !matches!(i.mesh, RING | DISC | PLUS)), "{kind}");
+                assert!(list.0.iter().any(|i| i.mesh == GLOW), "{kind}");
+                assert_eq!(list.0.iter().any(|i| i.mesh == LINE), !reduced, "{kind}");
+            }
+        }
+    }
+
+    #[test]
     fn stuck_barrel_stays_on_its_original_contact_until_the_fuse_runs_out() {
-        let game = arena();
         let mut field = Field {
             kind: "keg".into(),
             pos: Vec3::new(1., 1.5, 2.),
@@ -2088,11 +2258,11 @@ mod tests {
             ..Default::default()
         };
         let mut list = DrawList(Vec::new());
-        list.keg(&game, &field, 0., false, None);
+        list.keg(&field, 0., false, None);
         let center = list.0[0].transform.transform_point3(Vec3::ZERO);
         field.life = 0.1;
         list.0.clear();
-        list.keg(&game, &field, 0.4, false, None);
+        list.keg(&field, 0.4, false, None);
         assert_eq!(center, field.pos);
         assert_eq!(center, list.0[0].transform.transform_point3(Vec3::ZERO));
     }

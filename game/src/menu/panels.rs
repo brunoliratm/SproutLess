@@ -66,32 +66,31 @@ impl Menu {
         self.panel(p, "Como jogar");
         let k = &profile.settings;
         let movement = (0..4).map(|i| k.key(i)).collect::<Vec<_>>().join("  ");
-        let targets = format!("{}  /  {}", k.key(10), k.key(11));
+        let targets = format!("{}  /  {}", k.key(9), k.key(10));
         let keys = [
             ("Movimento", movement.as_str()),
             ("Olhar ao redor", "Mouse"),
             ("Atirar", "Botão esquerdo"),
-            ("Mirar", "Botão direito"),
+            ("Mirar ou se defender", "Botão direito"),
             ("Correr", k.key(5)),
             ("Pular", k.key(4)),
             ("Recarregar", k.key(6)),
             ("Poder do personagem", k.key(7)),
             ("Impulso", k.key(8)),
-            ("Apoio do personagem", k.key(9)),
-            ("Surto", k.key(14)),
+            ("Surto", k.key(crate::controls::Ability::Surge.key())),
             #[cfg(not(target_arch = "wasm32"))]
             ("Alvo e movimento no treino", &targets),
             ("Trocar semente, plantar ou reparar", &targets),
             ("Pausar", "Esc  /  P"),
         ];
         for (i, (name, key)) in keys.iter().enumerate() {
-            let y = 194. + i as f32 * 37.;
+            let y = 194. + i as f32 * 40.;
             p.body(name, 68., y, 19., CREAM);
             p.right(key, 553., y, 21., GOLD);
             p.block(r(65., y + 20., 490., 1.), PALE.a(0.17));
         }
         for (i, (symbol, head, caption, accent)) in [
-            ("target", "Na mira", "Segure o botão direito e pare de andar para acertar à distância. Uma rajada longa abre a mira.", LIME),
+            ("target", "Na mira", "Segure o botão direito para mirar. Menta cura, Dina se recolhe e Iara e Bóris erguem escudos.", LIME),
             ("sprout", "Use a cobertura", "Entre nas construções para escapar do fogo cruzado. Correr e atirar fazem barulho e podem atrair a horda.", LIME),
             ("bolt", "Antecipe a habilidade", "Toque para usar ou segure a tecla para ver o efeito. Solte para confirmar. O botão direito cancela sem gastar.", LIME),
             ("bolt", "Surto", if cfg!(target_arch = "wasm32") { "Carregue com dano, apoio e objetivos. Ative aos 100%." } else { "Carregue com dano, apoio e objetivos. Ative aos 100%. No treino, a carga retorna ao fim do efeito." }, rgb(0xd9abff)),
@@ -129,11 +128,12 @@ impl Menu {
             ("Imagem", "monitor"),
             ("Mira e som", "target"),
             ("Controles", "key"),
+            ("Sobre", "sprout"),
         ]
         .iter()
         .enumerate()
         {
-            let d = r(55., 197. + i as f32 * 69., 303., 55.);
+            let d = r(55., 194. + i as f32 * 57., 303., 52.);
             let t = self.hit(d, Act::Option(i));
             let active = i == self.option;
             if active {
@@ -153,7 +153,8 @@ impl Menu {
         let selector = r(55., 470., 303., 56.);
         let focus = self.hit(selector, Act::Change(Change::Language));
         let ink = if focus > 0.1 { GOLD } else { CREAM };
-        p.body("Idioma", 68., 444., 18., PALE);
+        p.icon("translate", 92., 449., 26., LIME);
+        p.body("Idioma", 119., 449., 19., PALE);
         p.slant(selector, 4., PALE.a(0.08 + 0.09 * focus));
         p.icon("left", 82., selector.cy(), 22., LIME);
         p.center(s.language.name(), selector.cx(), selector.cy(), 22., ink);
@@ -165,11 +166,33 @@ impl Menu {
             Act::Restore,
         );
         p.block(r(385., 192., 2., 480.), PALE.a(0.18));
+        if self.option == 3 {
+            p.sprite("title", r(576., 194., 450., 238.), WHITE);
+            let version = format!("{} {}", p.language.text("Versão"), env!("CARGO_PKG_VERSION"));
+            p.mid(&version, 801., 450., 21., PALE);
+            self.button(
+                p,
+                r(588., 497., 426., 60.),
+                "Site oficial",
+                Act::OpenLink("https://brunoliratm.github.io/SproutLess/"),
+                "",
+                LIME,
+            );
+            self.button(
+                p,
+                r(588., 579., 426., 60.),
+                "Repositório no GitHub",
+                Act::OpenLink("https://github.com/brunoliratm/SproutLess"),
+                "",
+                GOLD,
+            );
+            return;
+        }
         use Change::*;
         if self.option == 2 {
             for (i, (name, _)) in KEYS.iter().enumerate() {
-                let x = 426. + (i / 8) as f32 * 409.;
-                let y = 207. + (i % 8) as f32 * 51.;
+                let x = 426. + (i / 7) as f32 * 409.;
+                let y = 207. + (i % 7) as f32 * 59.;
                 let t = self.hit(r(x - 4., y - 20., 376., 46.), Act::Bind(i));
                 let active = self.bind == Some(i);
                 let c = if active {

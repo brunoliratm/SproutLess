@@ -20,22 +20,91 @@ fn sphere_contact(from: Vec3, dir: Vec3, center: Vec3, radius: f32, limit: f32) 
 }
 
 impl Game {
-    pub(super) fn leaf_width(&self, pose: Pose) -> f32 {
-        let forward = direction(pose.yaw, 0.);
+    pub(crate) fn control_shield(&mut self, input: &Input) {
+        if !matches!(self.hero.id.as_str(), "vitoria" | "ferreiro") {
+            return;
+        }
+        let p = &self.player;
+        let raised = input.aim
+            && !input.fire
+            && !input.power
+            && !input.cancel_fire
+            && p.hp > 0.
+            && p.down <= 0.
+            && !p.swing.active()
+            && p.dash <= 0.
+            && !self.vanguard_locked(0)
+            && !self.sheltered(p.pos, true);
+        self.set_shield(Target::Player, raised);
+    }
+
+    pub(crate) fn set_shield(&mut self, actor: Target, raised: bool) {
+        let (owner, friendly, pose) = self.artifact_actor(actor);
+        if let Some(leaf) = self
+            .artifacts
+            .shields
+            .iter_mut()
+            .find(|l| l.owner == owner && l.friendly == friendly)
+        {
+            if leaf.raised == raised || leaf.lock > 0. || leaf.hp <= 0. {
+                return;
+            }
+            leaf.raised = raised;
+            leaf.age = 0.;
+            leaf.hit = 0.;
+            if !raised {
+                return;
+            }
+        } else {
+            if !raised || self.artifacts.shields.len() >= MAX_ACTORS {
+                return;
+            }
+            let forge = self.artifact_kind(actor) == "ferreiro";
+            let id = self.id();
+            let width = self.shield_width(pose, forge);
+            self.artifacts.shields.push(Leaf {
+                id,
+                owner,
+                friendly,
+                pose,
+                hp: if forge { FORGE_HP } else { LEAF_HP },
+                raised,
+                forge,
+                age: 0.,
+                projection: 0.,
+                lock: 0.,
+                hit: 0.,
+                width,
+            });
+        }
+        self.world_sound(
+            pose.pos,
+            if self.artifact_kind(actor) == "ferreiro" {
+                "shield"
+            } else {
+                "leaf"
+            },
+            0.65,
+        );
+    }
+
+    fn shield_width(&self, pose: Pose, forge: bool) -> f32 {
         let side = direction(pose.yaw + PI * 0.5, 0.);
-        let center = pose.pos + forward * 0.86 + Vec3::Y * 1.03;
-        let from = pose.pos + Vec3::Y * 1.03;
-        for width in [LEAF_WIDTH, 0.82, 0.56, 0.30] {
+        let (from, center) = Leaf::origin(pose, forge);
+        let max_width = if forge { FORGE_WIDTH } else { LEAF_WIDTH };
+        let top = if forge { FORGE_HEIGHT - 0.10 } else { 0.80 };
+        let corner = top * 0.75;
+        for width in [max_width, 0.82, 0.56, 0.30] {
             if [
                 Vec3::ZERO,
-                Vec3::Y * 0.80,
-                Vec3::NEG_Y * 0.80,
+                Vec3::Y * top,
+                Vec3::NEG_Y * top,
                 side * width,
                 -side * width,
-                side * width * 0.65 + Vec3::Y * 0.60,
-                -side * width * 0.65 + Vec3::Y * 0.60,
-                side * width * 0.65 - Vec3::Y * 0.60,
-                -side * width * 0.65 - Vec3::Y * 0.60,
+                side * width * 0.65 + Vec3::Y * corner,
+                -side * width * 0.65 + Vec3::Y * corner,
+                side * width * 0.65 - Vec3::Y * corner,
+                -side * width * 0.65 - Vec3::Y * corner,
             ]
             .into_iter()
             .all(|offset| visible_segment(&self.world.obstacles, from, center + offset, 0.03))
@@ -47,12 +116,15 @@ impl Game {
     }
 
     pub fn live_leaf(&self, leaf: &Leaf) -> Option<Leaf> {
+        if !leaf.raised {
+            return None;
+        }
         let actor = self.source_actor(leaf.owner, leaf.friendly)?;
-        if !self.target_alive(actor) || leaf.hp <= 0. || leaf.life <= 0. {
+        if !self.target_alive(actor) || leaf.hp <= 0. {
             return None;
         }
         let (_, _, pose) = self.artifact_actor(actor);
-        let width = self.leaf_width(pose);
+        let width = self.shield_width(pose, leaf.forge);
         (width > 0.).then(|| Leaf {
             pose,
             width,
@@ -67,7 +139,7 @@ impl Game {
         let center = leaf.center();
         let normal = direction(leaf.pose.yaw, 0.);
         let denom = normal.dot(dir);
-        if denom.abs() < 0.00001 {
+        if denom >= -0.00001 {
             return f32::INFINITY;
         }
         let crossing = normal.dot(center - from) / denom;
@@ -76,12 +148,37 @@ impl Game {
         }
         let at = from + dir * crossing - center;
         let x = at.dot(leaf.side()) / (leaf.width + radius);
-        let y = at.y / (LEAF_HEIGHT + radius);
+        let y = at.y / (leaf.half_height() + radius);
         if x * x + y * y <= 1. {
             crossing
         } else {
             f32::INFINITY
         }
+    }
+
+    /// Unlike the weapon contact budget, cover is determined along each
+    /// target's own segment. A wide swing can still reach an exposed flank.
+    pub(crate) fn shield_crossing(
+        &self,
+        from: Vec3,
+        to: Vec3,
+        friendly: bool,
+    ) -> Option<ArtifactContact> {
+        let delta = to - from;
+        let reach = delta.length();
+        let dir = delta.normalize_or_zero();
+        self.artifacts
+            .shields
+            .iter()
+            .filter(|l| l.raised && l.friendly != friendly)
+            .filter_map(|l| {
+                let range = self.leaf_distance(l, from, dir, reach, 0.);
+                range
+                    .is_finite()
+                    .then_some((range, ArtifactContact::Leaf(l.id)))
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|(_, contact)| contact)
     }
 
     pub(crate) fn artifact_contact(
@@ -118,6 +215,9 @@ impl Game {
             }
         }
         for leaf in &self.artifacts.shields {
+            if !leaf.raised || leaf.friendly == friendly {
+                continue;
+            }
             consider(
                 self.leaf_distance(leaf, from, dir, limit, radius),
                 ArtifactContact::Leaf(leaf.id),
@@ -172,6 +272,9 @@ impl Game {
             if leaf.friendly != friendly {
                 if let Some(leaf) = self.live_leaf(leaf) {
                     let center = leaf.center();
+                    if (from - center).dot(direction(leaf.pose.yaw, 0.)) < 0. {
+                        continue;
+                    }
                     let side = leaf.side();
                     let lateral = (from - center)
                         .dot(side)
@@ -230,17 +333,24 @@ impl Game {
                     .artifacts
                     .shields
                     .iter()
-                    .position(|l| l.id == id && l.hp > 0. && l.life > 0.)
+                    .position(|l| l.id == id && l.raised && l.hp > 0.)
                 {
                     let Some(current) = self.live_leaf(&self.artifacts.shields[i]) else {
                         return;
                     };
                     let leaf = &mut self.artifacts.shields[i];
-                    if leaf.friendly != friendly {
-                        leaf.hp = (leaf.hp - amount).max(0.);
+                    if leaf.friendly == friendly {
+                        return;
                     }
+                    leaf.hp = (leaf.hp - amount).max(0.);
                     leaf.hit = 1.;
                     let destroyed = leaf.hp <= 0.;
+                    if destroyed {
+                        leaf.raised = false;
+                        leaf.age = 0.;
+                        leaf.projection = 0.;
+                        leaf.lock = SHIELD_LOCK;
+                    }
                     let pos = current.center();
                     let normal = direction(current.pose.yaw, 0.);
                     let outward = if (from - pos).dot(normal) >= 0. {
@@ -251,12 +361,9 @@ impl Game {
                     self.burst(
                         pos + outward * 0.06,
                         if destroyed { 18 } else { 4 },
-                        "#c7e98a",
+                        if current.forge { "#ffad42" } else { "#c7e98a" },
                     );
                     self.world_sound(pos, if destroyed { "snap" } else { "shield" }, 0.72);
-                    if destroyed {
-                        self.artifacts.shields.retain(|l| l.id != id);
-                    }
                 }
             }
         }
@@ -299,12 +406,17 @@ impl Game {
             if leaf.friendly != friendly {
                 if let Some(leaf) = self.live_leaf(leaf) {
                     let delta = center - leaf.center();
-                    let local =
-                        Vec2::new(delta.dot(leaf.side()) / leaf.width, delta.y / LEAF_HEIGHT);
+                    if delta.dot(direction(leaf.pose.yaw, 0.)) < -0.001 {
+                        continue;
+                    }
+                    let local = Vec2::new(
+                        delta.dot(leaf.side()) / leaf.width,
+                        delta.y / leaf.half_height(),
+                    );
                     let local = local / local.length().max(1.);
                     let closest = leaf.center()
                         + leaf.side() * (local.x * leaf.width)
-                        + Vec3::Y * (local.y * LEAF_HEIGHT);
+                        + Vec3::Y * (local.y * leaf.half_height());
                     add(ArtifactContact::Leaf(leaf.id), closest);
                 }
             }
@@ -314,54 +426,15 @@ impl Game {
         }
     }
 
-    pub(super) fn lower_leaf(&mut self, actor: Target) {
-        let (owner, friendly, pose) = self.artifact_actor(actor);
-        let Some(i) = self
-            .artifacts
-            .shields
-            .iter()
-            .position(|l| l.owner == owner && l.friendly == friendly && l.hp > 0.)
-        else {
-            return;
-        };
-        self.artifacts.shields.remove(i);
-        let forward = direction(pose.yaw, 0.);
-        let side = direction(pose.yaw + PI * 0.5, 0.);
-        for friend in self.team_targets(friendly) {
-            if !self.target_alive(friend) {
-                continue;
-            }
-            let offset = flat(self.target_pos(friend) - pose.pos);
-            if offset.dot(forward) <= 0.15
-                && offset.dot(forward) >= -3.2
-                && offset.dot(side).abs() < 1.55
-                && visible_segment(
-                    &self.world.obstacles,
-                    pose.pos + Vec3::Y * 1.0,
-                    self.target_body(friend),
-                    0.025,
-                )
-            {
-                self.shield_target(actor, friend, 24., 2.6);
-                self.burst(self.target_body(friend), 5, "#c7e98a");
-            }
-        }
-        self.world_sound(pose.pos, "leaf", 0.7);
-    }
-
     /// Place Iara on the wounded ally's incoming firing lane. A visible
     /// hostile sighting and traversable floor are required to produce a goal.
     pub(crate) fn artifact_guard_goal(&self, actor: Target) -> Option<Vec3> {
-        if actor == Target::Player || self.artifact_kind(actor) != "vitoria" {
+        if actor == Target::Player || !matches!(self.artifact_kind(actor), "vitoria" | "ferreiro") {
             return None;
         }
         let z = self.bot(actor);
-        self.artifacts.shields.iter().find(|leaf| {
-            leaf.owner == z.id
-                && leaf.friendly == z.ally
-                && leaf.hp > 25.
-                && leaf.life > LEAF_LIFE - 4.2
-        })?;
+        self.hand_shield(z.id, z.ally)
+            .filter(|l| l.raised && l.hp > 25.)?;
         let threat = self
             .team_targets(!z.ally)
             .into_iter()
@@ -402,11 +475,14 @@ impl Game {
                 let pos = self.surface(raw);
                 if dist(pos, hostile) > 2.5
                     && self.world.can_stand_height(pos, z.d.radius, z.d.height)
-                    && self.leaf_width(Pose {
-                        pos,
-                        yaw: toward.x.atan2(-toward.z),
-                        ..Default::default()
-                    }) >= 0.56
+                    && self.shield_width(
+                        Pose {
+                            pos,
+                            yaw: toward.x.atan2(-toward.z),
+                            ..Default::default()
+                        },
+                        z.kind == "ferreiro",
+                    ) >= 0.56
                 {
                     Some((max - hp, pos))
                 } else {
@@ -422,39 +498,65 @@ impl Game {
             return false;
         }
         let z = self.bot(actor);
-        if self.artifact_guard_goal(actor).is_some() {
-            return true;
-        }
-        self.artifacts.shields.iter().any(|l| {
-            l.owner == z.id
-                && l.friendly == z.ally
-                && l.hp > 0.
-                && l.life > LEAF_LIFE - 2.2
-                && l.width > 0.
-                && (l.life > LEAF_LIFE - 0.5
-                    || !self
-                        .team_targets(!z.ally)
-                        .into_iter()
-                        .any(|t| self.target_alive(t) && self.sees(z, t, z.d.range)))
-        })
+        self.hand_shield(z.id, z.ally)
+            .is_some_and(|l| l.raised && l.width > 0.)
     }
 
     pub(super) fn update_shields(&mut self, dt: f32) {
-        let mut leaves = std::mem::take(&mut self.artifacts.shields);
-        for leaf in &mut leaves {
-            leaf.life = (leaf.life - dt).max(0.);
-            leaf.hit = (leaf.hit - dt * 4.).max(0.);
-            if let Some(actor) = self
-                .source_actor(leaf.owner, leaf.friendly)
-                .filter(|&a| self.target_alive(a))
+        for actor in (0..self.allies.len())
+            .map(Target::Ally)
+            .chain((0..self.enemies.len()).map(Target::Enemy))
+        {
+            let z = self.bot(actor);
+            if z.hero.is_none()
+                || !matches!(z.kind.as_str(), "vitoria" | "ferreiro")
+                || self.is_human_id(z.id)
             {
-                leaf.pose = self.artifact_actor(actor).2;
-                leaf.width = self.leaf_width(leaf.pose);
-            } else {
-                leaf.life = 0.;
+                continue;
             }
+            let ready = z.hp > 0.
+                && z.wind <= 0.
+                && z.attack <= 0.
+                && z.frozen <= 0.
+                && z.special <= 0.
+                && !self.vanguard_locked(z.id)
+                && !self.sheltered(z.pos, z.ally);
+            let raised = ready
+                && self
+                    .team_targets(!z.ally)
+                    .into_iter()
+                    .filter(|&t| self.exposed_target(t) && self.sees(z, t, 16.))
+                    .map(|t| dist(z.pos, self.target_pos(t)))
+                    .min_by(f32::total_cmp)
+                    .is_some_and(|gap| gap > z.d.range);
+            self.set_shield(actor, raised);
         }
-        leaves.retain(|l| l.hp > 0. && l.life > 0.);
+        let mut leaves = std::mem::take(&mut self.artifacts.shields);
+        leaves.retain_mut(|leaf| {
+            let Some(actor) = self.source_actor(leaf.owner, leaf.friendly) else {
+                return false;
+            };
+            let hero = self.artifact_kind(actor);
+            let expected = if leaf.forge { "ferreiro" } else { "vitoria" };
+            if !self.target_alive(actor) || hero != expected {
+                return false;
+            }
+            leaf.age = (leaf.age + dt).min(10.);
+            leaf.hit = (leaf.hit - dt * 4.).max(0.);
+            leaf.lock = (leaf.lock - dt).max(0.);
+            // Contact always ends on button release. Only the display retracts.
+            let opening_time = if leaf.forge { 0.20 } else { 0.26 };
+            let rate = if leaf.raised { 1. / opening_time } else { -1. / 0.14 };
+            leaf.projection = (leaf.projection + dt * rate).clamp(0., 1.);
+            if leaf.raised || leaf.projection > 0. {
+                leaf.pose = self.artifact_actor(actor).2;
+                leaf.width = self.shield_width(leaf.pose, leaf.forge);
+            } else if leaf.age > 1. {
+                let gain = dt.min(leaf.age - 1.) * leaf.max_hp() / 2.;
+                leaf.hp = (leaf.hp + gain).min(leaf.max_hp());
+            }
+            leaf.raised || leaf.projection > 0. || leaf.lock > 0. || leaf.hp < leaf.max_hp()
+        });
         self.artifacts.shields = leaves;
     }
 }
@@ -481,25 +583,175 @@ mod tests {
         g
     }
 
-    #[test]
-    fn leaf_stops_both_sides_and_lowering_protects_caster() {
+    fn shield_game(hero: &str) -> Game {
         let mut g = clean_game("vitoria");
-        let p = g.artifacts_preview();
-        assert!(p.valid);
-        g.artifacts_cast(&p);
-        for side in [false, true] {
-            let contact = g.artifact_contact(Vec3::new(0., 1., -4.), Vec3::Z, 5., 0., side);
-            assert!(matches!(contact, Some((_, ArtifactContact::Leaf(_)))));
+        if hero == "ferreiro" {
+            g.hero = data().fighters.iter().find(|h| h.id == hero).unwrap();
         }
-        let id = g.artifacts.shields[0].id;
-        g.artifact_hit(ArtifactContact::Leaf(id), 20., true, Vec3::NEG_Z * 4.);
-        assert_eq!(g.artifacts.shields[0].hp, LEAF_HP);
-        g.artifact_hit(ArtifactContact::Leaf(id), 20., false, Vec3::NEG_Z * 4.);
-        assert_eq!(g.artifacts.shields[0].hp, LEAF_HP - 20.);
-        let rear = g.artifact_contact(Vec3::new(0., 1., 2.), Vec3::NEG_Z, 2., 0., false);
-        assert!(rear.is_none());
-        g.artifact_attack(Target::Player);
+        g
+    }
+
+    fn hold() -> Input {
+        Input {
+            aim: true,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn hand_shields_follow_the_owner_and_only_stop_hostile_frontal_fire() {
+        for hero in ["vitoria", "ferreiro"] {
+            let mut g = shield_game(hero);
+            g.control_shield(&hold());
+            let contact = |g: &Game, from, dir, side| g.artifact_contact(from, dir, 8., 0., side);
+            let front = Vec3::new(0., 1.3, -5.);
+            assert!(matches!(
+                contact(&g, front, Vec3::Z, false),
+                Some((_, ArtifactContact::Leaf(_)))
+            ));
+            assert!(contact(&g, front, Vec3::Z, true).is_none());
+            assert!(contact(&g, front + Vec3::X * 2., Vec3::Z, false).is_none());
+            assert!(contact(&g, Vec3::Y, Vec3::NEG_Z, false).is_none());
+            g.player.pos = Vec3::X * 4.;
+            g.player.yaw = PI * 0.5;
+            assert!(contact(&g, front, Vec3::Z, false).is_none());
+            assert!(contact(&g, Vec3::Y + Vec3::X * 8., Vec3::NEG_X, false).is_some());
+            g.control_shield(&Input {
+                fire: true,
+                ..hold()
+            });
+            assert!(contact(&g, Vec3::Y + Vec3::X * 8., Vec3::NEG_X, false).is_none());
+            assert_eq!(g.player.shield, 0.);
+        }
+    }
+
+    #[test]
+    fn hand_shield_reverses_a_short_tap_without_blocking_while_retracting() {
+        for hero in ["vitoria", "ferreiro"] {
+            let mut g = shield_game(hero);
+            g.control_shield(&hold());
+            g.update_shields(0.07);
+            let opening = g.hand_shield(0, true).unwrap().projection;
+            assert!(opening > 0. && opening < 0.5);
+            g.control_shield(&Input::default());
+            g.update_shields(0.02);
+            let leaf = g.hand_shield(0, true).unwrap();
+            assert!(g.live_leaf(leaf).is_none());
+            let closing = leaf.projection;
+            assert!(closing > 0. && closing < opening);
+            g.control_shield(&hold());
+            g.update_shields(0.02);
+            let leaf = g.hand_shield(0, true).unwrap();
+            assert!(g.live_leaf(leaf).is_some());
+            assert!(leaf.projection > closing && leaf.projection < 0.5);
+            g.control_shield(&Input::default());
+            g.update_shields(0.15);
+            assert!(g.hand_shield(0, true).is_none());
+        }
+    }
+
+    #[test]
+    fn hand_shield_retains_damage_when_toggled_and_locks_on_break() {
+        let mut g = shield_game("ferreiro");
+        g.control_shield(&hold());
+        let id = g.forge_shield(0, true).unwrap().id;
+        let hit = ArtifactContact::Leaf(id);
+        g.artifact_hit(hit, 20., false, Vec3::NEG_Z * 4.);
+        g.control_shield(&Input::default());
+        g.update_shields(0.75);
+        g.control_shield(&hold());
+        assert_eq!(g.forge_shield(0, true).unwrap().hp, FORGE_HP - 20.);
+        g.artifact_hit(hit, FORGE_HP, false, Vec3::NEG_Z * 4.);
+        g.update_shields(2.);
+        g.control_shield(&hold());
+        assert!(g.forge_shield(0, true).is_none());
+        g.update_shields(1.);
+        g.control_shield(&hold());
+        assert_eq!(g.forge_shield(0, true).unwrap().hp, FORGE_HP);
+        g.player.hp = 0.;
+        g.update_shields(0.01);
         assert!(g.artifacts.shields.is_empty());
-        assert!(g.player.shield > 0.);
+    }
+
+    #[test]
+    fn leaf_absorbs_a_real_round_and_release_exposes_the_body() {
+        let mut g = shield_game("vitoria");
+        let fire = |g: &mut Game| {
+            let from = Vec3::new(0., 1.12, -2.6);
+            g.bullets.push(Bullet {
+                pos: from,
+                source: from,
+                enemy: true,
+                v: Vec3::Z * 40.,
+                damage: 30.,
+                life: 1.,
+                kind: "slime".into(),
+                ..Default::default()
+            });
+            g.update_shots(0.1);
+            assert!(g.bullets.is_empty());
+        };
+        let hp = g.player.hp;
+        g.control_shield(&hold());
+        fire(&mut g);
+        assert_eq!(g.player.hp, hp);
+        assert!(g.artifacts.shields[0].hp < LEAF_HP);
+        g.control_shield(&Input::default());
+        fire(&mut g);
+        assert!(g.player.hp < hp);
+    }
+
+    #[test]
+    fn both_bot_rosters_guard_the_approach_and_lower_to_swing() {
+        let mut g = shield_game("vitoria");
+        g.player.pos = Vec3::X * 24.;
+        let plant = data().plants.iter().find(|h| h.id == "vitoria").unwrap();
+        let fighter = data().fighters.iter().find(|h| h.id == "ferreiro").unwrap();
+        let mut ally = g.squad_member(plant, true, 0);
+        let mut enemy = g.squad_member(fighter, false, 0);
+        for z in [&mut ally, &mut enemy] {
+            z.hp = z.hp_max;
+            z.spawn_protection = 0.;
+        }
+        ally.pos = Vec3::Z * 5.;
+        enemy.pos = Vec3::NEG_Z * 5.;
+        g.allies.push(ally);
+        g.enemies.push(enemy);
+        g.update_shields(0.02);
+        for actor in [Target::Ally(0), Target::Enemy(0)] {
+            assert!(g.artifacts_hold_fire(actor));
+        }
+        g.enemies[0].pos = Vec3::Z * 3.;
+        g.update_shields(0.02);
+        assert!(!g.artifacts_hold_fire(Target::Ally(0)));
+        assert!(!g.artifacts_hold_fire(Target::Enemy(0)));
+    }
+
+    #[test]
+    fn rival_lan_view_remaps_both_held_shields() {
+        let host = Config {
+            mode: "equipes".into(),
+            plant: "vitoria".into(),
+            ..Default::default()
+        };
+        let guest = Config {
+            side: "zombie".into(),
+            fighter: "ferreiro".into(),
+            ..host.clone()
+        };
+        let mut g = Game::new_lan(host, guest.clone(), 15).unwrap();
+        let owner = g.guest_id(0).unwrap();
+        let mut client = Game::new_replica(guest, 15, owner).unwrap();
+        g.player.pos = Vec3::X * 2.;
+        let actor = g.source_actor(owner, false).unwrap();
+        g.bot_mut(actor).pos = Vec3::ZERO;
+        g.step_lan(1. / 60., &hold(), &hold());
+        client
+            .apply_snapshot(&g.partner_snapshot().unwrap())
+            .unwrap();
+        assert!(client.forge_shield(0, true).is_some());
+        assert!(client.hand_shield(owner, false).unwrap().raised);
+        assert!(g.forge_shield(owner, false).is_some());
+        assert!(g.hand_shield(0, true).unwrap().raised);
     }
 }

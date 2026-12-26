@@ -274,14 +274,6 @@ impl Game {
         let flash = self.time + 0.42;
         if player {
             self.player.aid_flash_until = flash;
-            self.grant_charge(
-                value
-                    * if matches!(id, "hortela" | "medico") {
-                        0.108
-                    } else {
-                        0.066
-                    },
-            );
             self.emit(
                 "aid",
                 Event {
@@ -295,14 +287,6 @@ impl Game {
             let z = self.bot_mut(actor);
             z.aid_flash_until = flash;
             z.attack = 1.;
-            z.charge = (z.charge
-                + value
-                    * if matches!(id, "hortela" | "medico") {
-                        0.108
-                    } else {
-                        0.066
-                    })
-            .min(100.);
             self.npc_sound(actor, "heal", 0.38, Some(to));
         }
         value > 0.

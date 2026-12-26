@@ -1,10 +1,11 @@
 use crate::space::{direction, dist};
-use crate::{DefenseKind, Event, Game, Target, Vec3};
+use crate::{Event, Game, Target, Vec3};
 use glam::Quat;
 use serde::{Deserialize, Serialize};
 
 pub const SENTRY_RANGE: f32 = 19.;
-const SHOT_INTERVAL: f32 = 0.255;
+const SHOT_INTERVAL: f32 = 0.68;
+const SHOT_DAMAGE: f32 = 12.;
 const OPEN_TIME: f32 = 0.5;
 const CLOSE_TIME: f32 = 0.3;
 const YAW_SPEED: f32 = 5.2;
@@ -134,9 +135,6 @@ impl Turret {
 }
 
 impl Game {
-    pub fn turret(&self) -> Option<&Turret> {
-        self.support_device()?.turret.as_ref()
-    }
     fn sentry_target(&self, turret: &Turret, friendly: bool) -> Option<Target> {
         let mut best = None;
         let mut nearest = SENTRY_RANGE;
@@ -190,23 +188,12 @@ impl Game {
             };
             t.age = d.age;
             t.time = d.time;
-            let (friendly, owner, scrap) = (d.friendly, d.owner, d.kind == DefenseKind::Scrap);
-            let potted = d.potted;
-            let hero = d.bloom_hero();
-            self.track_sentry(&mut t, friendly, owner, scrap, potted, hero, dt);
+            let (friendly, owner) = (d.friendly, d.owner);
+            self.track_sentry(&mut t, friendly, owner, dt);
             self.defenses[index].turret = Some(t);
         }
     }
-    fn track_sentry(
-        &mut self,
-        t: &mut Turret,
-        friendly: bool,
-        owner: u64,
-        scrap: bool,
-        potted: bool,
-        hero: Option<&'static str>,
-        dt: f32,
-    ) {
+    fn track_sentry(&mut self, t: &mut Turret, friendly: bool, owner: u64, dt: f32) {
         t.shot_age += dt;
         // Retain at most a tick of cooldown overshoot to keep the average
         // cadence stable without accumulating shots while waiting for a lock.
@@ -235,44 +222,24 @@ impl Game {
                     .map(|side| (side, t.muzzle(side)))
                     .find(|(_, from)| t.clear_muzzle(self, *from, point));
                 if let Some((side, from)) = shot {
-                    t.cd += if potted { 0.68 } else { SHOT_INTERVAL };
+                    t.cd += SHOT_INTERVAL;
                     t.shot_age = 0.;
                     t.fired_side = side;
-                    self.device_damage(
-                        owner,
-                        friendly,
-                        i,
-                        if potted {
-                            12.
-                        } else if self.teams {
-                            13.
-                        } else {
-                            24.
-                        },
-                        from,
-                    );
+                    self.device_damage(owner, friendly, i, SHOT_DAMAGE, from);
                     self.noise(t.pos, 16., friendly);
                     self.noises.back_mut().unwrap().defense = Some(t.id);
-                    let (style, color, shot) = if scrap {
-                        ("spark", "#ffaa47", "scrap_shot")
-                    } else {
-                        ("seed", "#baff4a", "sentry")
-                    };
-                    // Potted plants also start inside their own collider.
-                    // A miniature can additionally use the model's animated emitter.
                     self.emit(
                         "beam",
                         Event {
-                            name: hero.unwrap_or_default().into(),
                             id: t.id,
                             value: side,
-                            ..Event::ray(from, point, style, color, None)
+                            ..Event::ray(from, point, "seed", "#baff4a", None)
                         },
                     );
                     self.emit(
                         "sound",
                         Event {
-                            name: shot.into(),
+                            name: "sentry".into(),
                             source: "world".into(),
                             style: "turret".into(),
                             id: t.id,
@@ -297,7 +264,7 @@ impl Game {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Config, Defense, Map, Obstacle};
+    use crate::{Config, Defense, DefenseKind, Map, Obstacle};
     use std::f32::consts::PI;
 
     const DT: f32 = 1. / 60.;
@@ -315,9 +282,17 @@ mod tests {
         g.world = world;
         g.enemies.clear();
         g.events.clear();
-        g.deploy(Defense::new(DefenseKind::Bloom, Vec3::ZERO, yaw, true, 0));
+        let mut plant = Defense::new(DefenseKind::Bloom, Vec3::ZERO, yaw, true, 0);
+        plant.potted = true;
+        g.deploy(plant);
+        let d = &mut g.defenses[0];
+        d.turret = Some(Turret::plant(d.id, d.pos + Vec3::Y * 0.29, d.time, yaw));
         g.events.clear();
         g
+    }
+
+    fn turret(g: &Game) -> &Turret {
+        g.defenses[0].turret.as_ref().unwrap()
     }
 
     fn enemy(g: &mut Game, pos: Vec3) -> usize {
@@ -354,14 +329,14 @@ mod tests {
     #[test]
     fn planting_matches_player_heading_and_search_is_gradual() {
         let mut g = arena(vec![], 0.7);
-        let t = g.turret().unwrap();
+        let t = turret(&g);
         let start = t.angle;
         assert!((Vec3::new(start.sin(), 0., start.cos()) - direction(0.7, 0.)).length() < 1e-6);
         assert!(t.shot_age > 1.);
         let mut last = start;
         for _ in 0..60 {
             advance(&mut g, 1);
-            let t = g.turret().unwrap();
+            let t = turret(&g);
             assert!(wrap(t.angle - last).abs() <= YAW_SPEED * DT + 1e-5);
             last = t.angle;
         }
@@ -376,17 +351,17 @@ mod tests {
         advance(&mut g, 29);
         assert_eq!(beams(&g).count(), 0);
         let mut shot_times = Vec::new();
-        let mut last_side = g.turret().unwrap().fired_side;
-        for _ in 0..90 {
+        let mut last_side = turret(&g).fired_side;
+        for _ in 0..240 {
             g.events.clear();
             advance(&mut g, 1);
             if let Some(beam) = beams(&g).next() {
-                let t = g.turret().unwrap();
+                let t = turret(&g);
                 assert!(t.age >= OPEN_TIME);
                 assert_eq!(t.shot_age, 0.);
                 assert_eq!(t.fired_side, -last_side);
                 last_side = t.fired_side;
-                assert_eq!(beam.name, "abacaxi");
+                assert!(beam.name.is_empty());
                 assert_eq!(beam.id, t.id);
                 assert_eq!(beam.value, last_side);
                 assert!(beam.actor.is_none());
@@ -404,7 +379,7 @@ mod tests {
         for pair in shot_times.windows(2) {
             assert!((pair[1] - pair[0] - SHOT_INTERVAL).abs() <= DT + 0.0001);
         }
-        assert_eq!(g.enemies[i].hp, 1000. - shot_times.len() as f32 * 24.);
+        assert_eq!(g.enemies[i].hp, 1000. - shot_times.len() as f32 * 12.);
     }
 
     #[test]
@@ -416,22 +391,22 @@ mod tests {
         g.enemies[front].hp = 0.;
         let rear = enemy(&mut g, -Vec3::Z * 4.);
         g.events.clear();
-        let mut previous = g.turret().unwrap().angle;
-        let mut rate = g.turret().unwrap().turn_rate;
+        let mut previous = turret(&g).angle;
+        let mut rate = turret(&g).turn_rate;
         for _ in 0..27 {
             advance(&mut g, 1);
-            let t = g.turret().unwrap();
+            let t = turret(&g);
             assert!(wrap(t.angle - previous).abs() <= YAW_SPEED * DT + 1e-5);
             assert!((t.turn_rate - rate).abs() <= YAW_ACCEL * DT + 1e-5);
             previous = t.angle;
             rate = t.turn_rate;
         }
         assert_eq!(beams(&g).count(), 0);
-        assert_eq!(g.turret().unwrap().target, Some(g.enemies[rear].id));
+        assert_eq!(turret(&g).target, Some(g.enemies[rear].id));
         advance(&mut g, 85);
         assert!(beams(&g).count() > 0);
         assert!(g.enemies[rear].hp < 1000.);
-        assert!(wrap(g.turret().unwrap().angle - PI).abs() < AIM_YAW);
+        assert!(wrap(turret(&g).angle - PI).abs() < AIM_YAW);
     }
 
     #[test]
@@ -439,21 +414,21 @@ mod tests {
         let mut g = arena(vec![], 0.08);
         let yaw = -PI + 0.18;
         let i = enemy(&mut g, Vec3::new(yaw.sin() * 5., 3., yaw.cos() * 5.));
-        let start = g.turret().unwrap().angle;
+        let start = turret(&g).angle;
         advance(&mut g, 12);
-        let t = g.turret().unwrap();
+        let t = turret(&g);
         assert!(wrap(t.angle - start) > 0.);
         assert!(t.angle < 0.);
         assert!(t.pitch > 0.);
         advance(&mut g, 30);
         assert!(beams(&g).count() > 0);
-        assert!(g.turret().unwrap().pitch > 0.3);
-        let previous = g.turret().unwrap().pitch;
+        assert!(turret(&g).pitch > 0.3);
+        let previous = turret(&g).pitch;
         g.enemies[i].pos.y = 0.;
         advance(&mut g, 1);
-        assert!((g.turret().unwrap().pitch - previous).abs() <= PITCH_SPEED * DT + 1e-5);
+        assert!((turret(&g).pitch - previous).abs() <= PITCH_SPEED * DT + 1e-5);
         advance(&mut g, 45);
-        assert!(g.turret().unwrap().pitch.abs() < 0.12);
+        assert!(turret(&g).pitch.abs() < 0.12);
     }
 
     #[test]
@@ -463,7 +438,7 @@ mod tests {
         advance(&mut g, 100);
         assert_eq!(g.enemies[i].hp, 1000.);
         assert_eq!(beams(&g).count(), 0);
-        assert_eq!(g.turret().unwrap().target, None);
+        assert_eq!(turret(&g).target, None);
     }
 
     #[test]
@@ -473,8 +448,8 @@ mod tests {
             let i = enemy(&mut g, Vec3::Z * 7.);
             advance(&mut g, 100);
             assert!(g.enemies[i].hp < 1000.);
-            assert!(beams(&g).count() >= 3);
-            assert_eq!(g.turret().unwrap().fired_side, 1.);
+            assert!(beams(&g).count() >= 2);
+            assert_eq!(turret(&g).fired_side, 1.);
             assert!(beams(&g).all(|b| b.a.x > 0.));
         }
     }
@@ -494,7 +469,7 @@ mod tests {
         let below = enemy(&mut g, Vec3::new(0., -0.5, 4.5));
         let visible = enemy(&mut g, Vec3::Z * 6.);
         advance(&mut g, 80);
-        assert_eq!(g.turret().unwrap().target, Some(g.enemies[visible].id));
+        assert_eq!(turret(&g).target, Some(g.enemies[visible].id));
         assert!(g.enemies[visible].hp < 1000.);
         for i in [hidden, burrowed, protected, below] {
             assert_eq!(g.enemies[i].hp, 1000.);
@@ -502,7 +477,7 @@ mod tests {
         g.enemies[visible].hp = 0.;
         g.events.clear();
         advance(&mut g, 60);
-        assert_eq!(g.turret().unwrap().target, None);
+        assert_eq!(turret(&g).target, None);
         assert_eq!(beams(&g).count(), 0);
     }
 
@@ -512,16 +487,16 @@ mod tests {
         let a = enemy(&mut g, Vec3::Z * 6.);
         let b = enemy(&mut g, Vec3::X * 6.1);
         advance(&mut g, 40);
-        assert_eq!(g.turret().unwrap().target, Some(g.enemies[a].id));
+        assert_eq!(turret(&g).target, Some(g.enemies[a].id));
         for n in 0..10 {
             g.enemies[b].pos.x = if n % 2 == 0 { 5.9 } else { 6.1 };
             advance(&mut g, 1);
-            assert_eq!(g.turret().unwrap().target, Some(g.enemies[a].id));
+            assert_eq!(turret(&g).target, Some(g.enemies[a].id));
         }
         g.enemies[b].pos.x = 1.1;
         g.events.clear();
         advance(&mut g, 1);
-        assert_eq!(g.turret().unwrap().target, Some(g.enemies[b].id));
+        assert_eq!(turret(&g).target, Some(g.enemies[b].id));
         advance(&mut g, 85);
         assert!(g.enemies[b].hp < 1000.);
     }
@@ -536,7 +511,7 @@ mod tests {
         g.defenses[0].turret.as_mut().unwrap().cd = 0.;
         let hp = g.enemies[i].hp;
         advance(&mut g, 30);
-        assert!(g.turret().is_none());
+        assert!(g.defenses[0].turret.is_none());
         assert_eq!(g.enemies[i].hp, hp);
         assert_eq!(beams(&g).count(), 0);
     }

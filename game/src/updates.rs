@@ -93,7 +93,7 @@ mod tests {
 
     #[test]
     fn show_only_newer_stable_desktop_packages() {
-        for (old, tag) in [("1.5.8", "v1.5.9"), ("1.9.9", "v1.10.0"), ("1.99.99", "v2.0.0")] {
+        for (old, tag) in [("1.5.9", "v1.6.0"), ("1.9.9", "v1.10.0"), ("1.99.99", "v2.0.0")] {
             assert_eq!(available(release(tag), old).as_deref(), Some(tag));
         }
         for tag in ["v1.5.8", "1.5.7", "v1.4.50", "v1.6.0-rc.1", "1.6", "v1..9",

@@ -558,12 +558,12 @@ fn merge(keys: &mut Input, new: &Input) {
     if !keys.power && old.power {
         keys.power_alt = old.power_alt;
     }
+    keys.cancel_fire |= old.cancel_fire;
     keys.jump |= old.jump;
     keys.power |= old.power;
     keys.dash |= old.dash;
     keys.reload |= old.reload;
     keys.surge |= old.surge;
-    keys.sentry |= old.sentry;
     keys.target_move |= old.target_move;
     if keys.next_target == 0 {
         keys.next_target = old.next_target;

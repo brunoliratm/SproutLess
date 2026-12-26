@@ -7,10 +7,12 @@ use serde::Deserialize;
 use std::{f32::consts::PI, io::Read};
 
 mod armamento;
+mod contacts;
 mod emission;
 mod expression;
 mod flex;
 mod foliage;
+mod grounded;
 mod handling;
 mod orchid;
 mod poses;
@@ -106,6 +108,8 @@ pub struct Model {
     leaves: Vec<foliage::Leaf>,
     detachable_harpoon: Vec<usize>,
     grip: Option<armamento::Grip>,
+    contacts: Option<Box<contacts::Contacts>>,
+    back: Option<contacts::BackMount>,
 }
 
 /// Continuous runtime inputs. Attack, special, recoil and hurt are decaying
@@ -160,6 +164,10 @@ pub struct State {
     pub equipment_charge: f32,
     pub pop_load: f32,
     pub pop_burst: f32,
+    /// Weight of a grounded pose and fixed footing relative to live aim.
+    pub shield_lift: f32,
+    pub grounded_pose: f32,
+    pub base_turn: f32,
     /// Orchid's deployed leaves during the glide.
     pub glide: f32,
     /// Attenuates secondary wind motion without suppressing gameplay poses.
@@ -209,6 +217,7 @@ pub struct Pose {
     pub muzzle: Vec3,
     pub emitters: [Vec3; 2],
     pub keg_rotation: Option<Quat>,
+    pub shield_socket: Option<Vec3>,
     pub surge: f32,
     pub equipment_charge: f32,
     pub popcorn_glow: f32,
@@ -348,6 +357,8 @@ pub fn unpack(asset: &[u8]) -> Model {
         leaves: Vec::new(),
         detachable_harpoon: Vec::new(),
         grip: None,
+        contacts: None,
+        back: None,
         idle_phase: meta.id.bytes().map(f32::from).sum::<f32>() * 0.037,
         id: meta.id,
         parts,
@@ -360,6 +371,8 @@ pub fn unpack(asset: &[u8]) -> Model {
     orchid::prepare(&mut model);
     poses::prepare_harpoon(&mut model);
     model.grip = armamento::Grip::find(&model);
+    model.contacts = contacts::Contacts::find(&model).map(Box::new);
+    model.back = contacts::BackMount::find(&model);
     model.cape = flex::Cape::new(&model);
     model.leaves = model.leaves();
     model
@@ -524,7 +537,7 @@ fn trap_jaw_pose(node: &Node, time: f32, state: &State) -> Mat4 {
     } else {
         0.63
     };
-    let fold = ready + (stop - ready) * snap;
+    let fold = ready + (stop - ready) * snap.max(smoothstep(0., 0.55, state.grounded_pose));
     // Counter the forward tilt of the stem at the hinge so the mouth
     // reaches the torso instead of folding down towards the ground.
     let reach = trap_reach(state);
@@ -763,7 +776,7 @@ fn zombie_attack(id: &str, state: &State) -> (AttackFrame, f32) {
         return (AttackFrame::default(), 0.);
     }
     let ranged = !state.boss_melee
-        && !matches!(id, "marujo" | "ferreiro")
+        && !matches!(id, "marujo" | "ferreiro" | "ninja")
         && (state.ranged
             || matches!(
                 id,
@@ -1192,20 +1205,22 @@ fn zombie_attack(id: &str, state: &State) -> (AttackFrame, f32) {
                 [-1.57, -0.18, -0.15, -0.25],
             ),
         ),
+        // Carry the point at chest height, then extend the leading elbow.
+        // The blade follows the forearm's -Y axis, not the +Z of a barrel.
         ("ninja", false) => (
             frame(
-                [-0.07, 0.69, -0.11],
-                [-0.03, -0.48, 0.0],
-                -0.01,
-                [-0.68, -0.26, 0.95, -0.88],
-                [-0.92, 0.11, -0.28, -1.01],
+                [-0.04, 0.31, -0.045],
+                [-0.02, -0.23, 0.],
+                -0.016,
+                [-0.11, 0.12, 0.44, -1.49],
+                [-0.62, 0.05, -0.19, -1.13],
             ),
             frame(
-                [0.31, -0.67, 0.09],
-                [-0.17, 0.46, 0.0],
-                0.04,
-                [-1.47, -0.29, 0.10, -0.07],
-                [-0.33, -0.18, -0.71, -0.66],
+                [0.14, -0.39, 0.045],
+                [-0.09, 0.30, 0.],
+                0.045,
+                [-1.48, 0.13, 0.22, -0.41],
+                [-0.13, -0.03, -0.46, -1.46],
             ),
         ),
         ("bruto" | "sucata", false) => (
@@ -1338,7 +1353,7 @@ fn zombie_attack(id: &str, state: &State) -> (AttackFrame, f32) {
     let anticipation_pose = if recoil {
         0.
     } else {
-        smoothstep(0.65, 1., wind)
+        smoothstep(if id == "ninja" { 0.43 } else { 0.65 }, 1., wind)
     };
     let recovery_pose = if recoil {
         smoothstep(0.20, 0.81, impact) * (1. - 0.92 * smoothstep(0.81, 1., impact))
@@ -1400,20 +1415,23 @@ impl Model {
 
     fn pose_with_leaves(&self, time: f32, state: &State, husks_only: bool) -> Pose {
         let mut sample = *state;
-        if sample.sway.is_none() && (self.cape.is_some() || matches!(self.rig.kind, Kind::Plant)) {
-            sample.sway = Some(Sway::studio(time, state));
-        }
-        let state = &sample;
-        let surge = if state.dead > 0. {
+        // Grip clearance, leaves and the skeleton must agree on the form
+        // during the death animation, even if a Surge timer is still running.
+        sample.surge = if state.dead > 0. {
             0.
         } else {
             state.surge.clamp(0., 1.)
         };
+        if sample.sway.is_none() && (self.cape.is_some() || matches!(self.rig.kind, Kind::Plant)) {
+            sample.sway = Some(Sway::studio(time, &sample));
+        }
+        let state = &sample;
+        let surge = state.surge;
         let mut globals = Vec::with_capacity(self.rig.nodes.len());
         let mut lunge = None;
         let mut pelvis = Mat4::IDENTITY;
         let face = matches!(self.rig.kind, Kind::Plant | Kind::Zombie)
-            .then(|| expression::Face::sample(self, time, &State { surge, ..*state }));
+            .then(|| expression::Face::sample(self, time, state));
         for (index, node) in self.rig.nodes.iter().enumerate() {
             let mut local = match node.name.as_str() {
                 "form-base" | "form-1" | "form-2" => {
@@ -1447,11 +1465,14 @@ impl Model {
                     local *= deformation;
                 }
             }
+            if state.grounded_pose > 0. && matches!(self.rig.kind, Kind::Plant) {
+                local = grounded::pose(node, state, self.id == "milho", local);
+            }
             if node.name == "bodyRig" {
                 pelvis = local;
             }
             let world =
-                if node.parent < 0 || matches!(node.name.as_str(), "ninja-left" | "pitaya-left") {
+                if node.parent < 0 || matches!(node.name.as_str(), "ninja-left" | "pitaya-left" | "shield-arm") {
                     local
                 } else if let Some((body, bend)) =
                     lunge.filter(|&(body, _)| body == node.parent as usize)
@@ -1506,8 +1527,11 @@ impl Model {
         if matches!(self.rig.kind, Kind::Zombie) && self.id == "roqueiro" {
             self.riff_pose(time, state, &mut globals);
         }
-        if let Some(grip) = &self.grip {
-            grip.pose(self, state, &mut globals);
+        if let Some(contacts) = &self.contacts {
+            if let Some(grip) = &self.grip {
+                grip.pose(self, state, &mut globals, &contacts.body);
+            }
+            contacts.solve(&mut globals, surge);
         }
         let emitters = poses::detached_emitter(self, &globals, state)
             .unwrap_or_else(|| self.emission(&globals, state, archer_muzzle));
@@ -1525,6 +1549,9 @@ impl Model {
             .filter(|leaf| !husks_only || leaf.front_husk())
             .map(|leaf| leaf.skin(self, &globals, state))
             .collect::<Vec<_>>();
+        if !husks_only {
+            foliage::resolve_contacts(self, &globals, &mut blades);
+        }
         if let Some((body, bend)) = lunge {
             foliage::trap_stem(self, body, bend, &mut blades);
         }
@@ -1593,6 +1620,17 @@ impl Model {
                         globals[i].to_scale_rotation_translation().1.normalize()
                             * Quat::from_rotation_x(PI * 0.5)
                     })
+            } else {
+                None
+            },
+            shield_socket: if state.shield_lift > 0. {
+                let (joint, point) = match self.rig.kind {
+                    Kind::Zombie => ("rightFore", Vec3::new(0., -0.244, 0.66)),
+                    Kind::Plant => ("shield-bud", Vec3::ZERO),
+                    _ => ("shield-arm", Vec3::ZERO),
+                };
+                self.rig.nodes.iter().position(|n| n.name == joint)
+                    .map(|id| globals[id].transform_point3(point))
             } else {
                 None
             },
@@ -2218,6 +2256,10 @@ impl Model {
                     angles.x -= 0.48 * raised * state.aim_pitch.clamp(-0.65, 0.65);
                     angles.y += 0.78 * raised * state.aim_yaw.clamp(-0.45, 0.45);
                 }
+                if self.grip.as_ref().is_some_and(|g|g.two_handed()) {
+                    // Present the support shoulder when bringing the sights up.
+                    angles.y += 0.61 * archer_motion(state).1 * alive;
+                }
                 if id == "arqueiro" {
                     let (_, raise, draw) = archer_motion(state);
                     angles.x = (0.07
@@ -2299,7 +2341,7 @@ impl Model {
                     left_rest + (walk_swing * 0.92) * arm_stride - 0.37 * special + recoil
                         - 0.060 * (idle + 0.38).sin(),
                 );
-                let (mut rz, mut lz) = if heavy { (0.17, -0.17) } else { (-0.08, 0.08) };
+                let (mut rz, mut lz) = if heavy { (0.17, -0.17) } else { (0.14, -0.14) };
                 let (mut ry, mut ly) = (0., 0.);
                 let (mut rb, mut lb) = (
                     right_bend - 0.22 * special - 0.46 * running + 0.23 * wrist_stride
@@ -2316,9 +2358,9 @@ impl Model {
                     rx += 0.21 * running;
                     rz = 0.02 - 0.07 * special;
                 } else if id == "escudo" {
-                    lx = 0.14 - 0.07 * special + 0.10 * stride;
+                    lx = -0.50 - 0.07 * special + 0.10 * stride;
                     lb = -0.26 - 0.06 * special;
-                    lz = 0.05;
+                    lz = -0.16;
                 } else if id == "roqueiro" {
                     let strum = (time * 17.0 + state.phase).sin() * (0.09 + 0.20 * special);
                     rx = -0.22 + strum;
@@ -2333,10 +2375,15 @@ impl Model {
                     rz = 0.20;
                     lz = -0.20;
                 } else if id == "ninja" {
-                    rz = 0.15;
-                    lz = -0.19;
-                    ry = -0.25;
-                    ly = 0.23;
+                    let run = 0.22 * running;
+                    rx = -0.43 - 0.22 * arm_stride + 0.045 * idle.sin();
+                    lx = -0.36 + 0.22 * arm_stride - 0.04 * (idle + 0.38).sin();
+                    rb = -1.26 - run + 0.10 * wrist_stride;
+                    lb = -1.37 - run - 0.10 * wrist_stride;
+                    rz = 0.20;
+                    lz = -0.22;
+                    ry = -0.19;
+                    ly = 0.18;
                 } else if caster {
                     rx = right_rest - 0.16 * special;
                     rb = right_bend;
@@ -2360,12 +2407,34 @@ impl Model {
                     lx += 0.18 * stride;
                     lz = 0.16;
                 } else if id == "sprinter" {
-                    rz = -0.14;
-                    lz = 0.14;
+                    rz = 0.19;
+                    lz = -0.19;
                     rb -= 0.15 * stride;
                     lb += 0.15 * stride;
                 } else if id == "marujo" {
                     lz = -0.17;
+                }
+                // Give the heavy tools their own rest poses. Lower the
+                // shoulders, carry the weight forward and keep a bent elbow.
+                if matches!(id, "almirante" | "faroleiro") {
+                    rx = -0.48 - 0.08 * stride + 0.055 * idle.sin();
+                    rb = if id == "almirante" { 0.27 } else { 0.04 };
+                    rz = 0.41;
+                    lx = -0.31 + 0.08 * stride;
+                    lb = -0.43;
+                    lz = -0.34;
+                    if arm { pos += Vec3::new(sign * 0.064, -0.017, 0.036); }
+                } else if id == "matriarca" {
+                    lx = -0.44 - 0.11 * special;
+                    rx = -0.34 + 0.09 * stride;
+                    lz = -0.18;
+                    rz = 0.23;
+                    if arm { pos.z += 0.045; }
+                } else if id == "zelador" {
+                    rz += 0.16;
+                    rx = rx.max(-0.52);
+                } else if id == "bruto" && arm {
+                    pos += Vec3::new(sign * 0.026, 0., 0.036);
                 }
                 if id == "cartografo" {
                     // The supporting hand carries an unfolded chart in both
@@ -2411,6 +2480,12 @@ impl Model {
                     angles *= alive;
                     angles.x += -0.46 * dead;
                     angles.z += sign * 0.35 * dead;
+                    if !right && id == "escudo" {
+                        angles.z = angles.z.min(-0.22);
+                        angles.x = angles.x.max(-0.54);
+                    } else if right && id == "sprinter" {
+                        angles.x = angles.x.max(-0.99);
+                    }
                     if !right && id == "cartografo" {
                         // Attack blends and reactive motion must not swing
                         // the wide chart through the coat or under the chin.
@@ -2430,6 +2505,23 @@ impl Model {
                     if !right && id == "cartografo" {
                         angles.x = angles.x.clamp(-1.17, -0.19);
                     }
+                    // Long grips cross the brow if the forearm rolls in
+                    // with the shoulder during wind-up or a jump.
+                    if right && id == "zelador" {
+                        angles.z -= 0.43;
+                    } else if right && id == "matriarca" {
+                        angles.x += 0.18;
+                        angles.y += 0.19;
+                    }
+                }
+                if id == "ferreiro" && right && state.shield_lift > 0. {
+                    // The emitter's +Z axis stays horizontal when the elbow bends.
+                    let brace = if arm {
+                        Vec3::new(-0.55, -0.10, 0.21)
+                    } else {
+                        Vec3::new(0.52, -0.18, 0.)
+                    };
+                    angles = angles.lerp(brace, state.shield_lift * alive);
                 }
             }
             "legR" | "legL" | "legRShin" | "legLShin" | "legRFoot" | "legLFoot" => {
@@ -2554,11 +2646,24 @@ impl Model {
         pole: Vec3,
     ) -> Vec3 {
         let [shoulder, elbow, wrist] = arm;
-        let start = rig
+        let mut start = rig
             .inverse()
             .transform_point3(globals[shoulder].transform_point3(Vec3::ZERO));
         let upper = self.rig.nodes[elbow].position;
         let lower = self.rig.nodes[wrist].position;
+        // A two-handed stock may otherwise push the off hand behind its cuff.
+        // Roll the clavicle forward first, then lengthen only the sleeve axis.
+        // Bow joints retain their fixed lengths and finger offsets.
+        let mut sleeve = Vec3::ONE;
+        if matches!(self.rig.nodes[wrist].name.as_str(),"rightGrip"|"leftGrip") {
+            let reach = upper.length() + lower.length() - 0.018;
+            let delta = grip - start;
+            start += Vec3::new(0.026 * start.x.signum(), -0.012, 0.041);
+            start += delta.normalize_or_zero() * (delta.length()-reach).clamp(0.,0.089);
+            sleeve.y = (start.distance(grip) / reach).max(1.);
+        }
+        let upper = upper * sleeve;
+        let lower = lower * sleeve;
         let a = upper.length();
         let b = lower.length();
         let offset = hand
@@ -2578,8 +2683,8 @@ impl Model {
         let end = start + axis * length;
         let shoulder_rot = Quat::from_rotation_arc(upper.normalize(), (joint - start).normalize());
         let elbow_rot = Quat::from_rotation_arc(lower.normalize(), (end - joint).normalize());
-        globals[shoulder] = rig * matrix(start, shoulder_rot, Vec3::ONE);
-        globals[elbow] = rig * matrix(joint, elbow_rot, Vec3::ONE);
+        globals[shoulder] = rig * matrix(start, shoulder_rot, sleeve);
+        globals[elbow] = rig * matrix(joint, elbow_rot, sleeve);
         globals[wrist] = rig * matrix(end, hand, Vec3::ONE);
         end + offset
     }
@@ -2602,12 +2707,14 @@ impl Model {
         let pitch = state.aim_pitch.clamp(-0.65, 0.65) * raise;
         let yaw = state.aim_yaw.clamp(-0.45, 0.45) * raise;
         let sight = Quat::from_rotation_y(yaw) * Quat::from_rotation_x(-pitch);
-        let bow_rotation = sight * Quat::from_rotation_z(0.33 * (1. - raise));
+        let bow_rotation = sight * rotation(0.10 * (1. - raise), 0., -0.10 * (1. - raise));
         let forward = sight * Vec3::Z;
         let up = sight * Vec3::Y;
         let side = sight * Vec3::X;
         let torso = rig.inverse() * globals[index("upper")];
-        let left_hand = bow_rotation * Quat::from_rotation_x(0.42 * (1. - raise));
+        // Keep the wrist on the outside of the string plane. Rotating
+        // about the handle leaves the fingers wrapped round the same spot.
+        let left_hand = bow_rotation * Quat::from_rotation_y(1.36);
         let right_hand =
             (Quat::from_rotation_y(-0.32) * Quat::from_rotation_x(1.08)).slerp(sight, raise);
         let shoulder = |globals: &[Mat4], arm: [usize; 3]| {
@@ -2621,9 +2728,9 @@ impl Model {
         // Lift the bow to the outside of the chest and below the chin. The
         // elbow follows the turned torso as the bow moves into the shot.
         let grip = shoulder(globals, left)
-            + forward * (0.246 + 0.054 * raise + 0.04 * draw)
-            + side * (-0.15 + 0.48 * raise)
-            + up * (-0.39 + 0.27 * raise + sway);
+            + forward * (0.409 - 0.019 * raise + 0.04 * draw)
+            + side * (0.37 * raise)
+            + up * (-0.18 + 0.07 * raise + sway);
         let right_shoulder = shoulder(globals, right);
         let right_reach = self.rig.nodes[right[1]].position.length()
             + self.rig.nodes[right[2]].position.length()
@@ -2648,12 +2755,15 @@ impl Model {
         let margin = (right_reach * right_reach - (delta - forward * along).length_squared())
             .max(0.)
             .sqrt();
-        let draw_distance = (0.42 + 0.22 * draw).clamp(
+        let draw_distance = (0.32 + 0.32 * draw).clamp(
             (along - margin).max(0.07),
             (along + margin).max((along - margin).max(0.07)),
         );
         let drawn_nock = arrow_rest - forward * draw_distance;
-        let relaxed_nock = grip - forward * 0.092;
+        // At rest and right after release the string is straight between
+        // the two tips, even as the bow leans forward into its carry pose.
+        let relaxed_nock = grip + bow_rotation * Vec3::Z
+            * self.rig.nodes[index("npc-string-upper")].position.z;
         let string_nock = if released {
             relaxed_nock
         } else {
@@ -2867,6 +2977,18 @@ impl Model {
                     twist,
                     side * (0.09 + 0.48 * lift - 0.32 * insert) + 0.048 * bob,
                 );
+            }
+            "shield-arm" => {
+                let lift = state.shield_lift;
+                let forge = self.id == "ferreiro";
+                let at = if forge {
+                    Vec3::new(-0.35, -0.18, -0.78)
+                } else {
+                    Vec3::new(-0.512, -0.285, -0.654)
+                };
+                let tilt = Quat::from_rotation_y(-0.46 - 0.18 * (1. - lift))
+                    * Quat::from_rotation_x(0.41 - 0.32 * (1. - lift));
+                return Mat4::from_rotation_translation(tilt, at + Vec3::new(-0.16, -1.18, 0.12) * (1. - lift));
             }
             "fps" | "forge-arm" if self.id == "ferreiro" => {
                 return handling::hammer(time, state, node.name == "forge-arm");
@@ -3343,7 +3465,7 @@ mod tests {
             .parts
             .iter()
             .position(|part| {
-                parent(part.node).is_some_and(|i| nodes[i].name == "plant-body")
+                parent(part.node).is_some_and(|i| nodes[i].name == "corn-head")
                     && part.surface == 2
                     && part.vertices.len() > 5000
             })
@@ -4808,6 +4930,48 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn npc_archer_string_clears_bow_hand_and_both_sleeves() {
+        let model = actor("arqueiro");
+        let index = |name| model.parts.iter().position(|p| model.rig.nodes[p.node].name == name).unwrap();
+        let mut hits = std::collections::BTreeMap::new();
+        for pitch in [-0.65, 0., 0.65] {
+            for yaw in [-0.45, 0., 0.45] {
+                for release in [false, true] {
+                    for step in 0..=40 {
+                        let phase = step as f32 / 40.;
+                        let state = State {
+                            windup: if release {0.} else {phase},
+                            attack: if release {phase} else {0.},
+                            aim_pitch: pitch, aim_yaw:yaw, gait:phase*6., movement:0.8, running:0.6, surge:phase, ..Default::default()
+                        };
+                        let pose = model.pose(0.4, &state);
+                        for (string, sign) in [("npc-string-upper", -1.), ("npc-string-lower", 1.)] {
+                            for (i, part) in model.parts.iter().enumerate() {
+                                let arm = model.rig.nodes[part.node].name.as_str();
+                                if !matches!(arm, "left" | "leftHand" | "leftFore" | "right" | "rightFore") || pose.matrices[i].determinant().abs()<1e-8 {continue;}
+                                let to_string = pose.matrices[index(string)].inverse() * pose.matrices[i];
+                                let v = part.vertices.iter().map(|a| to_string.transform_point3(Vec3::from_slice(a))).collect::<Vec<_>>();
+                                let hit = part.indices.chunks_exact(3).any(|tri| {
+                                    let [a,b,c] = [tri[0],tri[1],tri[2]].map(|k| v[k as usize]);
+                                    let min = a.min(b).min(c);
+                                    let max = a.max(b).max(c);
+                                    if min.x>0.007 || max.x< -0.007 || min.z>0.007 || max.z< -0.007 {return false;}
+                                    [Vec3::ZERO,Vec3::X,-Vec3::X,Vec3::Z,-Vec3::Z].into_iter().any(|p| {
+                                        let p=p*0.006;
+                                        intersects_edge(p, p+sign*0.61*Vec3::Y, [a,b,c]).is_some()
+                                    })
+                                });
+                                if hit { let v = hits.entry((arm,release)).or_insert((0,41,0,pitch,yaw)); v.0+=1; v.1=v.1.min(step); v.2=v.2.max(step); }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(hits.is_empty(),"{hits:?}");
     }
 
     #[test]

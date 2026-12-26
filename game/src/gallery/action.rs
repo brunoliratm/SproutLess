@@ -34,20 +34,16 @@ pub fn action(scene: &mut Scene, g: &Device) -> io::Result<()> {
         ("ferreiro", 81),
         ("arqueiro", 81),
         ("cuspidor", 78),
-        ("bromelia", 96),
-        ("sucata", 96),
         ("coco", 117),
     ] {
-        let scrap = subject == "sucata";
         let plant = subject == "pitaya";
         let run = matches!(subject, "corrida" | "recuo" | "pitaya");
-        let tower = matches!(subject, "bromelia" | "sucata");
         let fort = subject == "coco";
         let config = Config {
-            mode: if scrap || plant { "equipes" } else { "infinito" }.into(),
+            mode: if plant { "equipes" } else { "infinito" }.into(),
             plant: if fort { subject } else { "pimenta" }.into(),
             fighter: "maquinista".into(),
-            side: if scrap || plant { "zombie" } else { "plant" }.into(),
+            side: if plant { "zombie" } else { "plant" }.into(),
             ..Default::default()
         };
         let mut game = (19..100)
@@ -66,8 +62,7 @@ pub fn action(scene: &mut Scene, g: &Device) -> io::Result<()> {
         let mut opponents = std::mem::take(&mut game.enemies);
         game.allies.clear();
         game.player.yaw = PI;
-        game.player.charge = 100.;
-        game.player.pos = center - Vec3::Z * if tower { 1.6 } else { 2.65 };
+        game.player.pos = center - Vec3::Z * 2.65;
         game.player.pitch = -0.477;
         game.player.spawn_protection = 0.;
         game.events.clear();
@@ -94,7 +89,7 @@ pub fn action(scene: &mut Scene, g: &Device) -> io::Result<()> {
             let z = &mut game.enemies[0];
             z.angle = 0.;
             z.ability = if subject == "corrida" { 0.42 } else { 99. };
-        } else if !tower && !fort {
+        } else if !fort {
             game.player.pos = center
                 + Vec3::Z
                     * if subject == "cuspidor" || subject == "arqueiro" {
@@ -115,20 +110,6 @@ pub fn action(scene: &mut Scene, g: &Device) -> io::Result<()> {
         for index in 0..count {
             let f = index as f32 / count as f32;
             game.events.clear();
-            if tower && (index == 26 || index == 59) {
-                game.enemies.clear();
-                let pos = center + vec3(if index == 26 { 2.65 } else { -4.2 }, 0., 3.15);
-                if scrap {
-                    let mut bot = opponents.pop().unwrap();
-                    bot.pos = pos;
-                    bot.spawn_protection = 0.;
-                    bot.ability = 99.;
-                    bot.angle = PI;
-                    game.enemies.push(bot);
-                } else {
-                    game.add_enemy("bruto", pos);
-                }
-            }
             if fort && index == 36 {
                 for (kind, x) in if subject == "coco" {
                     [("bruto", -0.62), ("ferreiro", 0.96)]
@@ -150,7 +131,6 @@ pub fn action(scene: &mut Scene, g: &Device) -> io::Result<()> {
                     DT * 0.5,
                     &Input {
                         power: fort && trigger && step == 0,
-                        sentry: tower && trigger && step == 0,
                         ..Input::default()
                     },
                 );
@@ -160,7 +140,7 @@ pub fn action(scene: &mut Scene, g: &Device) -> io::Result<()> {
                 if (event.kind == "sound"
                     && matches!(
                         event.name.as_str(),
-                        "scrap_shot" | "sentry" | "swipe" | "spit" | "bow" | "npc_gun"
+                        "swipe" | "spit" | "bow" | "npc_gun"
                     ))
                     || event.kind == "explosion"
                 {
@@ -186,12 +166,6 @@ pub fn action(scene: &mut Scene, g: &Device) -> io::Result<()> {
                 (
                     camera + offset,
                     camera + vec3(0., 1.14 + z.pos.y * 0.57, 0.16),
-                    45.,
-                )
-            } else if tower {
-                (
-                    center + vec3(-0.90 + f * 1.49, 1.12 + 0.12 * f, 2.68 + 0.17 * f),
-                    center + Vec3::Y * 0.86,
                     45.,
                 )
             } else if fort {

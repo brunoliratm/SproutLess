@@ -197,7 +197,13 @@ function dioneiaCrown(m,p){
 
 function dioneiaActor(m,p){
   roots(m,p,.62,.51,10);
-  rosette(m,p,.71,.63,.17,9,.38,.02);
+  // The basal leaves spread on their own petioles before the jaws retract.
+  const collar=new Model();
+  collar.plantId=m.plantId;
+  collar.root.name='trap-collar';
+  rosette(collar,p,.71,.63,.17,9,.38,.02);
+  collar.finish();
+  m.root.add(collar.root);
 
   // The big trap grows at the end of a broad, tapered central petiole.
   growth(m,[[0,.14,0],[-.08,.38,-.06],[-.115,.71,-.171],[0,1.04,-.264]],

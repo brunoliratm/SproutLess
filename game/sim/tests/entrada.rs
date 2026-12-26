@@ -1,7 +1,7 @@
 use broto_sim::{Config, Game, Input};
 
 #[test]
-fn um_comando_de_sentinela_mesmo_com_quadro_lento() {
+fn um_comando_de_surto_mesmo_com_quadro_lento() {
     let mut g = Game::new(
         Config {
             mode: "treino".into(),
@@ -14,15 +14,15 @@ fn um_comando_de_sentinela_mesmo_com_quadro_lento() {
     g.step(
         1. / 18.,
         &Input {
-            sentry: true,
+            surge: true,
             ..Input::default()
         },
     );
     let sounds = g
         .events
         .iter()
-        .filter(|e| e.kind == "sound" && e.name == "plant")
+        .filter(|e| e.kind == "sound" && e.name == "surge")
         .count();
     assert_eq!(sounds, 1);
-    assert!(g.turret().is_some());
+    assert!(g.player.surge.active());
 }

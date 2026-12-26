@@ -1857,7 +1857,16 @@ impl Game {
         self.npc_sound(Target::Enemy(index), "swipe", 1., Some(center));
         self.ring(center + Vec3::Y * 0.24, strike.radius, strike.color);
         self.burst(center + Vec3::Y * 0.7, 15, strike.color);
+        let mut blocked = None;
         for target in hits {
+            let from = origin + Vec3::Y * 1.05;
+            if let Some(shield) = self.shield_crossing(from, self.target_body(target), false) {
+                if blocked != Some(shield) {
+                    self.artifact_hit(shield, damage, false, from);
+                    blocked = Some(shield);
+                }
+                continue;
+            }
             self.harm(target, damage, origin, false);
             if self.target_alive(target) && self.mode != "treino" && self.over.is_none() {
                 if push {
@@ -1951,7 +1960,9 @@ impl Game {
                         0.015,
                     )
                 {
-                    self.harm(human, damage, pos, false);
+                    if self.shield_crossing(pos + Vec3::Y * 0.65, body + Vec3::Y, false).is_none() {
+                        self.harm(human, damage, pos, false);
+                    }
                 }
             }
             if core_gap <= 4.35
@@ -2007,6 +2018,10 @@ impl Game {
         {
             let from = pos + Vec3::Y * (height * 0.58);
             let body = self.target_body(target);
+            if let Some(shield) = self.shield_crossing(from, body, false) {
+                self.artifact_hit(shield, damage, false, from);
+                return;
+            }
             let dir = (body - from).normalize_or_zero();
             let (point, dir) = self
                 .defense_melee_contact(self.enemies[index].center(), target)

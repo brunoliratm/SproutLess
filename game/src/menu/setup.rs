@@ -246,10 +246,10 @@ impl Menu {
         heading(
             p,
             385.,
-            broto_sim::support(&h.id).icon(),
-            h.support_name(),
-            SKY,
-            Some(Ability::Sentry),
+            "dash",
+            "Impulso",
+            LIME,
+            Some(Ability::Dash),
         );
 
         let spec = broto_sim::surge(&h.id);
@@ -654,9 +654,9 @@ impl Menu {
             self.surge_text(p, &h.id, &profile.settings);
             p.icon("heart", 596., 645., 23., RED);
             p.title(&format!("{} de vida", h.hp), 621., 645., 21., WHITE);
-            let f = broto_sim::support(&h.id);
-            p.icon(f.icon(), 596., 678., 22., GOLD);
-            p.fit_title(h.support_name(), 621., 678., 20., 238., GOLD);
+            p.icon("target", 596., 678., 22., GOLD);
+            let label = format!("{} m de alcance", ballistics::range(&h.id).full).replace('.', ",");
+            p.fit_title(&label, 621., 678., 20., 238., GOLD);
             self.button(
                 p,
                 r(869., 634., 358., 60.),

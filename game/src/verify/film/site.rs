@@ -87,15 +87,15 @@ fn tracks(take: Take) -> [Mark; 7] {
             mark((-4.9, -5.0), (-1.2, -4.7), 4, 8, 13),
             mark((-8.5, -0.5), (-6.9, -0.5), 5, 3, 0),
             mark((-2.5, -6.6), (0.3, -6.55), 6, 13, 0),
-            mark((4.1, -4.7), (2.1, -4.8), 1, 5, 38),
+            mark((3.65, -3.00), (2.05, -3.17), 1, 5, 24),
             mark((7.75, -1.06), (7.28, -1.1), 2, 4, 8),
-            mark((4., -6.6), (3.0, -6.7), 3, 12, 0),
+            mark((4.05, -6.6), (4.3, -6.7), 3, 12, 0),
             mark((6.2, -2.1), (4.55, -2.1), 0, 1, 0),
         ],
         Clash => [
-            mark((-3.7, -3.8), (-3.25, -2.6), 4, 4, 0),
-            mark((-2.9, -1.3), (-1.1, -0.9), 5, 11, 0),
-            mark((-3.5, 0.6), (-3.2, 1.1), 6, 7, 0),
+            mark((-3.7, -3.8), (-3.25, -2.99), 4, 4, 0),
+            mark((-2.9, -1.3), (-1.87, -0.9), 5, 11, 0),
+            mark((-3.2, 0.94), (-2.95, 2.0), 6, 7, 0),
             mark((5.1, -3.9), (3.1, -3.1), 1, 9, 45),
             mark((4.7, -1.9), (1.3, -0.92), 2, 26, 0),
             mark((3.2, 0.57), (2.45, 1.21), 3, 13, 0),
@@ -550,11 +550,22 @@ fn opening_uses_grounded_strides_and_clear_lanes() {
             g.events.clear();
             direct(&mut g, take, n, frame_time(take, n));
             survey(&g, n, &mut closest, &mut walls);
+            if take == Forge && n == 44 {
+                let target = &g.enemies[0];
+                assert!(g
+                    .vanguard
+                    .rushes
+                    .iter()
+                    .any(|rush| rush.hits.contains(&target.id)));
+                assert!(target.pos.z < -5.9, "charge missed the side lane");
+            }
             for (bot, (pos, ground, step)) in g.allies.iter().chain(&g.enemies).zip(before) {
                 if !ground
                     || !bot.grounded()
                     || bot.hp <= 0.
                     || bot.frozen > 0.
+                    // Knockback plays a recoil pose instead of a walking stride.
+                    || (bot.impulse.reaction() != Vec3::ZERO && bot.moving < 0.02)
                     || space::flat(bot.pos - pos).length() < 0.016
                 {
                     continue;
@@ -570,6 +581,10 @@ fn opening_uses_grounded_strides_and_clear_lanes() {
                 shots += 1;
                 misses += usize::from(e.missed);
             }
+        }
+        if take == Forge {
+            // A later movement cue must not undo the charge's knockback.
+            assert!(g.enemies[0].pos.z < -5.45);
         }
         println!("{take:?} · {strides} moving samples, {frozen} frozen · {shots} rays, {misses} misses · hp {:.0}, damage {:.0}, shots {} · walls {walls:?}, nearest {closest:?}", g.player.hp, g.stats.damage, g.stats.shots);
         if (take != Storm && strides == 0)

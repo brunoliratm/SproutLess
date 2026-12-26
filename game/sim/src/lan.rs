@@ -310,7 +310,6 @@ impl Enemy {
             self.poison = 0.;
         }
         self.surge = p.surge;
-        self.charge = p.charge;
         self.bonus_time = p.bonus_time;
         self.glide = p.glide;
         self.ice_guard = p.ice_guard;
@@ -323,6 +322,7 @@ impl Enemy {
         self.boost_owner = p.boost_owner;
         self.pop_prepare = p.pop_prepare;
         self.pop_origin = p.pop_origin;
+        self.stance = p.stance;
         self.gauge = p.gauge;
         self.tide = p.tide;
         self.tow_target = p.tow_target;
@@ -333,13 +333,16 @@ impl Enemy {
         self.last_aim = self.center() + direction(p.yaw, p.pitch) * 16.;
         self.melee_side = p.primary_side(melee(&self.kind).is_some());
         self.wind = if p.swing.active() {
+            self.d.windup = p.swing.impact;
             (p.swing.impact - p.swing.elapsed).max(0.)
         } else if p.draw > 0. {
             (0.42 - p.draw).max(0.01)
         } else {
             0.
         };
-        self.attack = if p.swing.active() && p.swing.elapsed >= p.swing.impact {
+        self.attack = if self.kind == "ninja" {
+            p.swing.recovery()
+        } else if p.swing.active() && p.swing.elapsed >= p.swing.impact {
             (1. - (p.swing.elapsed - p.swing.impact) * 4.).max(0.)
         } else {
             p.kick.min(1.)
@@ -373,7 +376,6 @@ impl Player {
         self.gauge = z.gauge;
         self.conditions.burn_until = if z.burn > 0. { now + z.burn } else { 0. };
         self.surge = z.surge;
-        self.charge = z.charge;
         self.team_boost = z.speed_up;
         self.boost_owner = z.boost_owner;
         self.aid_flash_until = self.aid_flash_until.max(z.aid_flash_until.min(now + 1.));
@@ -389,10 +391,10 @@ impl Player {
 
 impl Input {
     pub fn clear_edges(&mut self) {
+        self.cancel_fire = false;
         self.next_target = 0;
         self.target_move = false;
         self.jump = false;
-        self.sentry = false;
         self.surge = false;
         self.power = false;
         self.dash = false;
@@ -563,12 +565,6 @@ impl Game {
                     .saturating_add((points * self.d.score).round() as u32);
             }
         }
-    }
-
-    pub(super) fn partner_guards(&self, target: Target, from: Vec3) -> bool {
-        self.partner_index(target)
-            .and_then(|i| self.guests[i].as_ref())
-            .is_some_and(|p| p.player.guards(&p.hero.id, from))
     }
 
     pub(super) fn partner_hurt(&mut self, target: Target, from: Vec3, actual: f32) {

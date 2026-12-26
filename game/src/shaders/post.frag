@@ -5,7 +5,7 @@ uniform int handPass;
 uniform bool layer;
 uniform vec4 contacts[4];
 uniform vec2 stepSize;
-uniform float blur,fade,impact,frost,shroud;
+uniform float blur,fade,impact,frost,shroud,saturation;
 uniform vec4 dash; // strength, progress, lateral and forward motion
 out vec4 pixel;
 // A narrow fan of tapered dashes. Pixel distance keeps the fine core
@@ -89,7 +89,7 @@ void main(){
     }
     c*=1.-.12*vignette;
     float luma=dot(c,vec3(.24,.68,.08));
-    c=mix(vec3(luma),c,1.12);
+    c=mix(vec3(luma),c,saturation);
     c=(c-.4)*1.045+.4;
     c=mix(c,vec3(.08,.24,.24),fade);
     c=mix(c,vec3(.35,.84,1.),vignette*frost*.5);

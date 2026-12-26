@@ -580,16 +580,16 @@ fn frozen_dew(model: &mut Model) {
         for i in 0..6 {
             let a = i as f32 * TAU / 6. + 0.28;
             let (x, y) = a.sin_cos();
-            let root = Vec3::new(x * 0.23, 1.43 + y * 0.23, -0.08);
+            let root = Vec3::new(x * 0.12, 1.43 + y * 0.12, -0.105);
             mesh.gem(
                 root,
-                Vec3::new(x * 0.74, 1.43 + y * 0.74, -0.23),
+                Vec3::new(x * 0.74, 1.43 + y * 0.74, -0.34),
                 0.105,
                 (0x6fa6c4, 0xdbfaff),
                 6,
                 0.15,
             );
-            let root = Vec3::new(x * 0.25, 1.43 + y * 0.25, -0.10);
+            let root = Vec3::new(x * 0.14, 1.43 + y * 0.14, -0.11);
             mesh.gem(
                 root,
                 Vec3::new(x * 0.57 - y * 0.14, 1.43 + y * 0.57 + x * 0.14, -0.34),
@@ -893,7 +893,7 @@ fn full_harvest(model: &mut Model) {
     // A large, tightly clustered crown of irregular popped kernels rather
     // than spherical puffs. Their toasted creases and yellow centers recall
     // the existing popcorn on the cob itself.
-    body(model, [0.06, 1.80, 0.], |mesh| {
+    group(model, "corn-head", 0, [0.06, 1.80, 0.], |mesh| {
         for i in 0..7 {
             let a = i as f32 * TAU / 7.;
             let (x, z) = a.sin_cos();
@@ -949,8 +949,11 @@ fn sweet_wind(model: &mut Model) {
             );
         }
     });
-    for s in [-1., 1.] {
-        body(model, [s * 0.28, 0.77, -0.05], |mesh| {
+    // These longer tendrils grow ahead of the fan from the same moving
+    // petiole as the short coils, even while the joint scales up.
+    for (ordinal, s) in [(1, -1.), (2, 1.)] {
+        let socket = [s * 0.36, 0.81, -0.27];
+        group(model, "flutter", ordinal, socket, |mesh| {
             let points = (0..15)
                 .map(|i| {
                     let t = i as f32 / 14.;
@@ -959,13 +962,13 @@ fn sweet_wind(model: &mut Model) {
                     Vec3::new(
                         s * (0.64 + r * a.sin()),
                         1.10 + r * a.cos(),
-                        -0.17 - 0.10 * t,
+                        -0.07 + 0.043 * t,
                     )
                 })
                 .collect::<Vec<_>>();
             let mut path = vec![
-                Vec3::new(s * 0.22, 0.77, -0.067),
-                Vec3::new(s * 0.45, 0.94, -0.13),
+                Vec3::from_array(socket),
+                Vec3::new(s * 0.485, 0.944, -0.115),
             ];
             path.extend(points);
             let widths = (0..path.len())
@@ -1089,8 +1092,8 @@ fn water_mirror(model: &mut Model) {
         body(model, root, |mesh| {
             mesh.blade(
                 root,
-                [x * 0.82, 0.26, z * 0.67],
-                [x * 0.93, 0.93, z * 0.78],
+                [x * 0.91, 0.26, z * 0.79],
+                [x * 1.025, 0.81, z * 0.94],
                 [x, 0., z],
                 Blade::new(0.265, 0x3d8d79, 0xafdfc8)
                     .rounded()
@@ -1100,8 +1103,8 @@ fn water_mirror(model: &mut Model) {
             );
             let path = [
                 Vec3::from_array(root),
-                Vec3::new(x * 0.70, 0.53, z * 0.61),
-                Vec3::new(x * 0.92, 0.90, z * 0.77),
+                Vec3::new(x * 0.79, 0.46, z * 0.72),
+                Vec3::new(x * 1.025, 0.81, z * 0.94),
             ];
             mesh.tube(
                 &path,
