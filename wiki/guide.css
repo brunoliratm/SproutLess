@@ -1,0 +1,100 @@
+@font-face{font-family:Lilita;src:url(../assets/lilita-one.ttf);font-display:swap}
+@font-face{font-family:Nunito;src:url(../assets/nunito.ttf);font-weight:100 900;font-display:swap}
+:root{--ink:#092525;--leaf:#b3f450;--gold:#ffda40;--paper:#fffae8;--mint:#12664c;--cut:polygon(2% 0,100% 0,98% 12%,100% 17%,96% 83%,98% 86%,94% 100%,0 98%,2% 91%,0 81%,3% 54%,0 50%,4% 13%,0 8%);scroll-padding-top:1.5rem;scrollbar-color:var(--leaf) var(--ink)}
+*{box-sizing:border-box}
+body{margin:0;font:660 18px/1.5 Nunito,sans-serif;color:var(--ink);background:var(--paper)}
+a{color:var(--mint);font-weight:900;text-underline-offset:.16em;text-decoration-thickness:1.5px}
+a:hover{text-decoration-thickness:3px}
+:focus-visible{outline:3px solid #ef6c30;outline-offset:3px}
+.skip{position:absolute;left:1em;top:0;background:white;transform:translateY(-150%);padding:.6em;z-index:2}
+.skip:focus{transform:none}
+header{background:var(--ink)}
+.bar,.layout,.scene{width:min(1160px,92%);margin:auto}
+.bar,.bar a,.edition{display:flex;align-items:center}
+.bar{gap:1.5em;height:72px}
+.bar a{color:var(--paper);text-decoration:none}
+.bar a:hover{color:var(--leaf)}
+.brand,nav>a,.edition,h1,h2,h3,.download,.back{font-family:Lilita,sans-serif;font-weight:400;line-height:1.04}
+.brand{font-size:26px;margin-right:auto}
+.brand span{color:var(--leaf)}
+.brand img{margin-right:8px}
+.bar .download{padding:10px 26px;font-size:20px;background:var(--leaf);color:var(--ink);clip-path:var(--cut)}
+.bar .download:hover,.bar .download:focus-visible{color:var(--ink);background:var(--gold)}
+.banner{background:linear-gradient(98deg,#08342f 15%,#08342fee 42%,#07342d48 83%),url(../imagens/Mapas/Vistas/vila-rua.webp) center 53%/cover;color:var(--paper);overflow:hidden}
+.scene{position:relative;display:flex;align-items:center;min-height:232px}
+.home .scene{min-height:298px}
+.title{position:relative;width:59%;z-index:1;padding:35px 0}
+.edition{gap:12px;color:var(--leaf);letter-spacing:.045em;font-size:17px}
+.edition span{color:var(--ink);background:var(--gold);letter-spacing:0;padding:5px 13px;clip-path:var(--cut)}
+h1{margin:12px 0 0;text-transform:uppercase;line-height:.94;font-size:clamp(48px,6vw,82px);letter-spacing:-.028em}
+.title p{margin:14px 0 0;max-width:580px;font-weight:780}
+.duo{position:absolute;inset:0 0 0 auto;width:44%}
+.duo:before{content:"";background:radial-gradient(circle,#ffeba860 1.5px,transparent 2px) center/11px 11px;position:absolute;inset:0;mask-image:linear-gradient(120deg,transparent,#000)}
+.duo img{position:absolute;left:-4%;width:65%;aspect-ratio:1;top:0;object-fit:cover;object-position:left center;transform:rotate(-7deg);filter:drop-shadow(5px 7px 0 #082d2880)}
+.duo img+img{left:42%;transform:rotate(6deg)}
+.layout{display:grid;grid-template-columns:248px minmax(0,1fr);gap:clamp(36px,6vw,94px);padding:46px 0 86px}
+nav{align-self:start;position:sticky;top:20px;max-height:calc(100vh - 40px);overflow:auto;scrollbar-width:thin}
+nav a{display:block;text-decoration:none;padding:.58em .74em;color:var(--ink)}
+nav>a{font-size:23px;border-bottom:1px solid #183b3128}
+nav a:hover{color:var(--mint);background:#e3f4bf}
+nav a:focus-visible{outline-offset:-3px}
+nav [aria-current]{clip-path:var(--cut);background:var(--gold);color:var(--ink);padding-left:1em}
+.toc{padding:.32em 0 .6em 1em}
+.toc a{color:var(--mint);font-size:16px;line-height:1.28;padding:.34em .7em}
+main{min-width:0}
+main p,ol,ul{margin:0 0 1em}
+main p,li{max-width:72ch}
+li{padding-left:.35em;margin:.4em 0}
+li::marker{color:var(--mint);font:400 1.22em Lilita,sans-serif}
+strong{font-weight:930}
+h2{font-size:clamp(31px,3.4vw,44px);margin:1.15em 0 .48em;letter-spacing:-.02em;text-wrap:balance}
+h2:first-child{margin-top:0}
+h2:before{content:"";background:repeating-linear-gradient(90deg,#198053 0 4px,transparent 4px 7px);display:inline-block;width:18px;height:.61em;transform:skew(-24deg);margin:0 .31em 0 .14em}
+h3{font-size:29px;margin:1em 0 .35em}
+.table{overflow:auto;margin:0 0 1.4em}
+table{border-collapse:collapse;font-size:17px;width:100%;text-align:left}
+th,td{padding:12px 16px;vertical-align:top;min-width:7.2em}
+th{background:#103e37;color:var(--paper);font-weight:900}
+td{border-bottom:1px solid #193e3428}
+td:first-child{font-weight:900}
+tr:nth-child(even){background:#f3f3d9}
+.bio{display:grid;grid-template-columns:min(22%,148px) 1fr;gap:clamp(16px,2vw,32px);padding:28px 0;border-bottom:1px solid #193e3440}
+.bio img{width:100%;height:auto;aspect-ratio:1;object-fit:cover;object-position:left center;position:sticky;top:25px}
+.bio h3{font-size:36px;margin:0 0 5px}
+.bio p:last-child{margin:0}
+.bio em{color:#12664c;font-weight:900;font-style:normal;display:inline-block;margin-bottom:8px}
+.back{display:inline-block;margin-top:24px;font-size:22px}
+@media(max-width:920px){
+ .layout{grid-template-columns:1fr;gap:28px;padding:18px 0 64px}
+ nav{position:static;display:flex;flex-wrap:wrap;max-height:none;overflow:visible}
+ nav>a{font-size:19px;padding:.58em .6em;border:0}
+ .toc{display:none}
+ .title{width:62%}
+ .scene,.home .scene{min-height:0}
+ .duo{width:42%}
+ .duo img{top:10%}
+
+}
+@media(max-width:630px){
+ body{font-size:16px}
+ .bar{height:60px;gap:8px}
+ .brand{font-size:20px}
+ .brand img{width:30px;height:30px;margin-right:5px}
+ .bar .return{display:none}
+ .bar .download{font-size:17px;padding:10px 17px}
+ .title{padding:28px 0 22px;width:100%}
+ h1{font-size:clamp(35px,9vw,52px);max-width:65%}
+ .edition{font-size:14px}
+ .duo{top:7px;right:-5%;height:105px}
+ .duo img{left:10%;top:-12%;width:min(79%,126px)}
+ .duo img+img{display:none}
+ .title p{margin-top:26px;text-shadow:0 1px 4px var(--ink)}
+ .home .banner{background:linear-gradient(0deg,#08342f 45%,#08342f50),url(../imagens/Mapas/Vistas/vila-rua.webp) center/cover}
+ nav>a{font-size:18px;padding:.5em}
+ ol,ul{padding-left:1.65em}
+ table{font-size:15px}
+ th,td{padding:10px;min-width:6em}
+ .bio{display:block}
+ .bio img{float:right;position:static;width:23%;margin:0 0 12px 13px}
+ .bio h3{font-size:30px}
+}
