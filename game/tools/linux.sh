@@ -7,7 +7,9 @@ out=${1:-../PC}
 out=$(realpath -e "$out")
 version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml","rb"))["package"]["version"])')
 deb="$out/sproutless_${version}_amd64.deb"
-[[ $(dpkg-deb -f "$deb" Version) = "$version" && $(dpkg-deb -f "$deb" Architecture) = amd64 ]]
+[[ $(dpkg-deb -f "$deb" Package) = sproutless &&
+   $(dpkg-deb -f "$deb" Version) = "$version" &&
+   $(dpkg-deb -f "$deb" Architecture) = amd64 ]]
 # v0.8.5 falls back to temporary extraction when FUSE is unavailable.
 # https://github.com/VHSgunzo/uruntime/releases/download/v0.8.5/uruntime-appimage-squashfs-lite-x86_64
 runtime=$(realpath -e "${RUNTIME_X86_64:?Indique o uruntime-appimage-squashfs-lite-x86_64 v0.8.5}")
@@ -29,8 +31,8 @@ test -s "$scratch/rpm/RPMS/x86_64/$rpm"
 
 # Bundle the SDL runtime, never the host's graphics drivers or libc.
 install -Dm755 "$sdl/usr/lib/x86_64-linux-gnu/libSDL2-2.0.so.0" "$app/usr/lib/libSDL2-2.0.so.0"
-install -m644 "$sdl/usr/share/doc/libsdl2-2.0-0/copyright" "$app/usr/share/doc/broto-bravo/SDL2-COPYRIGHT"
-install -m644 tools/uruntime-LICENSE.txt "$app/usr/share/doc/broto-bravo/uruntime-LICENSE.txt"
+install -m644 "$sdl/usr/share/doc/libsdl2-2.0-0/copyright" "$app/usr/share/doc/sproutless/SDL2-COPYRIGHT"
+install -m644 tools/uruntime-LICENSE.txt "$app/usr/share/doc/sproutless/uruntime-LICENSE.txt"
 sed 's|^Exec=.*|Exec=sproutless|;s|^Icon=.*|Icon=sproutless|' \
     "$app/usr/share/applications/broto-bravo.desktop" > "$app/sproutless.desktop"
 cp assets/broto-bravo.png "$app/sproutless.png"

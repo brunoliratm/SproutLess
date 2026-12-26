@@ -28,4 +28,4 @@ cp -a "$SPROUTLESS_PAYLOAD/usr" "%{buildroot}/"
 %{_datadir}/applications/broto-bravo.desktop
 %{_datadir}/icons/hicolor/256x256/apps/broto-bravo.png
 %{_datadir}/icons/hicolor/scalable/apps/broto-bravo.svg
-%{_datadir}/doc/broto-bravo
+%{_datadir}/doc/sproutless
