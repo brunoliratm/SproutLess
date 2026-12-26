@@ -1,6 +1,6 @@
 // Each weapon has an original sound made from the material, mechanism
 // and projectile. The layers share the same bounded voice pool as the effects.
-use super::{random, Bus, Mixer, Note, Patch};
+use super::{clip, random, Bus, Clip, Mixer, Note, Patch};
 use Patch::*;
 
 #[derive(Clone, Copy)]
@@ -24,6 +24,10 @@ const fn layer(patch: Patch, start: f32, end: f32, duration: f32, gain: f32, del
     }
 }
 
+const fn recorded(sound: Clip, speed: f32, gain: f32, delay: f32) -> Layer {
+    layer(Sample(sound), speed, 0., sound.duration(speed), gain, delay)
+}
+
 pub(super) fn weapon_variant(id: &str, alternate: bool) -> &str {
     match (id, alternate) {
         ("cacau", true) => "cacau_alt",
@@ -38,9 +42,9 @@ fn layers(id: &str) -> &'static [Layer] {
         "abacaxi" => {
             const {
                 &[
-                    layer(Wood, 710., 290., 0.074, 0.36, 0.),
-                    layer(Noise, 4900., 1120., 0.064, 0.33, 0.),
-                    layer(Wood, 280., 190., 0.057, 0.17, 0.042),
+                    recorded(clip!("seed"), 0.96, 0.76, 0.),
+                    layer(Noise, 4900., 1120., 0.064, 0.22, 0.),
+                    layer(Wood, 315., 138., 0.073, 0.23, 0.011),
                 ]
             }
         }
@@ -48,10 +52,10 @@ fn layers(id: &str) -> &'static [Layer] {
         "bambu" => {
             const {
                 &[
-                    layer(Wood, 580., 390., 0.075, 0.50, 0.),
-                    layer(Noise, 7800., 2200., 0.052, 0.37, 0.),
-                    layer(Reed, 980., 340., 0.18, 0.22, 0.023),
-                    layer(Sine, 160., 81., 0.095, 0.12, 0.),
+                    recorded(clip!("husk"), 1.43, 0.73, 0.),
+                    recorded(clip!("swish"), 1.72, 0.28, 0.015),
+                    layer(Reed, 980., 340., 0.18, 0.09, 0.023),
+                    layer(Sine, 160., 81., 0.095, 0.19, 0.),
                 ]
             }
         }
@@ -59,9 +63,9 @@ fn layers(id: &str) -> &'static [Layer] {
         "melancia" => {
             const {
                 &[
-                    layer(Sine, 195., 58., 0.25, 0.68, 0.),
-                    layer(Noise, 1270., 190., 0.21, 0.46, 0.018),
-                    layer(Pluck, 220., 90., 0.085, 0.23, 0.042),
+                    recorded(clip!("pulp"), 0.88, 0.82, 0.),
+                    layer(Sine, 161., 53., 0.22, 0.29, 0.),
+                    recorded(clip!("nectar"), 0.8, 0.23, 0.036),
                 ]
             }
         }
@@ -69,9 +73,9 @@ fn layers(id: &str) -> &'static [Layer] {
         "lirio" => {
             const {
                 &[
-                    layer(Glass, 1350., 1050., 0.15, 0.33, 0.),
-                    layer(Noise, 9100., 3400., 0.068, 0.23, 0.),
-                    layer(Bell, 2110., 2700., 0.10, 0.10, 0.041),
+                    recorded(clip!("crack"), 1.21, 0.71, 0.),
+                    layer(Glass, 1350., 1050., 0.15, 0.17, 0.),
+                    recorded(clip!("frost"), 1.75, 0.28, 0.016),
                 ]
             }
         }
@@ -79,9 +83,9 @@ fn layers(id: &str) -> &'static [Layer] {
         "orquidea" => {
             const {
                 &[
-                    layer(Buzz, 1540., 350., 0.14, 0.37, 0.),
-                    layer(Noise, 7200., 1250., 0.09, 0.26, 0.),
-                    layer(Buzz, 550., 1260., 0.12, 0.13, 0.052),
+                    recorded(clip!("arc"), 1.35, 0.66, 0.),
+                    layer(Buzz, 1450., 240., 0.12, 0.16, 0.),
+                    layer(Buzz, 550., 1260., 0.12, 0.08, 0.052),
                 ]
             }
         }
@@ -89,10 +93,10 @@ fn layers(id: &str) -> &'static [Layer] {
         "cacau" => {
             const {
                 &[
-                    layer(Noise, 3500., 620., 0.085, 0.23, 0.),
-                    layer(Wood, 390., 260., 0.045, 0.28, 0.),
-                    layer(Wood, 330., 240., 0.050, 0.26, 0.024),
-                    layer(Wood, 440., 300., 0.041, 0.20, 0.050),
+                    recorded(clip!("beans"), 1.28, 0.66, 0.),
+                    layer(Wood, 390., 260., 0.045, 0.19, 0.),
+                    layer(Wood, 330., 240., 0.050, 0.16, 0.024),
+                    layer(Wood, 440., 300., 0.041, 0.14, 0.050),
                 ]
             }
         }
@@ -102,12 +106,12 @@ fn layers(id: &str) -> &'static [Layer] {
             const {
                 &[
                     layer(Sine, 220., 79., 0.19, 0.41, 0.),
-                    layer(Noise, 4100., 590., 0.055, 0.34, 0.),
-                    layer(Wood, 350., 154., 0.099, 0.41, 0.),
+                    recorded(clip!("beans"), 0.85, 0.55, 0.),
+                    layer(Wood, 350., 154., 0.099, 0.25, 0.),
                     layer(Noise, 4800., 730., 0.045, 0.29, 0.038),
-                    layer(Wood, 420., 196., 0.079, 0.38, 0.038),
+                    recorded(clip!("husk"), 1.16, 0.48, 0.038),
                     layer(Noise, 3600., 550., 0.050, 0.33, 0.076),
-                    layer(Wood, 292., 145., 0.105, 0.43, 0.076),
+                    layer(Wood, 292., 145., 0.105, 0.24, 0.076),
                 ]
             }
         }
@@ -115,9 +119,9 @@ fn layers(id: &str) -> &'static [Layer] {
         "hortela" => {
             const {
                 &[
-                    layer(Noise, 2400., 580., 0.13, 0.29, 0.),
-                    layer(Sine, 380., 620., 0.10, 0.24, 0.004),
-                    layer(Glass, 880., 1090., 0.13, 0.13, 0.039),
+                    recorded(clip!("spray"), 0.94, 0.56, 0.),
+                    recorded(clip!("nectar"), 1.25, 0.46, 0.012),
+                    layer(Glass, 880., 1090., 0.13, 0.1, 0.039),
                 ]
             }
         }
@@ -125,9 +129,9 @@ fn layers(id: &str) -> &'static [Layer] {
         "pitaya" => {
             const {
                 &[
-                    layer(Noise, 4900., 610., 0.10, 0.36, 0.),
-                    layer(Pluck, 710., 275., 0.08, 0.31, 0.),
-                    layer(Pluck, 830., 380., 0.074, 0.19, 0.035),
+                    recorded(clip!("swish"), 1.54, 0.55, 0.),
+                    recorded(clip!("crack"), 1.36, 0.47, 0.046),
+                    layer(Pluck, 830., 380., 0.074, 0.12, 0.035),
                 ]
             }
         }
@@ -135,9 +139,9 @@ fn layers(id: &str) -> &'static [Layer] {
         "cebola" => {
             const {
                 &[
-                    layer(Noise, 3100., 360., 0.14, 0.43, 0.),
-                    layer(Sine, 310., 110., 0.105, 0.31, 0.005),
-                    layer(Noise, 1590., 350., 0.22, 0.27, 0.068),
+                    recorded(clip!("leaf"), 1.56, 0.43, 0.),
+                    layer(Sine, 310., 110., 0.105, 0.24, 0.005),
+                    recorded(clip!("spray"), 0.74, 0.39, 0.031),
                 ]
             }
         }
@@ -147,9 +151,9 @@ fn layers(id: &str) -> &'static [Layer] {
             const {
                 &[
                     layer(Noise, 8400., 2200., 0.012, 0.43, 0.),
-                    layer(Wood, 970., 310., 0.047, 0.41, 0.002),
+                    recorded(clip!("kernel"), 1.14, 0.63, 0.002),
                     layer(Noise, 6100., 1300., 0.023, 0.36, 0.006),
-                    layer(Wood, 1510., 630., 0.021, 0.19, 0.009),
+                    layer(Wood, 1510., 630., 0.021, 0.13, 0.009),
                     layer(Noise, 3600., 440., 0.033, 0.28, 0.014),
                     layer(Sine, 450., 195., 0.038, 0.29, 0.012),
                 ]
@@ -159,10 +163,10 @@ fn layers(id: &str) -> &'static [Layer] {
         "maracuja" => {
             const {
                 &[
-                    layer(Reed, 260., 460., 0.09, 0.32, 0.),
-                    layer(Noise, 1800., 260., 0.12, 0.33, 0.),
-                    layer(Sine, 520., 260., 0.07, 0.18, 0.045),
-                    layer(Sine, 350., 550., 0.066, 0.14, 0.083),
+                    recorded(clip!("nectar"), 1.45, 0.72, 0.),
+                    layer(Noise, 1800., 260., 0.12, 0.28, 0.),
+                    layer(Sine, 520., 260., 0.07, 0.12, 0.045),
+                    layer(Sine, 350., 550., 0.066, 0.09, 0.083),
                 ]
             }
         }
@@ -170,9 +174,9 @@ fn layers(id: &str) -> &'static [Layer] {
         "coco" => {
             const {
                 &[
-                    layer(Wood, 148., 104., 0.28, 0.65, 0.),
-                    layer(Noise, 3200., 510., 0.11, 0.43, 0.),
-                    layer(Wood, 360., 250., 0.19, 0.29, 0.016),
+                    recorded(clip!("husk"), 0.67, 0.78, 0.),
+                    recorded(clip!("flare"), 1.16, 0.4, 0.),
+                    layer(Wood, 360., 250., 0.19, 0.18, 0.016),
                     layer(Sine, 86., 46., 0.23, 0.28, 0.012),
                 ]
             }
@@ -181,9 +185,9 @@ fn layers(id: &str) -> &'static [Layer] {
         "lavanda" => {
             const {
                 &[
-                    layer(Noise, 2900., 920., 0.10, 0.24, 0.),
-                    layer(Glass, 740., 980., 0.15, 0.25, 0.008),
-                    layer(Pluck, 1170., 840., 0.09, 0.15, 0.047),
+                    recorded(clip!("seed"), 1.36, 0.58, 0.),
+                    layer(Glass, 740., 980., 0.15, 0.17, 0.008),
+                    recorded(clip!("spray"), 1.2, 0.27, 0.023),
                 ]
             }
         }
@@ -191,9 +195,9 @@ fn layers(id: &str) -> &'static [Layer] {
         "vitoria" => {
             const {
                 &[
-                    layer(Noise, 3600., 430., 0.21, 0.49, 0.),
-                    layer(Reed, 440., 730., 0.10, 0.25, 0.015),
-                    layer(Reed, 680., 275., 0.15, 0.18, 0.069),
+                    recorded(clip!("dash"), 1.34, 0.45, 0.),
+                    recorded(clip!("leaf"), 1.53, 0.46, 0.023),
+                    layer(Reed, 680., 275., 0.15, 0.1, 0.069),
                 ]
             }
         }
@@ -201,9 +205,9 @@ fn layers(id: &str) -> &'static [Layer] {
         "bananeira" => {
             const {
                 &[
-                    layer(Sine, 400., 150., 0.12, 0.38, 0.),
-                    layer(Noise, 2200., 500., 0.10, 0.34, 0.),
-                    layer(Pluck, 460., 650., 0.11, 0.20, 0.072),
+                    recorded(clip!("pulp"), 1.39, 0.64, 0.),
+                    recorded(clip!("swish"), 1.6, 0.3, 0.03),
+                    layer(Pluck, 460., 650., 0.11, 0.11, 0.072),
                 ]
             }
         }
@@ -212,8 +216,8 @@ fn layers(id: &str) -> &'static [Layer] {
         "dioneia" => {
             const {
                 &[
-                    layer(Noise, 5100., 1570., 0.043, 0.57, 0.),
-                    layer(Wood, 276., 76., 0.14, 0.55, 0.),
+                    recorded(clip!("bite"), 1.1, 0.72, 0.),
+                    layer(Wood, 276., 76., 0.14, 0.31, 0.),
                     layer(Noise, 2550., 340., 0.096, 0.46, 0.020),
                     layer(Noise, 4600., 1150., 0.038, 0.29, 0.049),
                     layer(Sine, 176., 92., 0.15, 0.27, 0.043),
@@ -226,9 +230,9 @@ fn layers(id: &str) -> &'static [Layer] {
         "marujo" => {
             const {
                 &[
-                    layer(Wood, 190., 78., 0.18, 0.53, 0.),
-                    layer(Bell, 450., 440., 0.18, 0.32, 0.011),
-                    layer(Noise, 4300., 650., 0.09, 0.24, 0.058),
+                    layer(Wood, 190., 78., 0.18, 0.34, 0.),
+                    recorded(clip!("chain"), 1.12, 0.65, 0.011),
+                    recorded(clip!("swish"), 1.15, 0.35, 0.),
                 ]
             }
         }
@@ -236,9 +240,9 @@ fn layers(id: &str) -> &'static [Layer] {
         "cuspidor" => {
             const {
                 &[
-                    layer(Reed, 250., 160., 0.20, 0.35, 0.),
-                    layer(Sine, 430., 175., 0.12, 0.31, 0.026),
-                    layer(Noise, 1100., 190., 0.17, 0.31, 0.044),
+                    recorded(clip!("bubble"), 1.28, 0.67, 0.),
+                    layer(Sine, 430., 175., 0.12, 0.14, 0.026),
+                    recorded(clip!("pulp"), 1.11, 0.38, 0.022),
                 ]
             }
         }
@@ -246,9 +250,9 @@ fn layers(id: &str) -> &'static [Layer] {
         "mergulhador" => {
             const {
                 &[
-                    layer(Bell, 510., 480., 0.15, 0.38, 0.),
-                    layer(Noise, 8500., 1100., 0.12, 0.39, 0.),
-                    layer(Pluck, 920., 260., 0.22, 0.27, 0.027),
+                    recorded(clip!("harpoon"), 1.03, 0.77, 0.),
+                    recorded(clip!("spray"), 1.5, 0.26, 0.),
+                    layer(Pluck, 920., 260., 0.22, 0.16, 0.027),
                 ]
             }
         }
@@ -256,9 +260,9 @@ fn layers(id: &str) -> &'static [Layer] {
         "geada" => {
             const {
                 &[
-                    layer(Noise, 8900., 2100., 0.067, 0.32, 0.),
-                    layer(Glass, 1550., 800., 0.14, 0.35, 0.),
-                    layer(Glass, 2280., 1960., 0.21, 0.13, 0.043),
+                    recorded(clip!("frost"), 1.11, 0.63, 0.),
+                    recorded(clip!("crack"), 0.86, 0.5, 0.),
+                    layer(Glass, 2280., 1960., 0.21, 0.085, 0.043),
                 ]
             }
         }
@@ -266,8 +270,8 @@ fn layers(id: &str) -> &'static [Layer] {
         "roqueiro" => {
             const {
                 &[
-                    layer(Buzz, 148., 72., 0.23, 0.57, 0.),
-                    layer(Pluck, 294., 145., 0.12, 0.28, 0.),
+                    recorded(clip!("bass"), 1.03, 0.74, 0.),
+                    layer(Pluck, 294., 145., 0.12, 0.14, 0.),
                     layer(Noise, 1900., 600., 0.09, 0.20, 0.024),
                 ]
             }
@@ -276,9 +280,9 @@ fn layers(id: &str) -> &'static [Layer] {
         "bomba" => {
             const {
                 &[
-                    layer(Sine, 170., 37., 0.27, 0.65, 0.),
-                    layer(Noise, 3500., 220., 0.22, 0.49, 0.),
-                    layer(Wood, 280., 130., 0.19, 0.31, 0.065),
+                    recorded(clip!("cannon"), 1.16, 0.79, 0.),
+                    layer(Sine, 170., 37., 0.27, 0.28, 0.),
+                    recorded(clip!("husk"), 0.97, 0.32, 0.065),
                 ]
             }
         }
@@ -286,9 +290,9 @@ fn layers(id: &str) -> &'static [Layer] {
         "apicultor" => {
             const {
                 &[
-                    layer(Buzz, 215., 360., 0.21, 0.31, 0.),
-                    layer(Buzz, 236., 410., 0.16, 0.25, 0.017),
-                    layer(Noise, 2750., 800., 0.15, 0.25, 0.024),
+                    recorded(clip!("nectar"), 0.89, 0.51, 0.),
+                    recorded(clip!("hive"), 1.44, 0.32, 0.015),
+                    layer(Noise, 2750., 800., 0.15, 0.19, 0.024),
                 ]
             }
         }
@@ -296,8 +300,8 @@ fn layers(id: &str) -> &'static [Layer] {
         "maquinista" => {
             const {
                 &[
-                    layer(Noise, 4200., 340., 0.095, 0.41, 0.),
-                    layer(Bell, 460., 330., 0.075, 0.28, 0.008),
+                    recorded(clip!("spray"), 1.19, 0.51, 0.),
+                    recorded(clip!("latch"), 1.39, 0.51, 0.008),
                     layer(Wood, 260., 105., 0.075, 0.24, 0.014),
                 ]
             }
@@ -307,11 +311,10 @@ fn layers(id: &str) -> &'static [Layer] {
         "maquinista_alt" => {
             const {
                 &[
-                    layer(Noise, 9200., 980., 0.048, 0.58, 0.),
-                    layer(Sine, 285., 89., 0.085, 0.38, 0.),
-                    layer(Bell, 1320., 940., 0.16, 0.28, 0.007),
-                    layer(Noise, 4800., 1950., 0.036, 0.23, 0.058),
-                    layer(Bell, 820., 610., 0.10, 0.24, 0.061),
+                    recorded(clip!("bolt"), 1.04, 0.68, 0.),
+                    layer(Sine, 285., 89., 0.085, 0.24, 0.),
+                    layer(Bell, 1320., 940., 0.16, 0.12, 0.007),
+                    recorded(clip!("latch"), 1.79, 0.27, 0.058),
                 ]
             }
         }
@@ -319,9 +322,9 @@ fn layers(id: &str) -> &'static [Layer] {
         "ferreiro" => {
             const {
                 &[
-                    layer(Bell, 580., 520., 0.25, 0.44, 0.),
-                    layer(Wood, 220., 100., 0.14, 0.44, 0.),
-                    layer(Noise, 7200., 1900., 0.061, 0.29, 0.005),
+                    recorded(clip!("hammer"), 0.93, 0.81, 0.),
+                    layer(Wood, 220., 100., 0.14, 0.27, 0.),
+                    layer(Noise, 7200., 1900., 0.061, 0.12, 0.005),
                 ]
             }
         }
@@ -329,10 +332,10 @@ fn layers(id: &str) -> &'static [Layer] {
         "arqueiro" => {
             const {
                 &[
-                    layer(Pluck, 420., 190., 0.12, 0.36, 0.),
-                    layer(Wood, 680., 470., 0.062, 0.30, 0.),
-                    layer(Noise, 7500., 2250., 0.052, 0.34, 0.),
-                    layer(Reed, 1040., 570., 0.17, 0.19, 0.034),
+                    recorded(clip!("bow"), 1., 0.79, 0.),
+                    layer(Wood, 680., 470., 0.062, 0.17, 0.),
+                    layer(Noise, 7500., 2250., 0.052, 0.21, 0.),
+                    layer(Reed, 1040., 570., 0.17, 0.08, 0.034),
                 ]
             }
         }
@@ -340,9 +343,9 @@ fn layers(id: &str) -> &'static [Layer] {
         "medico" => {
             const {
                 &[
-                    layer(Noise, 6200., 830., 0.081, 0.36, 0.),
-                    layer(Pluck, 1090., 495., 0.092, 0.29, 0.003),
-                    layer(Wood, 560., 198., 0.044, 0.34, 0.012),
+                    recorded(clip!("spray"), 1.42, 0.42, 0.),
+                    layer(Pluck, 1090., 495., 0.092, 0.12, 0.003),
+                    recorded(clip!("bolt"), 1.49, 0.47, 0.012),
                     layer(Glass, 1760., 1720., 0.096, 0.11, 0.046),
                 ]
             }
@@ -351,10 +354,10 @@ fn layers(id: &str) -> &'static [Layer] {
         "cartografo" => {
             const {
                 &[
-                    layer(Buzz, 645., 188., 0.118, 0.27, 0.),
-                    layer(Noise, 4400., 1560., 0.038, 0.31, 0.),
-                    layer(Bell, 880., 823., 0.20, 0.29, 0.012),
-                    layer(Sine, 1240., 1232., 0.103, 0.17, 0.061),
+                    recorded(clip!("compass"), 1., 0.68, 0.),
+                    layer(Noise, 4400., 1560., 0.038, 0.24, 0.),
+                    layer(Bell, 880., 823., 0.20, 0.14, 0.012),
+                    layer(Sine, 1240., 1232., 0.103, 0.08, 0.061),
                 ]
             }
         }
@@ -362,10 +365,10 @@ fn layers(id: &str) -> &'static [Layer] {
         "ninja" => {
             const {
                 &[
-                    layer(Noise, 920., 6800., 0.067, 0.28, 0.),
-                    layer(Noise, 7000., 460., 0.145, 0.42, 0.037),
-                    layer(Bell, 2430., 1790., 0.14, 0.19, 0.065),
-                    layer(Sine, 275., 96., 0.10, 0.23, 0.061),
+                    recorded(clip!("swish"), 1.73, 0.43, 0.),
+                    recorded(clip!("knife"), 1.14, 0.63, 0.037),
+                    layer(Bell, 2430., 1790., 0.14, 0.09, 0.065),
+                    layer(Sine, 275., 96., 0.10, 0.15, 0.061),
                 ]
             }
         }
@@ -445,7 +448,12 @@ impl super::Voice {
         let roar = (j.body - j.bass) * 2.65 + (self.filter_slow - j.body) * 0.68;
         let air = (self.filter - self.filter_slow) * (0.14 + ignition * 0.32 + gust * 0.18);
         let crackle = (white - self.filter) * j.ember * 0.14;
-        ((roar + air) * (1. + gust) + crackle) * j.flow * (remaining * 90.).min(1.)
+        let flare = if ignition > 0. {
+            clip!("flare").at(self.age as f32 * dt * Clip::RATE * 1.4) * ignition * 0.38
+        } else {
+            0.
+        };
+        ((roar + air) * (1. + gust) + crackle + flare) * j.flow * (remaining * 90.).min(1.)
     }
 }
 
@@ -483,7 +491,8 @@ impl Mixer {
         } else {
             Bus::Effects
         };
-        self.weapon_notes(id, volume, pan, bus, world, 0.);
+        let onset = world.map_or(0., |s| s.onset);
+        self.weapon_notes(id, volume, pan, bus, world, onset);
     }
 
     pub(super) fn weapon_notes(
@@ -521,16 +530,20 @@ impl Mixer {
             let frequency = pitch * (1. + variation * jitter);
             let delay = layer.delay * (1. + jitter * 0.10);
             let attack = if layer.patch == Noise { 0.0015 } else { 0.003 };
-            let mut note = Note::new(
-                layer.patch,
-                layer.start * frequency,
-                layer.end * frequency,
-                layer.duration,
-                layer.gain * volume * (1. + jitter * 0.045),
-            )
+            let gain = layer.gain * volume * (1. + jitter * 0.045);
+            let mut note = match layer.patch {
+                Sample(sound) => sound.note(layer.start * pitch * (1. + 0.018 * jitter), gain),
+                _ => Note::new(
+                    layer.patch,
+                    layer.start * frequency,
+                    layer.end * frequency,
+                    layer.duration,
+                    gain,
+                )
+                .attack(attack),
+            }
             .pan(pan)
             .at(delay + onset)
-            .attack(attack)
             .on(bus);
             if bus == Bus::WorldEffects {
                 note = note.in_world(occluded);

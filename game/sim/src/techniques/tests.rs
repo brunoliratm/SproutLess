@@ -139,11 +139,29 @@ fn main_barrel_ammunition_never_splits_and_the_q_fuses_are_distinct() {
 }
 
 #[test]
-fn serena_reaches_the_new_edge_but_not_through_cover() {
+fn offensive_previews_show_the_field_radius_that_will_be_cast() {
+    for (hero, radius) in [
+        ("maracuja", 4.),
+        ("geada", 3.5),
+        ("bananeira", 3.),
+        ("melancia", 2.5),
+    ] {
+        let mut g = lane(hero);
+        let preview = g.power_preview();
+        assert!(preview.valid, "{hero}");
+        assert_eq!(preview.radius, radius, "{hero}");
+        g.use_power();
+        assert!(!g.fields.is_empty(), "{hero}");
+        assert!(g.fields.iter().all(|f| f.r == preview.radius), "{hero}");
+    }
+}
+
+#[test]
+fn serena_reaches_the_edge_but_not_through_cover() {
     let mut g = lane("maracuja");
-    g.enemies[0].pos = Vec3::X * 6.25;
-    g.enemies[1].pos = Vec3::X * 6.76;
-    g.enemies[2].pos = Vec3::NEG_X * 4.;
+    g.enemies[0].pos = Vec3::X * (POLLEN_RADIUS - 0.1);
+    g.enemies[1].pos = Vec3::X * (POLLEN_RADIUS + 0.1);
+    g.enemies[2].pos = Vec3::NEG_X * 3.;
     g.world.obstacles.push(Obstacle {
         x: -2.,
         z: 0.,
@@ -165,7 +183,7 @@ fn serena_reaches_the_new_edge_but_not_through_cover() {
 #[test]
 fn nival_needs_a_target_and_earns_only_one_shield_per_storm() {
     let mut g = lane("geada");
-    g.field("hail", Vec3::NEG_Z * 5., 5.5, 5., "#88deff", 21., 0);
+    g.field("hail", Vec3::NEG_Z * 5., HAIL_RADIUS, 5., "#88deff", 21., 0);
     g.update_fields(0.04);
     assert_eq!(g.player.shield, 0.);
     g.enemies[0].pos = Vec3::NEG_Z * 5.;
@@ -186,7 +204,7 @@ fn fresh_freeze_rewards_nival_without_shortening_an_earlier_chill() {
     g.enemies[0].slow = 2.4;
     let prior = g.time + 2.4;
     g.enemies[0].conditions.ice_until = prior;
-    g.field("hail", pos, 5.5, 5., "#88deff", 21., 0);
+    g.field("hail", pos, HAIL_RADIUS, 5., "#88deff", 21., 0);
     g.update_fields(0.04);
     assert!(g.enemies[0].frozen > 0.);
     assert_eq!(g.enemies[0].conditions.ice_until, prior);

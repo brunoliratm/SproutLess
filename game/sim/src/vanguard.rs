@@ -471,6 +471,7 @@ impl Game {
                     r.phase = ForgePhase::Recover;
                     r.elapsed = 0.;
                     r.wall = false;
+                    self.world_sound(self.player.pos, "snap", 0.65);
                 }
             }
             Some("Curar") => self.end_rhythm(0),

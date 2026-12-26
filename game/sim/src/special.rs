@@ -59,8 +59,14 @@ impl Game {
 
     pub(crate) fn repeat_power(&mut self) {
         match self.hero.id.as_str() {
-            "milho" => self.player.stance.left = 0.,
-            "mergulhador" => self.release_cable(Target::Player),
+            "milho" => {
+                self.player.stance.left = 0.;
+                self.world_sound(self.player.pos, "release", 0.44);
+            }
+            "mergulhador" => {
+                self.release_cable(Target::Player);
+                self.world_sound(self.eye(), "snap", 0.5);
+            }
             "abacaxi" | "cebola" => self.repeat_orchard(),
             "lirio" => {
                 let p = self.artifacts_preview();

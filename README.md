@@ -16,7 +16,11 @@ The **17 plants** have plenty of ways to hold their ground. Pipô puts down root
 
 The **13 zombies** have a few tricks of their own. Doca reels in opponents with an anchor, Bóris can raise a shield between hammer swings, and Riff hits a whole crowd with a single guitar chord.
 
-In **Sproutless 1.6.0**, the default controls are **Q** for your character’s ability, **E** to dash, and **C** for **Surge**. Each character has a unique Surge. Pipô fires faster without using ammo and sets off a popcorn blast after 0.75 seconds.
+The default controls are **Q** for your character’s ability, **E** to dash, and **C** for **Surge**. Each character has a unique Surge. Pipô fires faster without using ammo and sets off a popcorn blast after 0.75 seconds.
+
+## Sound in 1.6.1
+
+Each map has its own music. Listen for the score to change when a wave starts or a match goes into overtime. Weapons have distinct sounds, so you can tell a burst of kernels from the crack of Silvo’s bow.
 
 ## Six game modes
 

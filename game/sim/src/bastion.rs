@@ -143,6 +143,7 @@ impl Game {
         let retract = self.hero.id == "dioneia";
         let underground = self.buried();
         let p = &mut self.player;
+        let active = p.stance.active();
         let can_root = !underground && p.grounded && p.hp > 0. && p.down <= 0.
             && p.dash <= 0. && p.tow_target.is_none();
         let guarding = i.aim && !i.cancel_fire && !i.power && !i.surge;
@@ -173,6 +174,11 @@ impl Game {
             };
             self.player.stance.inset = inset;
         }
+        if retract && !active && self.player.stance.active() {
+            self.world_sound(self.player.pos, "leaf", 0.53);
+        } else if active && !self.player.stance.active() {
+            self.world_sound(self.player.pos, "release", 0.44);
+        }
     }
 
     pub(crate) fn update_bot_stance(&mut self, actor: Target, dt: f32) {
@@ -187,6 +193,7 @@ impl Game {
         let close = threat.is_some_and(|t| z.pos.distance(self.target_pos(t)) < 3.1);
         let retreat = z.evading(self.time) || z.hp < z.hp_max * 0.32;
         let threatened = self.time - z.damage_at < 0.38;
+        let active = z.stance.active();
         let z = self.bot_mut(actor);
         // Protect the vulnerable pause after a bite without abandoning a good
         // attack or replacing the tunnel as the normal escape route.
@@ -196,6 +203,11 @@ impl Game {
         }
         let leave = if retract { close } else { retreat || threat.is_none() || close };
         z.stance.tick(dt, retract, !can_root || leave);
+        if retract && !active && z.stance.active() {
+            self.npc_sound(actor, "leaf", 0.53, None);
+        } else if active && !z.stance.active() {
+            self.npc_sound(actor, "release", 0.44, None);
+        }
     }
 }
 

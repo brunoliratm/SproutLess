@@ -990,6 +990,12 @@ fn lan_bite_preserves_the_contact_and_relabels_the_attacker_in_each_view() {
             } else {
                 (&g, &client)
             };
+            let contact = attacker.events.iter().any(|e| e.kind == "sound" && e.name == "bite");
+            let audible = victim.events.iter().filter(|e| {
+                e.kind == "sound" && e.source == "world" && e.id == id
+                    && e.style == "dioneia" && matches!(e.name.as_str(), "bite" | "npc_gun")
+            });
+            assert_eq!(audible.count(), usize::from(contact), "frame {frame}");
             let mut seen = victim.events.iter().filter(|e| e.kind == "bite");
             for hit in attacker.events.iter().filter(|e| e.kind == "bite") {
                 let other = seen.next().unwrap();

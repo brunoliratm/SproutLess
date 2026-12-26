@@ -80,7 +80,7 @@ impl Game {
         self.world_sound(
             pose.pos,
             if self.artifact_kind(actor) == "ferreiro" {
-                "shield"
+                "projector"
             } else {
                 "leaf"
             },

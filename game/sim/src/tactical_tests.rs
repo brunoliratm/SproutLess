@@ -63,6 +63,53 @@ fn training() -> Game {
         7,
     )
 }
+#[test]
+fn focus_cue_requires_zoom_and_does_not_repeat_while_held() {
+    for (hero, expected) in [("abacaxi", 1), ("hortela", 0), ("milho", 0), ("vitoria", 0)] {
+        let mut g = Game::new(Config {
+            plant: hero.into(),
+            mode: "treino".into(),
+            ..Default::default()
+        }, 7);
+        let aim = Input { aim: true, ..Default::default() };
+        g.player.reload = 0.5;
+        for _ in 0..10 {
+            g.move_player(1. / 60., &aim);
+        }
+        assert!(!g.events.iter().any(|e| e.name == "aim"));
+        g.player.reload = 0.;
+        for _ in 0..30 {
+            g.move_player(1. / 60., &aim);
+        }
+        assert_eq!(g.events.iter().filter(|e| e.name == "aim").count(), expected, "{hero}");
+    }
+}
+
+#[test]
+fn footsteps_need_ground_travel_and_a_jump_has_one_landing() {
+    let mut g = training();
+    arena(&mut g, vec![wall(0., -1., 6., 0.5, 0., 4.)]);
+    g.player.pos = Vec3::ZERO;
+    g.player.yaw = 0.;
+    g.player.grounded = true;
+    let forward = Input { forward: 1., ..Default::default() };
+    for _ in 0..90 {
+        g.move_player(1. / 60., &forward);
+    }
+    assert!(!g.events.iter().any(|e| e.name == "step"));
+    g.world.obstacles.clear();
+    for _ in 0..60 {
+        g.move_player(1. / 60., &forward);
+    }
+    assert!(g.events.iter().any(|e| e.name == "step"));
+    g.events.clear();
+    g.move_player(1. / 60., &Input { jump: true, ..Default::default() });
+    for _ in 0..70 {
+        g.move_player(1. / 60., &Input::default());
+    }
+    assert_eq!(g.events.iter().filter(|e| e.name == "land").count(), 1);
+}
+
 fn teams() -> Game {
     Game::new(
         Config {

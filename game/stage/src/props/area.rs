@@ -57,10 +57,12 @@ impl DrawList {
         let time = age * if simple { 0.33 } else { 1. };
         let mut seed = f.id as u32 ^ 0x343692;
         // Keep the footprint still while the material above it moves.
+        // Acid has a solid footprint. Reserve room for each patch's outer edge.
+        let spread = if f.kind == "acid" { 0.70 } else { 0.89 };
         let count = if simple { 7 } else { 13 };
         for j in 0..count {
             let a = j as f32 * 2.4 + 0.31 * rand(&mut seed);
-            let r = f.r * (j as f32 / count as f32).sqrt() * 0.89;
+            let r = f.r * (j as f32 / count as f32).sqrt() * spread;
             let phase = rand(&mut seed);
             let size = (0.36 + 0.12 * rand(&mut seed)) * f.r.min(2.65);
             let u = (time * 1.22 + phase).fract();
@@ -95,13 +97,14 @@ impl DrawList {
                     }
                 }
                 "acid" => {
+                    let size = size.min((f.r - r) * 0.99);
                     self.add(
                         POOL,
                         p,
                         v(size, 0.035 + 0.01 * phase, size * 0.86),
                         tone * 0.85,
                         q,
-                        fade * 0.85,
+                        fade * 0.62,
                     );
                     let bubble = (0.047 + 0.056 * phase) * wave;
                     self.fade(
@@ -228,6 +231,37 @@ mod tests {
             let [a, b, c] = [pos(face[0]), pos(face[1]), pos(face[2])];
             assert!((b - a).cross(c - a).y > 0.);
             assert!(a.with_y(0.).length() < 1.01);
+        }
+    }
+
+    #[test]
+    fn every_acid_patch_stays_inside_the_damage_radius() {
+        let mut g = Game::new(broto_sim::Config::default(), 5);
+        g.world.obstacles.clear();
+        g.world.walkable.clear();
+        let mesh = pool_mesh();
+        for simple in [false, true] {
+            for radius in [1.05, 1.25] {
+                let f = Field {
+                    kind: "acid".into(),
+                    pos: Vec3::ZERO,
+                    r: radius,
+                    life: 1.,
+                    max: 1.65,
+                    color: "#c08cff".into(),
+                    ..Default::default()
+                };
+                let mut list = DrawList(Vec::new());
+                list.residue(&g, &f, Vec3::ONE, simple);
+                let mut reach: f32 = 0.;
+                for pool in list.0.iter().filter(|i| i.mesh == POOL) {
+                    for vertex in &mesh.vertices {
+                        let p = pool.transform.transform_point3(Vec3::from_slice(vertex));
+                        reach = reach.max(p.with_y(0.).length());
+                    }
+                }
+                assert!((0.90 * radius..=radius).contains(&reach), "{simple} {reach}");
+            }
         }
     }
 

@@ -61,7 +61,7 @@ const estilos = {
     power:'Proteja um aliado ou a si com duas camadas. Use de novo na última para soltar uma nuvem que corrói escudos.',
     text:'Deixa poças de ácido que corroem os escudos dos adversários.'},
   maracuja:{skill:'Jardim do sono',
-    power:'Espalhe pólen em um raio de 6,6 m. Os rivais ficam lentos e os primeiros a entrar adormecem.',
+    power:'Espalhe pólen em um raio de 4 m. Os rivais ficam lentos e os primeiros a entrar adormecem.',
     ammo:24, rate:.39, damage:34, weapon:'Dose de néctar',
     text:'Dois dardos com uma curta pausa. Seis acertos deixam o rival sonolento.'},
   bananeira:{text:'O fruto quica uma vez no piso antes de explodir. Um acerto direto é imediato.'},

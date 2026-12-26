@@ -502,7 +502,7 @@ impl Game {
                     }
                 }
             }
-            "geada" => self.bot_field(&z, "hail", at, 3.75, 4., 21., color),
+            "geada" => self.bot_field(&z, "hail", at, techniques::BOT_HAIL_RADIUS, 4., 21., color),
             "maracuja" => {
                 self.bot_field(&z, "pollen", at, techniques::POLLEN_RADIUS, 4.8, 12., color)
             }
@@ -523,7 +523,7 @@ impl Game {
                         },
                     );
             }
-            "bananeira" => self.bot_field(&z, "peel", at, 4.6, 5.4, 13., color),
+            "bananeira" => self.bot_field(&z, "peel", at, techniques::PEEL_RADIUS, 5.4, 13., color),
             _ => {}
         }
     }

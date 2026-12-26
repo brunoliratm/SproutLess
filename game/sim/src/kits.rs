@@ -287,13 +287,9 @@ impl Game {
         self.ring(origin + Vec3::Y * 0.08, MILHO_RADIUS, "#ffd25e");
     }
 
-    fn first_pop(&mut self, actor: Target, origin: Vec3) {
+    fn first_pop(&mut self, origin: Vec3) {
         self.burst(origin + Vec3::Y * 0.88, 6, "#ffef95");
-        if actor == Target::Player {
-            self.sound("ready", 0.42);
-        } else {
-            self.npc_sound(actor, "danger", 0.46, Some(origin));
-        }
+        self.world_sound(origin + Vec3::Y * 0.88, "pop", 0.72);
     }
 
     fn pop_burst(&mut self, caster: Target, origin: Vec3) {
@@ -311,6 +307,7 @@ impl Game {
             Event {
                 pos: center,
                 r: radius,
+                style: "popcorn".into(),
                 color: "#ffdf65".into(),
                 ..Default::default()
             },
@@ -318,10 +315,8 @@ impl Game {
         self.burst(center, 28, "#ffe153");
         if caster == Target::Player {
             self.player.bonus_time = MILHO_AFTER;
-            self.sound("power", 1.);
         } else {
             self.bot_mut(caster).bonus_time = MILHO_AFTER;
-            self.npc_sound(caster, "npc_power", 0.95, Some(center));
         }
         for foe in self.team_targets(!friendly) {
             if !self.target_alive(foe) || self.protected(foe) {
@@ -363,7 +358,7 @@ impl Game {
         let left = self.player.pop_prepare;
         self.player.pop_prepare = (left - dt).max(0.);
         if left > MILHO_RELEASE && self.player.pop_prepare <= MILHO_RELEASE {
-            self.first_pop(Target::Player, origin);
+            self.first_pop(origin);
         }
         if self.player.pop_prepare == 0. {
             self.pop_burst(Target::Player, origin);
@@ -388,7 +383,7 @@ impl Game {
             return false;
         }
         if z.pop_prepare > MILHO_RELEASE && z.pop_prepare - dt <= MILHO_RELEASE {
-            self.first_pop(actor, origin);
+            self.first_pop(origin);
         }
         let a = self.bot_mut(actor);
         a.pop_prepare = (a.pop_prepare - dt).max(0.);

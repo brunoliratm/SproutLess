@@ -1,4 +1,4 @@
-// All instruments, percussion and world sounds are synthesized in real time.
+// Mix a streaming stereo score, synthesized voices and short embedded effects.
 // SDL owns its mixer; the browser renders from the game thread. Both outputs
 // use a fixed voice pool and preallocated delay lines.
 use crate::profile::Settings;
@@ -7,25 +7,30 @@ use broto_sim::{Event, Game, Vec3};
 use sdl2::audio::{AudioCallback, AudioDevice, AudioSpecDesired};
 use std::f32::consts::TAU;
 
+mod clips;
 mod music;
 mod weapons;
+use clips::{clip, Clip};
 use music::Mode as MusicMode;
 use weapons::weapon_variant;
 
 const VOICES: usize = 80;
 const WORLD_VOICES: usize = 16;
-const WORLD_GROUPS: usize = 10;
+const WORLD_GROUPS: usize = 13;
 const PAN_SECTORS: usize = 3;
 const TABLE_SIZE: usize = 2048;
 const ECHO_SIZE: usize = 16_384;
 const SILENCE: f32 = 1e-15;
-// Map arrangements are softer than the menu. Leave the player's sliders
-// untouched and apply the same trim to the end-of-round melody.
-const SCORE_GAIN: f32 = 2.25;
+// The result sting has a separate level and lifetime from the map score.
+const FANFARE_GAIN: f32 = 2.25;
+const MAP_MUSIC_GAIN: f32 = 1.7;
+// Only the environmental bed is trimmed here. Footsteps and abilities
+// retain their own spatial cues and the player's unmodified effects level.
+const AMBIENCE_GAIN: f32 = 0.79;
+const MUSIC_FLOOR: f32 = 0.00001;
 
 #[derive(Copy, Clone, PartialEq, Eq)]
 enum Bus {
-    Music,
     Ambience,
     Effects,
     Preview,
@@ -42,6 +47,7 @@ impl Bus {
 
 #[derive(Copy, Clone, PartialEq, Eq)]
 enum Patch {
+    Sample(Clip),
     Sine,
     Wood,
     Pluck,
@@ -141,7 +147,7 @@ struct Voice {
 impl Voice {
     const EMPTY: Self = Self {
         patch: Patch::Sine,
-        bus: Bus::Music,
+        bus: Bus::Effects,
         left: 0.,
         right: 0.,
         phase: 0.,
@@ -196,7 +202,6 @@ impl Voice {
 
     fn importance(&self) -> f32 {
         let priority = match self.bus {
-            Bus::Music => 0.5,
             Bus::Ambience => 0.35,
             Bus::Effects | Bus::Preview | Bus::Result | Bus::ResultImpact => 1.,
             Bus::WorldEffects => 0.65,
@@ -221,6 +226,7 @@ impl Voice {
         let s = |phase: f32| sine(table, phase);
         let p = self.phase;
         let signal = match self.patch {
+            Patch::Sample(clip) => clip.at(self.age as f32 * self.hz),
             Patch::Sine => s(p),
             Patch::Wood => {
                 // Resonant struck wood, with the inharmonic overtone disappearing first.
@@ -257,7 +263,7 @@ impl Voice {
             }
         };
         // Slightly curved pitch slides only on effects. Musical notes stay in tune.
-        if !matches!(self.patch, Patch::Noise | Patch::Flame) {
+        if !matches!(self.patch, Patch::Noise | Patch::Flame | Patch::Sample(_)) {
             let slide = (t * 1.22).min(1.);
             self.phase += self.hz + (self.end_hz - self.hz) * slide;
             // Keep precision over long notes; retain the integral cycles for inharmonic partials.
@@ -275,7 +281,7 @@ impl Voice {
         if self.fade_rate > 0. {
             self.fade = (self.fade - self.fade_rate).max(0.);
         }
-        if self.patch == Patch::Flame {
+        if matches!(self.patch, Patch::Flame | Patch::Sample(_)) {
             signal * self.fade
         } else {
             signal * onset * (tail * 0.65 + tail * tail * 0.35) * release * self.fade
@@ -387,45 +393,6 @@ impl World {
     }
 }
 
-// The title motif from the original game, followed by a contrasting B section.
-// All tunes and arrangements are original to Sproutless.
-const MELODY: [[i32; 16]; 16] = [
-    [76, 0, 79, 81, 0, 79, 76, 0, 72, 0, 74, 0, 76, 0, 0, 0],
-    [72, 0, 76, 0, 79, 0, 81, 0, 79, 76, 0, 74, 0, 0, 72, 0],
-    [69, 0, 72, 0, 76, 0, 0, 0, 72, 0, 74, 0, 76, 77, 76, 0],
-    [74, 0, 71, 0, 67, 0, 0, 71, 74, 0, 79, 0, 0, 0, 0, 0],
-    [76, 0, 0, 79, 0, 81, 0, 79, 0, 76, 0, 72, 0, 74, 0, 0],
-    [72, 0, 74, 0, 76, 0, 79, 0, 81, 0, 76, 0, 72, 0, 0, 0],
-    [77, 0, 81, 0, 0, 79, 0, 77, 76, 0, 72, 0, 74, 0, 0, 0],
-    [74, 0, 0, 71, 72, 0, 74, 0, 79, 0, 0, 0, 0, 0, 0, 0],
-    [76, 0, 79, 0, 84, 0, 0, 83, 81, 0, 76, 0, 79, 0, 0, 0],
-    [77, 0, 81, 0, 0, 79, 77, 0, 72, 0, 76, 0, 77, 0, 0, 0],
-    [74, 0, 77, 0, 81, 0, 0, 84, 81, 0, 77, 0, 76, 0, 0, 0],
-    [71, 0, 74, 0, 77, 0, 79, 0, 74, 0, 71, 0, 67, 0, 0, 0],
-    [72, 0, 76, 0, 79, 0, 84, 0, 83, 0, 79, 0, 76, 0, 0, 0],
-    [81, 0, 76, 0, 72, 0, 0, 74, 76, 0, 79, 0, 81, 0, 0, 0],
-    [77, 0, 0, 81, 0, 84, 0, 81, 79, 0, 77, 0, 76, 0, 74, 0],
-    [74, 0, 77, 0, 79, 0, 0, 0, 71, 0, 0, 74, 0, 72, 0, 0],
-];
-const CHORDS: [(i32, i32, i32); 16] = [
-    (48, 4, 11),
-    (45, 3, 10),
-    (41, 4, 11),
-    (43, 4, 10),
-    (48, 4, 11),
-    (45, 3, 10),
-    (41, 4, 11),
-    (43, 4, 10),
-    (45, 3, 10),
-    (41, 4, 11),
-    (38, 3, 10),
-    (43, 4, 10),
-    (48, 4, 11),
-    (45, 3, 10),
-    (41, 4, 11),
-    (43, 4, 10),
-];
-
 struct Mixer {
     voices: [Voice; VOICES],
     table: [f32; TABLE_SIZE],
@@ -440,7 +407,7 @@ struct Mixer {
     score_mode: MusicMode,
     match_music: music::MatchMusic,
     match_time: f32,
-    score_tempo: f32,
+    score: music::Score,
     step: usize,
     until_step: f32,
     random: u32,
@@ -460,6 +427,7 @@ struct Mixer {
     tension: f32,
     world: World,
     until_world: f32,
+    world_detail: bool,
     wind_phase: f32,
     wind_fast: [f32; 2],
     wind_slow: [f32; 2],
@@ -492,7 +460,7 @@ impl Mixer {
             score_mode: MusicMode::Defense,
             match_music: Default::default(),
             match_time: 0.,
-            score_tempo: 0.,
+            score: Default::default(),
             step: 0,
             until_step: rate * 0.06,
             random: 0x8371_acd5,
@@ -512,6 +480,7 @@ impl Mixer {
             tension: 0.,
             world: World::Garden,
             until_world: rate * 0.7,
+            world_detail: false,
             wind_phase: 0.,
             wind_fast: [0.; 2],
             wind_slow: [0.; 2],
@@ -527,12 +496,21 @@ impl Mixer {
     }
 
     fn set_world(&mut self, world: World) {
-        if self.world != world && self.score_stage == Stage::Play {
-            self.restart_score();
+        if self.world != world {
+            self.world_detail = false;
+            for voice in &mut self.voices {
+                if voice.active() && voice.bus == Bus::Ambience {
+                    voice.fade_rate = 1. / (self.rate * 0.12);
+                }
+            }
+            self.until_world = self.rate * 0.75;
+            if self.score_stage == Stage::Play {
+                self.restart_score();
+            }
         }
         self.world = world;
         let (gain, high, low) = world.bed();
-        self.wind_gain = gain;
+        self.wind_gain = gain * 0.46;
         self.wind_high = 1. - (-TAU * high / self.rate).exp();
         self.wind_low = 1. - (-TAU * low / self.rate).exp();
     }
@@ -558,6 +536,7 @@ impl Mixer {
             }
         }
         if matches!(stage, Stage::Play | Stage::Menu) && self.score_stage != stage {
+            self.world_detail = false;
             self.score_stage = stage;
             self.match_time = 0.;
             self.match_music = Default::default();
@@ -568,20 +547,13 @@ impl Mixer {
     }
 
     fn restart_score(&mut self) {
-        // A brief release avoids overlapping unrelated keys when entering a map.
-        for voice in self
-            .voices
-            .iter_mut()
-            .filter(|v| v.active() && v.bus == Bus::Music)
-        {
-            if voice.delay > 0 {
-                *voice = Voice::EMPTY;
-            } else {
-                voice.fade_rate = 1. / (self.rate * 0.18);
-            }
+        if self.gain_music <= MUSIC_FLOOR {
+            // A frozen, inaudible cursor must not fade back in with the new cue.
+            self.score = Default::default();
+        } else {
+            self.score.release(self.rate);
         }
         self.step = 0;
-        self.score_tempo = 0.;
         self.until_step = self.rate * 0.18;
     }
 
@@ -688,7 +660,7 @@ impl Mixer {
                     Bus::Effects | Bus::Preview | Bus::Result | Bus::ResultImpact => true,
                     Bus::WorldEffects if world_full => v.bus == Bus::WorldEffects,
                     Bus::WorldEffects => v.bus != Bus::Effects,
-                    _ => matches!(v.bus, Bus::Music | Bus::Ambience),
+                    Bus::Ambience => v.bus == Bus::Ambience,
                 })
                 .filter(|(_, v)| note.bus.is_result() || v.importance() < candidate)
                 .min_by(|(_, a), (_, b)| a.importance().total_cmp(&b.importance()))
@@ -700,169 +672,39 @@ impl Mixer {
         }
     }
 
-    fn score_note(&mut self, patch: Patch, key: i32, duration: f32, gain: f32, pan: f32, lag: f32) {
-        let hz = midi(key);
-        self.add(
-            Note::new(patch, hz, hz, duration, gain)
-                .on(Bus::Music)
-                .pan(pan)
-                .at(lag),
-        );
-    }
-
-    fn score_step(&mut self, battle: bool) {
-        let bar = self.step / 16 % CHORDS.len();
-        let n = self.step % 16;
-        let (root, third, seventh) = CHORDS[bar];
-        let beat = 60. / if battle { 132. } else { 104. };
-        let swing = if n % 2 != 0 { 0.017 } else { 0. };
-        let variation = bar >= 8;
-        let intensity = if battle { self.tension } else { 0. };
-
-        if [0, 3, 8, 11, 14].contains(&n) && (battle || n != 3) {
-            let bass = root
-                + match n {
-                    3 | 8 => 7,
-                    11 => 12,
-                    14 if battle => 7,
-                    _ => 0,
-                };
-            self.score_note(Patch::Pluck, bass, beat * 0.63, 0.18, 0., swing);
-            self.score_note(Patch::Sine, bass - 12, beat * 0.63, 0.12, 0., swing);
-        }
-        if [2, 6, 10, 15].contains(&n) {
-            for (i, interval) in [third, 7, seventh].into_iter().enumerate() {
-                let key = root + 12 + interval;
-                self.score_note(
-                    if battle { Patch::Reed } else { Patch::Pluck },
-                    key,
-                    beat * 0.41,
-                    if battle { 0.037 } else { 0.058 },
-                    -0.58 + i as f32 * 0.43,
-                    swing + i as f32 * 0.010,
-                );
-            }
-        }
-        if variation && (n == 0 || n == 8) {
-            self.score_note(Patch::Reed, root + 24, beat * 1.42, 0.045, -0.46, 0.);
-            self.score_note(Patch::Sine, root + 19, beat * 1.5, 0.045, 0.55, 0.016);
-        }
-        if n % 8 == 0 || battle && (n == 10 || intensity > 0.55 && n == 6) {
-            self.add(Note::new(Patch::Sine, 128., 39., 0.19, 0.29).on(Bus::Music));
-            self.add(Note::new(Patch::Wood, 83., 54., 0.12, 0.08).on(Bus::Music));
-        }
-        if n % 8 == 4 {
-            self.add(
-                Note::new(Patch::Noise, 4200., 320., 0.135, 0.13)
-                    .on(Bus::Music)
-                    .pan(0.12),
-            );
-            self.add(
-                Note::new(Patch::Wood, 191., 142., 0.13, 0.095)
-                    .on(Bus::Music)
-                    .pan(0.12),
-            );
-        }
-        if n % 4 == 2 || battle && n % 2 != 0 {
-            self.add(
-                Note::new(
-                    Patch::Noise,
-                    10_200.,
-                    4100.,
-                    if n == 14 { 0.13 } else { 0.055 },
-                    0.073,
-                )
-                .on(Bus::Music)
-                .pan(0.58)
-                .at(swing),
-            );
-        }
-        if n % 8 == 3 || variation && n % 8 == 7 {
-            self.score_note(Patch::Wood, root + 31, 0.09, 0.046, -0.55, swing);
-        }
-        let key = MELODY[bar][n];
-        if key != 0 && (!battle || n % 3 != 0 || variation) {
-            let lead = if battle {
-                Patch::Reed
-            } else if variation {
-                Patch::Bell
-            } else {
-                Patch::Wood
-            };
-            self.score_note(
-                lead,
-                key,
-                beat * 0.77,
-                if battle { 0.10 } else { 0.17 },
-                -0.21,
-                swing,
-            );
-            self.score_note(
-                Patch::Pluck,
-                key + 12,
-                beat * 0.22,
-                0.034,
-                0.35,
-                swing + 0.007,
-            );
-        }
-        if battle && intensity > 0.4 && [1, 5, 7, 13].contains(&n) {
-            self.score_note(
-                Patch::Buzz,
-                root + if n == 7 { 24 } else { 19 },
-                0.14,
-                0.09 * intensity,
-                -0.35,
-                swing,
-            );
-        }
-        if n == 15 && bar % 4 == 3 {
-            self.add(
-                Note::new(Patch::Noise, 7700., 1500., 0.19, 0.075)
-                    .on(Bus::Music)
-                    .pan(-0.4),
-            );
-        }
-        self.step = (self.step + 1) % (CHORDS.len() * 16);
-        self.until_step += self.rate * beat / 4.;
-    }
-
     fn world_event(&mut self) {
-        let pan = random(&mut self.random) * 0.84;
-        let variation = random(&mut self.random);
-        let (patch, start, end, duration, gain) = match self.world {
-            World::Garden | World::Farm => (Patch::Sine, 1970., 2860., 0.13, 0.058),
-            World::Autumn => (Patch::Noise, 4300., 1550., 0.8, 0.07),
-            World::Desert | World::Snow => (Patch::Noise, 1850., 440., 1.4, 0.12),
-            World::City => (Patch::Buzz, 126., 114., 1.2, 0.038),
-            World::Coast => (Patch::Noise, 1650., 260., 1.9, 0.14),
-            World::Jungle => (Patch::Sine, 2600., 1800., 0.19, 0.064),
-            World::Volcano => (Patch::Wood, 76., 38., 1.5, 0.09),
-            World::Fungi => (Patch::Bell, 837., 720., 0.56, 0.055),
-            World::Canal => (Patch::Wood, 520., 215., 0.29, 0.053),
-            World::Port => (Patch::Bell, 324., 313., 0.7, 0.052),
+        // Keep the continuous wind underneath irregular, map-specific sounds.
+        // Narrower panning leaves the sides clear for footsteps and projectiles.
+        let garden = [(clip!("garden"), 0.088), (clip!("canopy"), 0.114)];
+        let sounds = match self.world {
+            World::Snow => [(clip!("snow"), 0.091), (clip!("icicles"), 0.076)],
+            // The browser demo only includes Vila and Neve. Keep the other
+            // locations' recordings out of WebAssembly.
+            _ if cfg!(target_arch = "wasm32") => garden,
+            World::Garden => garden,
+            World::Farm => [(clip!("farm"), 0.075), (clip!("rooster"), 0.056)],
+            World::Autumn => [(clip!("autumn"), 0.096), (clip!("garden"), 0.051)],
+            World::Desert => [(clip!("desert"), 0.081), (clip!("awning"), 0.063)],
+            World::City => [(clip!("city"), 0.079), (clip!("tram"), 0.075)],
+            World::Coast => [(clip!("coast"), 0.114), (clip!("gulls"), 0.054)],
+            World::Jungle => [(clip!("jungle"), 0.077), (clip!("canopy"), 0.086)],
+            World::Volcano => [(clip!("volcano"), 0.121), (clip!("embers"), 0.096)],
+            World::Fungi => [(clip!("fungi"), 0.086), (clip!("crickets"), 0.046)],
+            World::Canal => [(clip!("canal"), 0.099), (clip!("frog"), 0.055)],
+            World::Port => [(clip!("port"), 0.105), (clip!("mooring"), 0.090)],
         };
-        self.add(
-            Note::new(patch, start * (1. + variation * 0.11), end, duration, gain)
-                .on(Bus::Ambience)
-                .pan(pan)
-                .attack(duration * 0.2),
-        );
-        if matches!(self.world, World::Garden | World::Farm | World::Jungle) {
-            self.add(
-                Note::new(Patch::Sine, end * 0.91, end * 1.11, 0.1, gain * 0.8)
-                    .on(Bus::Ambience)
-                    .pan(pan)
-                    .at(0.16)
-                    .attack(0.02),
-            );
-        }
-        self.until_world += self.rate * (2.7 + (variation + 1.) * 2.6);
+        let (sound, gain) = sounds[self.world_detail as usize];
+        self.world_detail = !self.world_detail;
+        let pan = random(&mut self.random) * 0.52;
+        let speed = 1. + random(&mut self.random) * 0.10;
+        let note = sound.note(speed, gain).on(Bus::Ambience).pan(pan);
+        self.add(note);
+        self.until_world += self.rate * (note.duration + 2.6 + random(&mut self.random) * 2.3);
     }
 
     fn wind(&mut self) -> [f32; 2] {
         let rise = sine(&self.table, self.wind_phase) * 0.28 + 0.55;
-        self.wind_phase += 0.29 / self.rate;
+        self.wind_phase += 0.12 / self.rate;
         if self.wind_phase >= 1. {
             self.wind_phase -= 1.;
         }
@@ -882,14 +724,12 @@ impl Mixer {
         let announcing = play && self.result_announced;
         let music =
             self.stage == Stage::Menu || (play && !announcing && self.match_music.level > 0.);
-        if music {
+        let render_score = music || self.gain_music > MUSIC_FLOOR;
+        // During the short pause fade, advance the beat and the audio together.
+        if music || (render_score && !play && self.score.playing()) {
             self.until_step -= 1.;
             if self.until_step <= 0. {
-                if play {
-                    music::step(self);
-                } else {
-                    self.score_step(false);
-                }
+                music::step(self);
             }
         }
         if play && !announcing {
@@ -903,9 +743,13 @@ impl Mixer {
         let target_music = if announcing {
             0.
         } else if play {
-            self.volume_music * SCORE_GAIN * self.match_music.level * (1. - 0.10 * self.tension)
+            self.volume_music
+                * MAP_MUSIC_GAIN
+                * self.match_music.level
+                * self.score_mode.gain()
+                * (1. - 0.24 * self.tension)
         } else if music {
-            self.volume_music * 1.4
+            self.volume_music * self.score.menu_gain()
         } else {
             0.
         };
@@ -915,18 +759,26 @@ impl Mixer {
             self.result_filter = [0.; 2];
         }
         let target_ambience = if play {
-            self.volume_fx * (1. - 0.72 * self.result_mix)
+            self.volume_fx
+                * AMBIENCE_GAIN
+                * (1. - 0.50 * self.tension)
+                * (1. - 0.72 * self.result_mix)
         } else {
             0.
         };
         self.gain_master += self.glide * (if active { 1. } else { 0. } - self.gain_master);
         self.gain_music += self.glide * (target_music - self.gain_music);
-        self.gain_fanfare += self.glide * (self.volume_music * SCORE_GAIN - self.gain_fanfare);
+        self.gain_fanfare += self.glide * (self.volume_music * FANFARE_GAIN - self.gain_fanfare);
         self.gain_ambience += self.glide * (target_ambience - self.gain_ambience);
         self.gain_fx += self.glide * (self.volume_fx - self.gain_fx);
         let wind = self.wind();
         let mut left = wind[0] * self.gain_ambience;
         let mut right = wind[1] * self.gain_ambience;
+        if render_score {
+            let [l, r] = self.score.sample();
+            left += l * self.gain_music;
+            right += r * self.gain_music;
+        }
         let mut world_left = 0.;
         let mut world_right = 0.;
         let mut result_left = 0.;
@@ -935,7 +787,6 @@ impl Mixer {
         let mut reverb_right = 0.;
         for voice in self.voices.iter_mut().filter(|v| v.active()) {
             let (gain, wet) = match voice.bus {
-                Bus::Music => (self.gain_music, 0.24),
                 Bus::Ambience => (self.gain_ambience, 0.14),
                 Bus::Effects => (self.gain_fx * (1. - 0.74 * self.result_mix), 0.075),
                 Bus::Preview => (self.gain_fx, 0.),
@@ -1042,6 +893,7 @@ enum Cue {
     Lose,
     Reload,
     Loaded,
+    Aim,
     Jump,
     Step,
     Dash,
@@ -1076,6 +928,13 @@ enum Cue {
     Shell,
     Pressure,
     Surge,
+    SurgeEnd,
+    Release,
+    Projector,
+    Root,
+    Pop,
+    PopBurst,
+    Vortex,
     BossPhase,
     Slip,
     TripwireBell,
@@ -1105,6 +964,7 @@ impl Cue {
             "lose" => Self::Lose,
             "reload" => Self::Reload,
             "loaded" => Self::Loaded,
+            "aim" => Self::Aim,
             "jump" => Self::Jump,
             "step" => Self::Step,
             "dash" => Self::Dash,
@@ -1128,7 +988,7 @@ impl Cue {
             "shield" => Self::Shield,
             "nearby" => Self::Nearby,
             "npc_step" => Self::NpcStep,
-            "npc_land" => Self::NpcLand,
+            "land" | "npc_land" => Self::NpcLand,
             "npc_power" => Self::NpcPower,
             "bow" => Self::Bow,
             "npc_gun" => Self::NpcGun,
@@ -1138,6 +998,12 @@ impl Cue {
             "shell" => Self::Shell,
             "pressure" => Self::Pressure,
             "surge" => Self::Surge,
+            "surge_end" => Self::SurgeEnd,
+            "release" => Self::Release,
+            "projector" => Self::Projector,
+            "root" => Self::Root,
+            "pop" => Self::Pop,
+            "vortex" => Self::Vortex,
             "boss_phase" => Self::BossPhase,
             "slip" => Self::Slip,
             "bell" => Self::TripwireBell,
@@ -1156,7 +1022,6 @@ impl Cue {
             Self::Danger => 0,
             Self::Power
             | Self::NpcPower
-            | Self::Surge
             | Self::Dig
             | Self::Emerge
             | Self::Shell
@@ -1170,12 +1035,19 @@ impl Cue {
             Self::Blast => 3,
             Self::NpcStep | Self::NpcLand | Self::Jump | Self::Dash | Self::Slip => 4,
             Self::TripwireBell
+            | Self::Release
+            | Self::Projector
+            | Self::Root
             | Self::IceCrackle
             | Self::LeafFold
             | Self::CrystalSpark
             | Self::DeviceSnap
             | Self::GhostWhizz
             | Self::Shield => 9,
+            // These warnings must survive a simultaneous heal or explosion.
+            Self::Surge => 10,
+            Self::Vortex => 11,
+            Self::Pop | Self::PopBurst => 12,
             _ => return None,
         })
     }
@@ -1184,7 +1056,7 @@ impl Cue {
         match self {
             Self::NpcStep => 10.,
             Self::NpcLand => 14.,
-            Self::Cannon | Self::Blast | Self::Danger => 40.,
+            Self::Cannon | Self::Blast | Self::PopBurst | Self::Danger => 40.,
             Self::BossPhase => 45.,
             _ => 30.,
         }
@@ -1209,6 +1081,7 @@ impl Cue {
             Self::BossPhase => 0.55,
             Self::Hurt | Self::Shield => 0.11,
             Self::Step => 0.13,
+            Self::Aim => 0.24,
             Self::Slip => 0.38,
             _ => 0.032,
         }
@@ -1217,6 +1090,10 @@ impl Cue {
 
 impl Mixer {
     fn cue(&mut self, cue: Cue, volume: f32, pan: f32) {
+        self.local_cue(cue, volume, pan, "");
+    }
+
+    fn local_cue(&mut self, cue: Cue, volume: f32, pan: f32, style: &str) {
         if self.muted || self.volume_fx == 0. || self.stage == Stage::Silent {
             return;
         }
@@ -1227,21 +1104,19 @@ impl Mixer {
             return;
         }
         self.last_cue[i] = Some(self.frame);
-        self.cue_notes(cue, volume, pan, None);
+        self.cue_notes(cue, volume, pan, style, None);
     }
 
     fn world_cue(&mut self, sound: WorldCue<'_>, group: usize, sector: usize) {
         if self.muted || self.volume_fx == 0. || self.stage == Stage::Silent {
             return;
         }
-        // Keep the three kernels (69 ms apart) and armored pods (88 ms)
-        // audible while retaining the crowd limit for the rest of the squad.
-        let min_gap =
-            if matches!(sound.cue, Cue::NpcGun) && matches!(sound.style, "milho" | "cacau_alt") {
-                0.055
-            } else {
-                0.10
-            };
+        // Anonymous weapon cues still share the sector's crowd limit.
+        let min_gap = match (sound.cue, sound.style) {
+            (Cue::NpcGun, "milho") => 0.040,
+            (Cue::NpcGun, "cacau_alt") => 0.055,
+            _ => 0.10,
+        };
         let interval = (sound.cue.interval().max(min_gap) * self.rate) as u64;
         if self.last_world_cue[group][sector]
             .is_some_and(|last| self.frame.wrapping_sub(last) < interval)
@@ -1249,10 +1124,18 @@ impl Mixer {
             return;
         }
         self.last_world_cue[group][sector] = Some(self.frame);
-        self.cue_notes(sound.cue, sound.volume, sound.pan, Some(sound));
+        self.cue_notes(sound.cue, sound.volume, sound.pan, sound.style, Some(sound));
     }
 
-    fn cue_notes(&mut self, cue: Cue, volume: f32, pan: f32, world: Option<WorldCue<'_>>) {
+    fn cue_notes(
+        &mut self,
+        cue: Cue,
+        volume: f32,
+        pan: f32,
+        style: &str,
+        world: Option<WorldCue<'_>>,
+    ) {
+        use Cue::*;
         let world_style = world.map(|s| s.style);
         let occluded = world.is_some_and(|s| s.occluded);
         let volume = volume.clamp(0., 1.2);
@@ -1264,14 +1147,25 @@ impl Mixer {
                 note
             }
         };
+        // Give the material the attack. Keep the synthesis behind it to
+        // convey pitch, weight and motion, including on small speakers.
+        let mut body = volume;
+        if let Some(mut note) = cue.material(style, &mut self.random) {
+            note.volume *= volume;
+            self.add(position(note.pan(pan)));
+            body *= match cue {
+                Power | NpcPower => 0.25,
+                Surge => 1.,
+                _ => 0.62,
+            };
+        }
         let mut tone = |patch, hz, end, duration, gain: f32, lag| {
             self.add(position(
-                Note::new(patch, hz, end, duration, volume * gain)
+                Note::new(patch, hz, end, duration, body * gain)
                     .pan(pan)
                     .at(lag),
             ));
         };
-        use Cue::*;
         use Patch::{Bell, Buzz, Noise, Pluck, Reed, Sine, Wood};
         match cue {
             Hover => tone(Wood, 560., 710., 0.075, 0.105, 0.),
@@ -1285,9 +1179,9 @@ impl Mixer {
             }
             Select => self.chime(&[72, 76], 0.055, 0.19 * volume, pan, 0.24),
             Heal => self.chime_at(
-                &[79, 84, 88],
+                &[79, 84],
                 0.063,
-                0.24 * volume,
+                0.12 * volume,
                 pan,
                 0.47,
                 world_style.map(|_| occluded),
@@ -1337,6 +1231,7 @@ impl Mixer {
                 tone(Noise, 5900., 1400., 0.06, 0.28, 0.);
                 tone(Wood, 530., 854., 0.11, 0.22, 0.022);
             }
+            Aim => tone(Noise, 2100., 450., 0.09, 0.17, 0.),
             Jump => {
                 tone(Sine, 150., 310., 0.16, 0.20, 0.);
                 tone(Noise, 1250., 240., 0.14, 0.13, 0.);
@@ -1347,27 +1242,21 @@ impl Mixer {
             }
             Dash => {
                 self.add(position(
-                    Note::new(Noise, 3100., 260., 0.38, 0.43 * volume)
+                    Note::new(Noise, 3100., 260., 0.38, 0.22 * volume)
                         .pan(pan)
                         .attack(0.055),
                 ));
                 self.add(position(
-                    Note::new(Reed, 395., 87., 0.28, 0.24 * volume).pan(pan),
+                    Note::new(Reed, 395., 87., 0.28, 0.10 * volume).pan(pan),
                 ));
             }
             Slip => {
                 // A peel slides underfoot, followed by a soft landing and rustle.
-                tone(Noise, 3400., 460., 0.30, 0.24, 0.);
                 tone(Sine, 320., 780., 0.10, 0.18, 0.);
                 tone(Reed, 780., 165., 0.22, 0.15, 0.065);
                 tone(Wood, 165., 68., 0.20, 0.25, 0.25);
                 tone(Noise, 1100., 190., 0.18, 0.16, 0.25);
                 tone(Noise, 1700., 470., 0.19, 0.09, 0.43);
-            }
-            Power => {
-                tone(Buzz, 335., 1160., 0.42, 0.27, 0.);
-                tone(Sine, 150., 490., 0.34, 0.26, 0.);
-                self.chime(&[60, 67, 76, 84], 0.051, 0.22 * volume, pan, 0.5);
             }
             Sentry => {
                 let (patch, pitch) = match world_style.unwrap_or("") {
@@ -1390,34 +1279,46 @@ impl Mixer {
                 tone(Wood, 290., 155., 0.105, 0.18, 0.075);
             }
             Surge => {
-                tone(Sine, 96., 247., 0.39, 0.29, 0.);
-                tone(Noise, 760., 3900., 0.19, 0.13, 0.);
-                tone(Reed, 294., 588., 0.23, 0.22, 0.04);
-                for (i, pitch) in [587., 880., 1175.].into_iter().enumerate() {
-                    tone(
-                        Bell,
-                        pitch,
-                        pitch * 1.005,
-                        0.44,
-                        0.17,
-                        0.14 + i as f32 * 0.056,
-                    );
-                }
+                tone(Sine, 174., 61., 0.30, 0.16, 0.);
+                tone(Bell, 390., 785., 0.29, 0.056, 0.033);
+                self.add(position(clip!("surge").note(1., 0.81 * volume).pan(pan)));
             }
-            NpcPower => {
-                let (patch, pitch) = match world_style.unwrap_or("") {
+            SurgeEnd => {
+                tone(Bell, 880., 440., 0.31, 0.23, 0.);
+                tone(Sine, 247., 96., 0.30, 0.19, 0.065);
+            }
+            Release => tone(Wood, 215., 89., 0.15, 0.31, 0.022),
+            Projector => {
+                tone(Buzz, 170., 690., 0.23, 0.21, 0.);
+                tone(Bell, 690., 695., 0.28, 0.15, 0.17);
+            }
+            Root => {
+                tone(Wood, 160., 370., 0.18, 0.28, 0.);
+                tone(Bell, 530., 788., 0.24, 0.18, 0.08);
+            }
+            Pop => tone(Wood, 390., 110., 0.08, 0.42, 0.),
+            Vortex => {
+                tone(Noise, 3400., 185., 0.49, 0.37, 0.);
+                tone(Sine, 230., 58., 0.37, 0.41, 0.02);
+            }
+            Power | NpcPower => {
+                let (patch, pitch) = match style {
                     "geada" | "hortela" | "lavanda" | "lirio" => (Bell, 740.),
+                    "milho" | "bomba" | "ferreiro" => (Wood, 148.),
+                    "marujo" | "cuspidor" | "vitoria" => (Sine, 215.),
+                    "abacaxi" | "cebola" | "pitaya" | "ninja" => (Noise, 2370.),
+                    "pimenta" | "roqueiro" => (Buzz, 124.),
                     "bambu" | "mergulhador" | "arqueiro" => (Pluck, 580.),
-                    "coco" | "bomba" | "bananeira" | "melancia" => (Wood, 300.),
+                    "coco" | "bananeira" | "melancia" => (Wood, 300.),
                     _ => (Buzz, 440.),
                 };
-                tone(patch, pitch, pitch * 2.15, 0.24, 0.30, 0.);
+                tone(patch, pitch, pitch * 1.42, 0.21, 0.29, 0.);
                 tone(Noise, 3300., 690., 0.12, 0.19, 0.04);
-                tone(Bell, pitch * 1.5, pitch * 0.85, 0.23, 0.22, 0.11);
+                tone(patch, pitch * 1.5, pitch * 0.85, 0.23, 0.18, 0.11);
                 // The botanical links and physical placements have a
                 // recognisable extra attack, even with no weapons firing.
                 // These notes keep the same spatial bus and crowd budget.
-                match world_style.unwrap_or("") {
+                match style {
                     "hortela" => {
                         tone(Wood, 260., 105., 0.33, 0.38, 0.);
                         tone(Sine, 294., 392., 0.42, 0.24, 0.04);
@@ -1607,6 +1508,14 @@ impl Mixer {
                 tone(Wood, 880., 442., 0.075, 0.22, 0.);
                 tone(Noise, 7600., 2400., 0.050, 0.13, 0.);
             }
+            PopBurst => {
+                tone(Sine, 160., 42., 0.41, 0.55, 0.);
+                for (lag, speed) in [(0., 0.75), (0.05, 1.), (0.14, 0.83), (0.19, 1.17)] {
+                    self.add(position(
+                        clip!("kernel").note(speed, 0.66 * volume).pan(pan).at(lag),
+                    ));
+                }
+            }
             Cannon | Blast => {
                 tone(Noise, 2600., 140., 0.52, 0.52, 0.);
                 tone(Sine, 138., 32., 0.56, 0.56, 0.);
@@ -1748,8 +1657,6 @@ impl Mixer {
             self.match_music.update(game, dt);
             if quiet && self.match_music.level > 0. {
                 self.restart_score();
-                // Answer the opening with the second half of the map theme.
-                self.step = 4 * 16;
             }
         }
         let mut nearby = 0.;
@@ -1764,7 +1671,7 @@ impl Mixer {
         self.mode = MusicMode::from_game(&game.mode, game.mission.prep > 0., boss);
         let risk = 1. - game.player.hp / game.player.hp_max.max(1.);
         self.tension = (risk * 0.55 + nearby * 0.10 + if boss { 0.35 } else { 0. }).clamp(0., 1.);
-        let mut world_cues = [[None; PAN_SECTORS]; WORLD_GROUPS];
+        let mut world_cues = WorldCues::default();
         for event in events {
             match event.kind.as_str() {
                 "sound" => {
@@ -1809,7 +1716,7 @@ impl Mixer {
                             } else {
                                 0.
                             };
-                            self.cue(cue, event.volume, pan);
+                            self.local_cue(cue, event.volume, pan, &game.hero.id);
                         }
                     }
                 }
@@ -1840,17 +1747,21 @@ impl Mixer {
                 "explosion" => {
                     WorldCue::new(
                         game,
-                        Cue::Blast,
+                        if event.style == "popcorn" {
+                            Cue::PopBurst
+                        } else {
+                            Cue::Blast
+                        },
                         event.pos,
                         (0.42 + event.r * 0.08).min(1.),
-                        "",
+                        &event.style,
                     )
                     .submit(self, &mut world_cues);
                 }
                 _ => {}
             }
         }
-        for (group, sectors) in world_cues.into_iter().enumerate() {
+        for (group, sectors) in world_cues.sectors.into_iter().enumerate() {
             for (sector, sound) in sectors.into_iter().enumerate() {
                 if let Some(sound) = sound {
                     self.world_cue(sound, group, sector);
@@ -1860,9 +1771,16 @@ impl Mixer {
     }
 }
 
+#[derive(Default)]
+struct WorldCues<'a> {
+    sectors: [[Option<WorldCue<'a>>; PAN_SECTORS]; WORLD_GROUPS],
+    shooters: [u64; WORLD_VOICES],
+}
+
 #[derive(Clone, Copy)]
 struct WorldCue<'a> {
     actor: u64,
+    onset: f32,
     cue: Cue,
     pan: f32,
     volume: f32,
@@ -1889,6 +1807,7 @@ impl<'a> WorldCue<'a> {
             !broto_sim::space::visible_segment(&game.world.obstacles, game.eye(), pos, 0.);
         Self {
             actor: 0,
+            onset: 0.,
             cue,
             pan,
             volume: volume * attenuation * if occluded { 0.60 } else { 1. },
@@ -1897,16 +1816,25 @@ impl<'a> WorldCue<'a> {
         }
     }
 
-    fn submit(self, mixer: &mut Mixer, cues: &mut [[Option<Self>; PAN_SECTORS]; WORLD_GROUPS]) {
+    fn submit(mut self, mixer: &mut Mixer, cues: &mut WorldCues<'a>) {
         let Some(group) = self.cue.world_group() else {
             return;
         };
         if self.volume < 0.018 {
             return;
         }
-        // A jet already coalesces by actor in the bounded world voice pool.
-        // Let it sustain even if a louder weapon fires on the same side.
-        if matches!(self.cue, Cue::NpcGun) && self.style == "pimenta" {
+        // Each muzzle event is one shot. Several snapshots can arrive together,
+        // so space attacks by the same actor without silencing nearby shooters.
+        // The continuous flame already coalesces by actor in the voice pool.
+        if matches!(self.cue, Cue::NpcGun) && (self.actor != 0 || self.style == "pimenta") {
+            if self.style != "pimenta" {
+                let previous = cues.shooters.iter().filter(|&&id| id == self.actor).count();
+                let Some(slot) = cues.shooters.iter_mut().find(|id| **id == 0) else {
+                    return;
+                };
+                *slot = self.actor;
+                self.onset = previous as f32 * self.cue.interval();
+            }
             mixer.gun_at(self.style, self.volume, self.pan, Some(self));
             return;
         }
@@ -1917,7 +1845,7 @@ impl<'a> WorldCue<'a> {
         } else {
             1
         };
-        let slot = &mut cues[group][sector];
+        let slot = &mut cues.sectors[group][sector];
         if slot.is_none_or(|previous| self.volume > previous.volume) {
             *slot = Some(self);
         }
@@ -2408,8 +2336,29 @@ mod tests {
     fn shared_equipment_motion_and_artifact_events_use_spatial_voices() {
         let game = audio_game(vec![]);
         for cue in [
-            "jump", "dash", "swipe", "shell", "pressure", "dig", "emerge", "danger", "surge",
-            "heal", "bell", "ice", "leaf", "spark", "snap", "whizz", "shield",
+            "jump",
+            "dash",
+            "swipe",
+            "shell",
+            "pressure",
+            "dig",
+            "emerge",
+            "danger",
+            "surge",
+            "heal",
+            "bell",
+            "ice",
+            "leaf",
+            "spark",
+            "snap",
+            "whizz",
+            "shield",
+            "projector",
+            "root",
+            "release",
+            "pop",
+            "vortex",
+            "bite",
         ] {
             let mut mixer = Mixer::new(48_000, 2);
             mixer.set_stage(Stage::Pause);
@@ -2435,6 +2384,11 @@ mod tests {
             "danger",
             "npc_step",
             "npc_land",
+            "vortex",
+            "projector",
+            "release",
+            "pop",
+            "root",
             "npc_power",
             "bow",
             "boss_phase",
@@ -2460,6 +2414,76 @@ mod tests {
                 assert!(energy[channel] > 0.01, "{name}");
                 assert!(energy[channel] > 4. * energy[1 - channel], "{name}");
             }
+        }
+    }
+
+    #[test]
+    fn concurrent_healing_and_blast_do_not_hide_ability_cues() {
+        let game = audio_game(vec![]);
+        let mut mixer = Mixer::new(48_000, 2);
+        mixer.set_stage(Stage::Pause);
+        let pos = Vec3::new(0., 1.3, -2.);
+        let blast = Event {
+            kind: "explosion".into(),
+            pos,
+            r: 3.,
+            ..Default::default()
+        };
+        mixer.update_game(&game, std::slice::from_ref(&blast), 0.016);
+        mixer.render(&mut [0.; 5760]);
+        let mut surge = sound_event("surge", pos);
+        surge.style = "milho".into();
+        let events = [
+            sound_event("heal", pos),
+            surge,
+            sound_event("vortex", pos),
+            Event {
+                style: "popcorn".into(),
+                ..blast
+            },
+        ];
+        mixer.update_game(&game, &events, 0.016);
+        for clip in [
+            clip!("surge"),
+            clip!("vortex"),
+            clip!("kernel"),
+            clip!("healing"),
+        ] {
+            assert!(mixer
+                .voices
+                .iter()
+                .any(|v| v.active() && v.patch == Patch::Sample(clip)));
+        }
+    }
+
+    #[test]
+    fn each_map_has_a_distinct_bed_that_ducks_in_combat_and_fades_on_exit() {
+        let mut mixer = Mixer::new(44_100, 2);
+        mixer.set_stage(Stage::Play);
+        mixer.volume_music = 0.;
+        let mut seen = vec![];
+        for map in &broto_sim::data().maps {
+            mixer.set_world(World::from_id(&map.id));
+            mixer.tension = 0.;
+            mixer.until_world = 0.;
+            let mut out = [0.; 882];
+            for _ in 0..30 {
+                mixer.render(&mut out);
+            }
+            let mut beds = mixer
+                .voices
+                .iter()
+                .filter(|v| v.active() && v.bus == Bus::Ambience);
+            let bed = beds.next().unwrap().patch;
+            assert!(matches!(bed, Patch::Sample(_)) && beds.next().is_none());
+            assert!(!seen.contains(&bed), "{}", map.id);
+            seen.push(bed);
+            let gain = mixer.gain_ambience;
+            mixer.tension = 1.;
+            for _ in 0..30 {
+                mixer.render(&mut out);
+            }
+            assert!(gain > 0. && mixer.gain_ambience < gain * 0.56);
         }
     }
 
@@ -2885,7 +2909,8 @@ mod tests {
             }
         }
         assert_eq!(mixer.match_music.level, 0.);
-        assert!(mixer.gain_music < 0.0001 && mixer.gain_ambience > 0.70);
+        assert!(mixer.gain_music < 0.0001 && (0.55..0.58).contains(&mixer.gain_ambience));
+        assert!((mixer.gain_fx - mixer.volume_fx).abs() < 0.001);
         let step = mixer.step;
         mixer.set_stage(Stage::Pause);
         mixer.set_stage(Stage::Play);
@@ -2924,7 +2949,7 @@ mod tests {
                 m.render(&mut samples);
             }
             if closing {
-                assert!(m.step >= 64 && m.match_music.level > 0.6);
+                assert!(m.step > 0 && m.match_music.level > 0.6);
             } else {
                 assert_eq!(m.match_music.level, 0.);
             }
@@ -3101,14 +3126,11 @@ mod tests {
         mixer.update_game(&game, &[], 0.016);
         assert_eq!(mixer.mode, MusicMode::Boss);
 
-        // Playing a different map resets the phrase and releases old notes.
+        // Playing a different map resets the phrase and releases the old recording.
+        mixer.render(&mut [0.; 2048]);
         mixer.set_world(World::Volcano);
         assert_eq!(mixer.step, 0);
-        assert!(mixer
-            .voices
-            .iter()
-            .filter(|v| v.active() && v.bus == Bus::Music)
-            .all(|v| v.fade_rate > 0.));
+        assert!(mixer.score.releasing());
     }
 
     #[test]
@@ -3151,6 +3173,8 @@ mod tests {
     fn rapid_bursts_keep_their_second_note_and_preserve_crowd_limits() {
         for (style, gap, twice) in [
             ("milho", 0.069, true),
+            ("milho", 0.0538, true),
+            ("milho", 0.043, true),
             ("cacau_alt", 0.088, true),
             ("milho", 0.033, false),
             ("cacau", 0.088, false),
@@ -3160,6 +3184,7 @@ mod tests {
             let group = Cue::NpcGun.world_group().unwrap();
             let note = WorldCue {
                 actor: 0,
+                onset: 0.,
                 cue: Cue::NpcGun,
                 pan: 0.,
                 volume: 0.7,
@@ -3179,6 +3204,64 @@ mod tests {
         for power in [Cue::Heal, Cue::Emerge] {
             assert_eq!(power.world_group(), Cue::NpcPower.world_group());
         }
+    }
+
+    #[test]
+    fn remote_bursts_survive_snapshot_timing_and_attack_speed_bonuses() {
+        // Exercise short gaps after 45 Hz snapshots reach 45, 60 and 90 fps.
+        let game = audio_game(vec![]);
+        for (style, gaps) in [
+            ("abacaxi", [2, 2, 4]),
+            ("cacau", [1, 1, 2]),
+            ("lirio", [4, 5, 8]),
+            ("hortela", [4, 5, 8]),
+            ("milho", [1, 1, 2]),
+            ("lavanda", [4, 5, 8]),
+        ] {
+            let mut shot = sound_event("npc_gun", Vec3::new(-3., 1.3, 0.));
+            shot.id = 42;
+            shot.style = style.into();
+            for (fps, gap) in [45, 60, 90].into_iter().zip(gaps) {
+                let mut mixer = Mixer::new(9_000, 1);
+                mixer.set_stage(Stage::Pause);
+                let dt = gap as f32 / fps as f32;
+                for _ in 0..3 {
+                    mixer.update_game(&game, std::slice::from_ref(&shot), dt);
+                    assert!(
+                        mixer.voices.iter().any(|v| v.active()
+                            && v.bus == Bus::WorldEffects
+                            && v.age == 0
+                            && v.delay == 0),
+                        "{style} at {fps} fps"
+                    );
+                    mixer.render(&mut [0.; 1_000][..gap * 9_000 / fps]);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn batched_shots_from_a_stationary_shooter_are_spaced_independently_of_a_neighbor() {
+        let game = audio_game(vec![]);
+        let mut mixer = Mixer::new(48_000, 2);
+        mixer.set_stage(Stage::Pause);
+        let mut shot = sound_event("npc_gun", Vec3::new(-3., 1.3, 0.));
+        shot.id = 11;
+        shot.style = "abacaxi".into();
+        let mut other = shot.clone();
+        other.id = 12;
+        let events = [shot.clone(), other, shot.clone(), shot];
+        mixer.update_game(&game, &events, 0.016);
+        let mut attacks: Vec<_> = mixer
+            .voices
+            .iter()
+            .filter(|v| {
+                v.active() && v.bus == Bus::WorldEffects && v.patch == Patch::Sample(clip!("seed"))
+            })
+            .map(|v| v.delay)
+            .collect();
+        attacks.sort_unstable();
+        assert_eq!(attacks, [0, 0, 1_536, 3_072]);
     }
 
     #[test]
@@ -3344,7 +3427,7 @@ mod tests {
     fn score_loops_without_device() {
         let mut mixer = Mixer::new(44_100, 1);
         let mut out = [0.; 1024];
-        // Visit the complete 16-bar arrangement without waiting for tempo.
+        // Visit two complete cycles of the beat scheduler without waiting.
         for _ in 0..256 {
             mixer.until_step = 0.;
             mixer.render(&mut out);
@@ -3447,7 +3530,7 @@ pub fn samples(folder: &std::path::Path) -> std::io::Result<()> {
         945 => m.cue(Cue::Dash, 0.97, 0.),
         1019 => m.cue(Cue::Cannon, 0.83, 0.97),
         1056 => m.cue(Cue::Shield, 1., 0.7),
-        1122 => m.cue(Cue::Power, 1., 0.),
+        1122 => m.local_cue(Cue::Power, 1., 0., "hortela"),
         1200 | 1222 | 1244 => m.cue(Cue::Sentry, 0.66, -0.62),
         1251 => m.cue(Cue::Blast, 0.94, 0.76),
         1310 => m.cue(Cue::Heal, 0.9, 0.),
@@ -3505,6 +3588,77 @@ pub fn samples(folder: &std::path::Path) -> std::io::Result<()> {
     })?;
     let data = broto_sim::data();
     let roster: Vec<_> = data.plants.iter().chain(&data.fighters).collect();
+    // Isolated, fixed-length windows for listening tests, in catalogue order.
+    export(
+        "ambientes.raw",
+        data.maps.len() * 9,
+        Stage::Play,
+        &mut |m, n| {
+            if n % 900 == 0 {
+                m.volume_music = 0.;
+                m.set_world(World::from_id(&data.maps[n / 900].id));
+                m.world_detail = false;
+                m.until_world = m.rate * 0.2;
+            } else if n % 900 == 100 {
+                // Bring the second layer into the same audition window.
+                m.until_world = m.rate * 3.6;
+            } else if n % 900 == 500 {
+                // Avoid a third call bleeding into the next location.
+                m.until_world = m.rate * 5.;
+            }
+        },
+    )?;
+    export(
+        "habilidades.raw",
+        roster.len() * 3,
+        Stage::Pause,
+        &mut |m, n| {
+            let id = roster[n / 300].id.as_str();
+            match n % 300 {
+                8 => {
+                    let cue = match id {
+                        "dioneia" => Cue::Dig,
+                        "cacau" => Cue::Shell,
+                        "maquinista" => Cue::Pressure,
+                        _ => Cue::Power,
+                    };
+                    m.local_cue(cue, 1., 0., id);
+                }
+                158 => m.local_cue(Cue::Surge, 0.91, 0., id),
+                _ => {}
+            }
+        },
+    )?;
+    export("acoes.raw", 10, Stage::Pause, &mut |m, n| match n {
+        8 => m.cue(Cue::LeafFold, 0.65, 0.),
+        108 => m.cue(Cue::Projector, 0.65, 0.),
+        208 => m.cue(Cue::Root, 0.58, 0.),
+        308 => m.cue(Cue::Aim, 0.38, 0.),
+        408 => m.cue(Cue::Vortex, 0.84, 0.),
+        508 => m.cue(Cue::Release, 0.44, 0.),
+        608 => m.cue(Cue::Jump, 0.55, 0.),
+        668 => m.cue(Cue::NpcLand, 0.56, 0.),
+        708 => m.cue(Cue::SurgeEnd, 0.52, 0.),
+        808 | 840 => m.cue(Cue::Step, 0.24, 0.),
+        908 => m.cue(Cue::Dash, 1., 0.),
+        _ => {}
+    })?;
+    // An actual training sequence exercises both sides of the event boundary.
+    corn.player.surge.charge = 100.;
+    export("sentinela.raw", 7, Stage::Play, &mut |m, n| {
+        m.volume_music = 0.;
+        corn.events.clear();
+        corn.step(
+            0.01,
+            &broto_sim::Input {
+                fire: matches!(n, 28 | 210..=369),
+                power: matches!(n, 130 | 424),
+                surge: n == 502,
+                ..Default::default()
+            },
+        );
+        m.update_game(&corn, &corn.events, 0.01);
+    })?;
     export("armas.raw", roster.len(), Stage::Pause, &mut |m, n| {
         let id = &roster[n / 100].id;
         let second = if id == "dioneia" { 64 } else { 42 };

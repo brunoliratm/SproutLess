@@ -1372,12 +1372,14 @@ impl Game {
             && !p.swing.active();
         p.sprint += (if run { 1. } else { 0. } - p.sprint) * (dt * 11.).min(1.);
         p.move_amount += (mag.min(1.) - p.move_amount) * (dt * 15.).min(1.);
+        let previous_aim = p.aim;
         p.aim += (if !buried && aiming && p.reload <= 0. {
             1.
         } else {
             0.
         } - p.aim)
             * (dt * 17.).min(1.);
+        let focused = previous_aim < 0.60 && p.aim >= 0.60;
         let speed = if buried {
             p.speed * forms::TUNNEL_SPEED
         } else {
@@ -1437,6 +1439,7 @@ impl Game {
             None
         };
         let p = &mut self.player;
+        let walk_start = p.pos;
         let gravity_dt = if let Some(end) = tow_end {
             if aerial {
                 p.vy = (end.y - p.pos.y) / tow_dt.max(0.0001);
@@ -1458,6 +1461,7 @@ impl Game {
             }
             dt
         };
+        let mut landing_speed = 0.;
         if gravity_dt > 0. {
             let y = p.pos.y;
             p.vy -= 23. * gravity_dt;
@@ -1482,6 +1486,9 @@ impl Game {
             let floor = self.world.support_below(p.pos, PLAYER_RADIUS, y);
             p.grounded = p.pos.y <= floor;
             if p.grounded {
+                if !grounded && p.vy < -3. && !buried && !towing {
+                    landing_speed = -p.vy;
+                }
                 p.pos.y = floor;
                 p.vy = 0.;
                 p.glide = 0.;
@@ -1509,10 +1516,13 @@ impl Game {
         }
         p.velocity = (p.pos - old_pos) / dt;
         let old = p.steps;
-        if mag > 0.2 && p.grounded {
-            p.steps += dt * speed * 0.39
+        if mag > 0.2 && grounded && p.grounded && p.dash <= 0. && !buried {
+            p.steps += dist(walk_start, p.pos) * 0.39;
         }
         let step = old.floor() != p.steps.floor();
+        if focused {
+            self.sound("aim", 0.38);
+        }
         if dash {
             self.player_noise(14.);
             self.sound("dash", 1.)
@@ -1521,7 +1531,10 @@ impl Game {
             self.player_noise(8.);
             self.sound("jump", 0.55)
         }
-        if step && !buried {
+        if landing_speed > 0. {
+            self.sound("land", (landing_speed * 0.067).min(0.85));
+        }
+        if step {
             self.player_noise(if run {
                 13.
             } else if aiming {

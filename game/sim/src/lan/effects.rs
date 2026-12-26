@@ -24,6 +24,9 @@ fn across(e: &Event, id: u64, pos: Vec3, kind: &str, rival: bool, hidden: bool) 
         }
         "damage" | "hurt" | "kill" | "tip" | "notice" | "pickup" | "healed" | "cast" | "seed"
         | "planted" | "aid" | "heal" => return None,
+        // The bite can be cancelled during wind-up. Broadcast its contact
+        // sound at the same instant as the attacker's local feedback.
+        "shot" if e.name == "dioneia" => return None,
         "shot" => {
             event = Event {
                 kind: "sound".into(),
@@ -42,14 +45,17 @@ fn across(e: &Event, id: u64, pos: Vec3, kind: &str, rival: bool, hidden: bool) 
             }
             // Entry/exit cues mark the ends of stealth. Do not broadcast
             // movement or a Surge from an invisible rival's current location.
-            "step" | "jump" | "dash" | "surge" if rival && hidden => return None,
-            "step" | "jump" | "dash" | "power" | "swipe" | "shell" | "pressure" | "dig"
-            | "emerge" | "surge" | "danger" => {
-                if e.name == "step" {
-                    event.name = "npc_step".into();
+            "step" | "land" | "jump" | "dash" | "surge" if rival && hidden => return None,
+            "step" | "land" | "jump" | "dash" | "power" | "swipe" | "shell" | "pressure" | "dig"
+            | "emerge" | "surge" | "danger" | "bite" => {
+                match e.name.as_str() {
+                    "step" => event.name = "npc_step".into(),
+                    "land" => event.name = "npc_land".into(),
+                    "bite" => event.volume *= 0.86,
+                    _ => {}
                 }
                 event.id = id;
-                event.pos = pos + Vec3::Y * 0.5;
+                event.pos = pos + Vec3::Y * if e.name == "bite" { 1.25 } else { 0.5 };
                 event.source = "world".into();
                 event.style = kind.into();
             }

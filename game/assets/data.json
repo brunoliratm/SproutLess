@@ -300,7 +300,7 @@
       "weapon": "Dose de néctar",
       "text": "Dois dardos com uma curta pausa. Seis acertos deixam o rival sonolento.",
       "skill": "Jardim do sono",
-      "power": "Espalhe pólen em um raio de 6,6 m. Os rivais ficam lentos e os primeiros a entrar adormecem.",
+      "power": "Espalhe pólen em um raio de 4 m. Os rivais ficam lentos e os primeiros a entrar adormecem.",
       "cool": 15,
       "icon": "wind",
       "identity": "Maracujá"

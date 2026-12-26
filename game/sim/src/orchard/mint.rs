@@ -184,6 +184,9 @@ impl Game {
             // Starting over must never beat the cadence of holding a root.
             next: if target.is_some() { INTERVAL } else { 0.42 },
         });
+        if target.is_some() {
+            self.world_sound(center + Vec3::Y * 0.7, "root", 0.58);
+        }
     }
 
     /// Called by the common healing path after it has computed the actual

@@ -433,9 +433,9 @@ impl Game {
                 }
             }
             "maracuja" => self.ground_preview(techniques::POLLEN_RADIUS, 4.8, "campo", false),
-            "bananeira" => self.ground_preview(4.6, 8., "campo", false),
+            "bananeira" => self.ground_preview(techniques::PEEL_RADIUS, 8., "campo", false),
             "mergulhador" => self.tether_preview(),
-            "geada" => self.ground_preview(5.5, 5., "campo", false),
+            "geada" => self.ground_preview(techniques::HAIL_RADIUS, 5., "campo", false),
             "bomba" => {
                 let mut p = self.ground_preview(techniques::KEG_BLAST_RADIUS, 1.05, "campo", false);
                 if p.valid {

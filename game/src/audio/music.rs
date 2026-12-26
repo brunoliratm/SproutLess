@@ -1,7 +1,7 @@
-// Original eight-bar map themes. Melodies are intervals relative to the tonic,
-// and each chord includes a color tone. The rhythm and orchestration are
-// adapted to the mission without interrupting the musical phrase.
-use super::{midi, Bus, Mixer, Note, Patch, World};
+//! Map arrangements and musical transitions for the lobby and battle.
+mod stream;
+use super::{Mixer, Stage, World};
+use stream::{Stream, Track};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Mode {
@@ -35,64 +35,55 @@ impl Mode {
         }
     }
 
-    fn arrangement(self) -> Arrangement {
-        // Tempo multiplier, bass, percussion, melody, sustained harmony,
-        // additional bass notes, and supporting rhythmic accents.
-        let (tempo, bass, drums, lead, pad, pulse, accent) = match self {
-            Self::Prepare => (0.76, 0.65, 0.22, 0.94, 1.05, 0, 0),
-            Self::Defense => (1.00, 1.00, 0.84, 0.95, 0.80, 0, 0),
-            Self::Survival => (1.10, 1.05, 1.00, 0.83, 0.70, 0x4040, 0x2000),
-            Self::Boss => (0.90, 1.22, 1.10, 0.72, 1.15, 0x1040, 0x0808),
-            Self::Escort => (0.94, 0.94, 0.78, 0.90, 0.90, 0x1111, 0),
-            Self::Training => (0.81, 0.52, 0.15, 0.62, 0.57, 0, 0),
-            Self::Team => (1.12, 0.96, 0.95, 0.79, 0.65, 0x1010, 0x4004),
-            Self::Dominion => (1.06, 1.02, 0.95, 0.83, 0.73, 0x0909, 0x0880),
-        };
-        Arrangement {
-            tempo,
-            bass,
-            drums,
-            lead,
-            pad,
-            pulse,
-            accent,
+    pub(super) fn gain(self) -> f32 {
+        match self {
+            Self::Training => 0.70,
+            Self::Prepare => 0.84,
+            _ => 1.,
         }
     }
 }
 
-// Only use information available on the HUD. A wave gets a short accent,
-// but a decisive objective keeps its music until the situation changes.
+// Follow visible objectives, including the shorter return trip in Escort.
+// A cue for a wave or checkpoint plays once. A contested ending can last
+// indefinitely, even if a player is holding down the trigger.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Moment {
     Quiet,
     Wave(u32),
+    Night(u32),
+    Milestone(u32),
     Objective,
     Clock,
-    Overtime,
+    Decider,
 }
 
 fn moment(g: &broto_sim::Game) -> Moment {
     let m = &g.mission;
-    if m.overtime {
-        return Moment::Overtime;
+    let mode = g.mode.as_str();
+    let match_point = mode == "equipes"
+        && m.goal_score > 1
+        && m.friendly == m.goal_score - 1
+        && m.hostile == m.friendly;
+    if m.overtime || match_point {
+        return Moment::Decider;
     }
     if m.remaining > 0. && m.remaining <= 15. {
         return Moment::Clock;
     }
-    // Losing a life can end a solo run, but not a team match or duo defense.
     let last_life = g.partner_id().is_none() && g.player.hp <= g.player.hp_max * 0.25;
-    let close = match g.mode.as_str() {
+    let leader = m.friendly.max(m.hostile);
+    let close = match mode {
         "escolta" => {
             let c = &m.cart;
-            // On the return leg the finish can be a partial delivery mark.
             let goal = c
                 .first
                 .filter(|r| !r.complete)
                 .map_or(c.total, |r| r.meters);
             c.countdown <= 0. && goal - c.travel <= 12.
         }
-        "equipes" => m.friendly.max(m.hostile) >= m.goal_score.saturating_sub(3),
-        "dominio" => m.friendly.max(m.hostile) >= m.goal_score.saturating_sub(15),
+        "equipes" => m.goal_score > 0 && leader >= m.goal_score.saturating_sub(3),
+        "dominio" => m.goal_score > 0 && leader >= m.goal_score.saturating_sub(15),
         "defesa" => {
             m.prep <= 0.
                 && (last_life
@@ -105,9 +96,17 @@ fn moment(g: &broto_sim::Game) -> Moment {
     };
     if close {
         Moment::Objective
-    } else if g.hard_wave() || (g.mode == "defesa" && m.wave == 1 && m.prep <= 0.) {
-        // In Guardiões the planting phase outlasts the map introduction.
+    } else if g.hard_wave() {
+        Moment::Night(m.wave)
+    } else if mode == "defesa" && m.wave == 1 && m.prep <= 0. {
         Moment::Wave(m.wave)
+    } else if mode == "escolta" && m.captured > 0 {
+        Moment::Milestone(m.captured)
+    } else if matches!(mode, "equipes" | "dominio")
+        && m.goal_score > 0
+        && leader >= m.goal_score / 2
+    {
+        Moment::Milestone(1)
     } else {
         Moment::Quiet
     }
@@ -131,8 +130,6 @@ impl Default for MatchMusic {
 
 impl MatchMusic {
     pub(super) fn update(&mut self, g: &broto_sim::Game, dt: f32) {
-        // Escort's elapsed clock starts after each countdown, including
-        // the return leg. Other modes count from the start of the match.
         let elapsed = if g.mode == "escolta" {
             g.mission.cart.elapsed
         } else {
@@ -147,666 +144,272 @@ impl MatchMusic {
             self.moment = next;
             self.since = g.time;
         }
+        let age = g.time - self.since;
         let target = match next {
             Moment::Quiet => 0.,
-            Moment::Wave(_) if g.time - self.since >= 8. => 0.,
-            Moment::Wave(_) => 0.85,
-            Moment::Objective | Moment::Clock | Moment::Overtime => 1.,
+            Moment::Night(_) => {
+                if age < 15.5 {
+                    0.95
+                } else {
+                    0.
+                }
+            }
+            Moment::Wave(_) | Moment::Milestone(_) => {
+                if age < 7.5 {
+                    0.85
+                } else {
+                    0.
+                }
+            }
+            Moment::Objective | Moment::Clock | Moment::Decider => 1.,
         };
         self.level += (target - self.level).clamp(-dt / 1.45, dt / 0.55);
     }
 }
 
-struct Arrangement {
-    tempo: f32,
-    bass: f32,
-    drums: f32,
-    lead: f32,
-    pad: f32,
-    pulse: u16,
-    accent: u16,
+macro_rules! track {
+    ($name:literal, $phrases:literal, $repeat:literal) => {
+        const {
+            Track::new(
+                include_bytes!(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/assets/music/",
+                    $name,
+                    ".wav"
+                )),
+                $phrases,
+                $repeat,
+            )
+        }
+    };
 }
 
-// A phrase uses eighth-note positions; syncopation comes from the groove and
-// optional offbeat answers. R marks a rest.
-const R: i8 = 99;
-type Phrase = [i8; 8];
-type Chord = [i8; 4];
-
-const fn major(root: i8) -> Chord {
-    [root, root + 4, root + 7, root + 11]
-}
-const fn minor(root: i8) -> Chord {
-    [root, root + 3, root + 7, root + 10]
-}
-const fn suspended(root: i8) -> Chord {
-    [root, root + 5, root + 7, root + 10]
-}
-
-#[derive(Clone, Copy)]
-struct Theme {
-    bpm: f32,
-    tonic: i32,
-    lead: Patch,
-    bass: Patch,
-    harmony: Patch,
-    melody: [Phrase; 8],
-    chords: [Chord; 8],
-    bass_hits: u16,
-    chord_hits: u16,
-    drum_hits: u16,
-    tap_hits: u16,
-    drum: f32,
-    swing: f32,
+// The demo offers two arenas. Exclude all other map recordings at compile time.
+fn theme(world: World) -> Track {
+    match world {
+        World::Garden => track!("winds", 4, 2),
+        World::Snow => track!("aurora", 4, 2),
+        #[cfg(target_arch = "wasm32")]
+        _ => track!("winds", 4, 2),
+        #[cfg(not(target_arch = "wasm32"))]
+        other => match other {
+            World::Desert => track!("dunes", 4, 2),
+            World::City => track!("neon", 4, 2),
+            World::Coast => track!("beacon", 4, 2),
+            World::Jungle => track!("temple", 4, 2),
+            World::Volcano => track!("anvil", 4, 2),
+            World::Fungi => track!("cavern", 4, 2),
+            World::Farm => track!("sun", 4, 2),
+            World::Canal => track!("lotus", 4, 2),
+            World::Port => track!("dock", 4, 2),
+            World::Autumn => track!("leaves", 4, 2),
+            World::Garden | World::Snow => unreachable!(),
+        },
+    }
 }
 
-impl Theme {
-    fn for_world(world: World) -> Self {
-        use Patch::*;
-        match world {
-            // Vila dos Ventos: open sixths and a small pastoral dance.
-            World::Garden => Self {
-                bpm: 108.,
-                tonic: 48,
-                lead: Wood,
-                bass: Pluck,
-                harmony: Pluck,
-                melody: [
-                    [4, R, 7, 9, R, 7, 4, R],
-                    [2, 4, R, 7, 9, R, 7, R],
-                    [0, R, 4, 7, 9, 7, R, 4],
-                    [2, R, 5, 7, R, 2, -1, R],
-                    [4, 7, R, 12, 11, R, 9, 7],
-                    [9, R, 7, 4, 2, R, 4, 7],
-                    [5, R, 9, 12, 14, R, 12, 9],
-                    [7, 4, 2, R, 0, R, R, R],
-                ],
-                chords: [
-                    major(0),
-                    minor(-3),
-                    major(5),
-                    suspended(7),
-                    minor(-3),
-                    major(0),
-                    major(5),
-                    suspended(7),
-                ],
-                bass_hits: 0x0909,
-                chord_hits: 0x4044,
-                drum_hits: 0x0101,
-                tap_hits: 0x4444,
-                drum: 74.,
-                swing: 0.018,
-            },
-            // Mercado das Dunas: harmonic minor and irregular hand drums.
-            World::Desert => Self {
-                bpm: 104.,
-                tonic: 45,
-                lead: Reed,
-                bass: Pluck,
-                harmony: Wood,
-                melody: [
-                    [0, R, 2, 3, R, 8, 7, R],
-                    [8, R, 11, 8, 7, 3, R, R],
-                    [5, R, 7, 8, R, 12, 11, 8],
-                    [4, 2, R, 11, 8, R, 7, R],
-                    [0, 2, 3, R, 7, 8, 11, R],
-                    [12, R, 11, 8, R, 7, 5, R],
-                    [5, 7, R, 8, 12, R, 8, 5],
-                    [4, R, 2, 11, 0, R, R, R],
-                ],
-                chords: [
-                    minor(0),
-                    major(-4),
-                    minor(5),
-                    [7, 11, 14, 17],
-                    minor(0),
-                    major(3),
-                    minor(5),
-                    [7, 11, 14, 17],
-                ],
-                bass_hits: 0x0121,
-                chord_hits: 0x4484,
-                drum_hits: 0x0921,
-                tap_hits: 0x4484,
-                drum: 104.,
-                swing: 0.023,
-            },
-            // Estação da Aurora: suspended chords and isolated glass tones.
-            World::Snow => Self {
-                bpm: 88.,
-                tonic: 50,
-                lead: Glass,
-                bass: Sine,
-                harmony: Pad,
-                melody: [
-                    [9, R, R, 14, R, 12, R, 9],
-                    [7, R, 9, R, 4, R, R, R],
-                    [7, R, R, 11, R, 14, R, 16],
-                    [14, R, 9, R, 7, R, R, R],
-                    [12, R, 16, R, 19, R, 16, R],
-                    [14, R, R, 16, R, 12, 9, R],
-                    [9, R, R, 11, 12, R, 14, R],
-                    [7, R, 4, R, 2, R, R, R],
-                ],
-                chords: [
-                    [0, 4, 7, 14],
-                    minor(-1),
-                    suspended(5),
-                    [7, 11, 14, 21],
-                    minor(-3),
-                    [0, 4, 7, 14],
-                    minor(2),
-                    suspended(7),
-                ],
-                bass_hits: 0x0101,
-                chord_hits: 0x0101,
-                drum_hits: 0x0001,
-                tap_hits: 0x1000,
-                drum: 56.,
-                swing: 0.,
-            },
-            // Distrito Elétrico: nocturnal minor ninths and an electronic ostinato.
-            World::City => Self {
-                bpm: 112.,
-                tonic: 42,
-                lead: Glass,
-                bass: Buzz,
-                harmony: Pad,
-                melody: [
-                    [7, R, 10, 9, R, 7, 3, R],
-                    [2, R, 3, R, 7, 9, R, 10],
-                    [7, 5, R, 3, 2, R, 5, R],
-                    [3, R, 2, 0, R, -2, R, R],
-                    [12, R, 10, 7, R, 9, 10, 14],
-                    [9, R, 7, 3, R, 5, 7, R],
-                    [10, R, 12, 10, R, 7, 5, R],
-                    [3, 2, R, 0, R, R, 2, R],
-                ],
-                chords: [
-                    [0, 3, 7, 14],
-                    major(-2),
-                    major(-4),
-                    [7, 10, 14, 17],
-                    [0, 3, 7, 14],
-                    minor(5),
-                    major(-4),
-                    major(-2),
-                ],
-                bass_hits: 0x1515,
-                chord_hits: 0x4141,
-                drum_hits: 0x1111,
-                tap_hits: 0x4444,
-                drum: 55.,
-                swing: 0.003,
-            },
-            // Farol da Maré: swaying compound pulse over minor/major alternation.
-            World::Coast => Self {
-                bpm: 92.,
-                tonic: 43,
-                lead: Reed,
-                bass: Sine,
-                harmony: Pad,
-                melody: [
-                    [7, R, 5, 3, R, 2, R, 0],
-                    [3, R, 5, 7, R, 10, R, 7],
-                    [5, R, 7, 9, R, 7, 5, R],
-                    [2, R, 5, 7, R, R, 2, R],
-                    [12, R, 10, 7, R, 5, R, 3],
-                    [5, R, 7, 10, R, 12, R, 10],
-                    [9, R, 7, 5, R, 3, 2, R],
-                    [2, R, 5, 3, R, 0, R, R],
-                ],
-                chords: [
-                    minor(0),
-                    major(3),
-                    major(5),
-                    suspended(7),
-                    minor(0),
-                    major(3),
-                    minor(5),
-                    suspended(7),
-                ],
-                bass_hits: 0x1041,
-                chord_hits: 0x1241,
-                drum_hits: 0x0041,
-                tap_hits: 0x0828,
-                drum: 65.,
-                swing: 0.029,
-            },
-            // Jardins Soterrados: sparse minor seconds and resonant stone percussion.
-            World::Jungle => Self {
-                bpm: 85.,
-                tonic: 45,
-                lead: Wood,
-                bass: Pad,
-                harmony: Reed,
-                melody: [
-                    [7, R, R, 8, R, 3, R, R],
-                    [1, R, 3, R, R, 7, 8, R],
-                    [6, R, R, 5, R, 1, R, R],
-                    [3, R, 1, R, 0, R, R, R],
-                    [12, R, 8, R, 7, R, R, 3],
-                    [8, R, R, 10, R, 8, 7, R],
-                    [6, R, 5, R, 3, R, 1, R],
-                    [1, R, R, 0, R, R, R, R],
-                ],
-                chords: [
-                    minor(0),
-                    major(1),
-                    [6, 8, 13, 15],
-                    [0, 3, 7, 13],
-                    minor(0),
-                    major(-4),
-                    [6, 8, 13, 15],
-                    major(1),
-                ],
-                bass_hits: 0x0801,
-                chord_hits: 0x0101,
-                drum_hits: 0x0811,
-                tap_hits: 0x8240,
-                drum: 90.,
-                swing: 0.012,
-            },
-            // Forja Rubra: a low Phrygian descent and hammer-like syncopation.
-            World::Volcano => Self {
-                bpm: 98.,
-                tonic: 36,
-                lead: Reed,
-                bass: Buzz,
-                harmony: Pad,
-                melody: [
-                    [0, R, 1, R, 6, R, 7, 6],
-                    [3, R, 1, 0, R, -2, R, R],
-                    [8, R, 7, 6, R, 3, R, 1],
-                    [1, R, 0, R, -2, R, -5, R],
-                    [12, R, 10, R, 8, 7, R, 6],
-                    [3, R, 6, R, 7, 6, 3, R],
-                    [1, R, 3, 1, R, -2, R, 1],
-                    [0, R, -2, R, 0, R, R, R],
-                ],
-                chords: [
-                    [0, 3, 7, 13],
-                    major(1),
-                    [8, 12, 15, 18],
-                    [7, 10, 13, 17],
-                    [0, 3, 6, 13],
-                    major(3),
-                    major(1),
-                    [7, 10, 13, 17],
-                ],
-                bass_hits: 0x1115,
-                chord_hits: 0x0101,
-                drum_hits: 0x0921,
-                tap_hits: 0x1404,
-                drum: 48.,
-                swing: 0.007,
-            },
-            // Bosque Bioluminescente: luminous echoes over uneasy minor harmonies.
-            World::Fungi => Self {
-                bpm: 83.,
-                tonic: 50,
-                lead: Glass,
-                bass: Pad,
-                harmony: Sine,
-                melody: [
-                    [7, R, R, 8, 3, R, 1, R],
-                    [5, R, 8, 12, R, 8, 7, R],
-                    [6, R, R, 11, 10, R, 6, R],
-                    [3, R, 2, R, 1, R, 0, R],
-                    [12, R, 14, R, 13, 8, R, 7],
-                    [10, R, 8, R, 7, R, 3, 1],
-                    [6, R, 8, 11, R, 8, 6, R],
-                    [3, R, 1, R, 0, R, R, R],
-                ],
-                chords: [
-                    [0, 3, 7, 13],
-                    major(1),
-                    [6, 9, 12, 16],
-                    minor(0),
-                    major(-4),
-                    minor(5),
-                    [6, 9, 12, 16],
-                    major(1),
-                ],
-                bass_hits: 0x0101,
-                chord_hits: 0x0101,
-                drum_hits: 0x0401,
-                tap_hits: 0x2040,
-                drum: 57.,
-                swing: 0.016,
-            },
-            // Vale dos Girassóis: a bright pentatonic call and answer.
-            World::Farm => Self {
-                bpm: 110.,
-                tonic: 48,
-                lead: Pluck,
-                bass: Wood,
-                harmony: Pluck,
-                melody: [
-                    [0, 2, 4, 7, R, 9, 7, R],
-                    [4, R, 2, 4, 7, R, 4, 2],
-                    [5, R, 7, 9, 12, R, 9, R],
-                    [7, 4, 2, R, 0, R, 2, 4],
-                    [7, R, 9, 12, 16, R, 14, 12],
-                    [9, 7, 4, R, 2, 4, 7, R],
-                    [5, 7, 9, R, 12, 9, 7, R],
-                    [4, 2, 4, R, 0, R, R, R],
-                ],
-                chords: [
-                    major(0),
-                    major(0),
-                    major(5),
-                    major(7),
-                    minor(-3),
-                    major(0),
-                    major(5),
-                    suspended(7),
-                ],
-                bass_hits: 0x0505,
-                chord_hits: 0x4444,
-                drum_hits: 0x0101,
-                tap_hits: 0x1010,
-                drum: 84.,
-                swing: 0.025,
-            },
-            // Canais de Lótus: delicate arpeggios and modal, floating harmony.
-            World::Canal => Self {
-                bpm: 94.,
-                tonic: 46,
-                lead: Pluck,
-                bass: Sine,
-                harmony: Glass,
-                melody: [
-                    [2, R, 7, R, 9, 7, R, 2],
-                    [4, R, 6, 9, R, 11, R, 9],
-                    [7, R, 4, R, 2, 4, R, 6],
-                    [9, R, 7, 6, R, 2, R, R],
-                    [14, R, 11, R, 9, 7, R, 6],
-                    [4, 6, 9, R, 11, R, 14, R],
-                    [12, R, 9, R, 7, 6, R, 4],
-                    [2, R, 4, R, 2, R, 0, R],
-                ],
-                chords: [
-                    [0, 4, 7, 14],
-                    major(2),
-                    major(-5),
-                    minor(-3),
-                    [0, 4, 7, 14],
-                    major(2),
-                    suspended(7),
-                    major(0),
-                ],
-                bass_hits: 0x0101,
-                chord_hits: 0x4848,
-                drum_hits: 0x0101,
-                tap_hits: 0x1040,
-                drum: 68.,
-                swing: 0.032,
-            },
-            // Estaleiro das Sucatas: lurching bass, a minor blues-like tune and metal.
-            World::Port => Self {
-                bpm: 101.,
-                tonic: 41,
-                lead: Wood,
-                bass: Buzz,
-                harmony: Reed,
-                melody: [
-                    [0, R, 3, 5, R, 6, 7, R],
-                    [10, R, 7, R, 6, 5, 3, R],
-                    [5, 3, R, 0, R, 3, 5, 6],
-                    [7, R, 10, 7, R, 5, R, 3],
-                    [12, R, 10, 7, R, 6, 5, R],
-                    [3, R, 5, 6, R, 7, 10, R],
-                    [5, R, 6, 7, R, 3, 5, R],
-                    [6, R, 3, R, 0, R, R, R],
-                ],
-                chords: [
-                    minor(0),
-                    minor(0),
-                    minor(5),
-                    minor(7),
-                    major(-2),
-                    minor(0),
-                    minor(5),
-                    [7, 10, 13, 17],
-                ],
-                bass_hits: 0x1149,
-                chord_hits: 0x4404,
-                drum_hits: 0x0141,
-                tap_hits: 0x2424,
-                drum: 62.,
-                swing: 0.021,
-            },
-            // Santuário das Folhas: an intimate descending minor melody.
-            World::Autumn => Self {
-                bpm: 91.,
-                tonic: 47,
-                lead: Reed,
-                bass: Pluck,
-                harmony: Pad,
-                melody: [
-                    [12, R, 10, 8, R, 7, 5, R],
-                    [3, R, 5, R, 7, 8, R, 7],
-                    [10, R, 12, R, 10, 8, R, 5],
-                    [7, R, 5, 3, R, 2, R, R],
-                    [15, R, 14, 12, R, 10, 7, R],
-                    [8, R, 10, R, 8, 7, 5, R],
-                    [7, R, 5, R, 3, 2, R, 5],
-                    [3, R, 2, R, 0, R, R, R],
-                ],
-                chords: [
-                    minor(0),
-                    major(-4),
-                    major(-2),
-                    minor(7),
-                    major(3),
-                    major(-4),
-                    minor(5),
-                    minor(0),
-                ],
-                bass_hits: 0x0109,
-                chord_hits: 0x1041,
-                drum_hits: 0x0001,
-                tap_hits: 0x4040,
-                drum: 72.,
-                swing: 0.024,
-            },
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Section {
+    Menu,
+    Arrival,
+    Answer,
+    Push,
+    Night,
+    Decider,
+}
+
+impl Section {
+    fn track(self, world: World) -> (Track, usize) {
+        match self {
+            Self::Menu => (track!("home", 10, 1), 0),
+            Self::Night => (track!("night", 3, 1), 0),
+            Self::Decider => (track!("laststand", 4, 1), 0),
+            Self::Arrival => (theme(world), 0),
+            Self::Answer => (theme(world), 1),
+            Self::Push => (theme(world), 2),
         }
     }
 }
 
-fn hits(pattern: u16, step: usize) -> bool {
-    pattern & (1 << step) != 0
+// Music has its own two cursors, so a burst of effects cannot steal a voice
+// from the score. Only transitions need both cursors.
+#[derive(Default)]
+pub(super) struct Score {
+    active: Option<(Section, Stream)>,
+    outgoing: Option<Stream>,
+    fade: f32,
+    increment: f32,
+    beat: f32,
+}
+
+impl Score {
+    // The title call plays once. Settle beneath UI sounds for the rest
+    // of the visit, including all returns to the lobby loop.
+    pub(super) fn menu_gain(&self) -> f32 {
+        match &self.active {
+            Some((Section::Menu, stream)) if !stream.first_phrase() => 1.01,
+            _ => 1.23,
+        }
+    }
+
+    pub(super) fn playing(&self) -> bool {
+        self.active.is_some()
+    }
+
+    #[cfg(test)]
+    pub(super) fn releasing(&self) -> bool {
+        self.active.is_none() && self.outgoing.is_some()
+    }
+
+    pub(super) fn release(&mut self, rate: f32) {
+        if let Some((_, stream)) = self.active.take() {
+            self.outgoing = Some(stream);
+            self.fade = 0.;
+            self.increment = 1. / (0.18 * rate);
+        }
+    }
+
+    fn select(&mut self, section: Section, world: World, rate: f32) {
+        if self
+            .active
+            .as_ref()
+            .is_some_and(|(current, _)| *current == section)
+        {
+            return;
+        }
+        // Only crossfade directly between two playing sections. A stage
+        // change already gave the outgoing stream its entire release.
+        self.outgoing = self.active.take().map(|(_, stream)| stream);
+        let (track, phrase) = section.track(world);
+        self.active = Some((section, track.play(phrase, rate)));
+        self.beat = track.beat();
+        self.fade = 0.;
+        self.increment = 1. / (rate * if self.outgoing.is_some() { 0.18 } else { 0.012 });
+    }
+
+    pub(super) fn sample(&mut self) -> [f32; 2] {
+        let mut frame = self.active.as_mut().map_or([0.; 2], |(_, s)| s.sample());
+        if self.fade < 1. {
+            let tail = self.outgoing.as_mut().map_or([0.; 2], Stream::sample);
+            for i in 0..2 {
+                frame[i] = tail[i] + self.fade * (frame[i] - tail[i]);
+            }
+            self.fade += self.increment;
+            if self.fade >= 1. {
+                self.outgoing = None;
+            }
+        }
+        frame
+    }
 }
 
 pub(super) fn step(m: &mut Mixer) {
-    const LENGTH: usize = 8 * 16;
-    let bar = m.step / 16 % 8;
-    let n = m.step % 16;
-    // Adopt the new arrangement at the next quarter note. Keep the current
-    // harmony and beat position through preparation, combat, and boss changes.
-    if n % 4 == 0 {
+    // Changes follow the outgoing quarter note. Never pitch-shift a theme
+    // while it is playing or replay the introduction during a fade-out.
+    if m.step % 4 == 0 && matches!(m.stage, Stage::Play | Stage::Menu) {
         m.score_mode = m.mode;
-    }
-    let mode = m.score_mode;
-    let mut a = mode.arrangement();
-    // Bring the map back with a faster low pulse, leaving the higher
-    // frequencies to footsteps, weapon reports and ability cues.
-    if m.match_music.moment != Moment::Quiet {
-        a.tempo *= match m.match_music.moment {
-            Moment::Clock | Moment::Overtime => 1.17,
-            _ => 1.09,
-        };
-        // Keep the signature melody intelligible over sustained weapons.
-        a.lead *= if matches!(m.match_music.moment, Moment::Wave(_)) {
-            1.
+        let section = if m.stage == Stage::Menu {
+            Section::Menu
         } else {
-            1.25
-        };
-        a.drums *= 1.10;
-        a.pulse |= 0x4141;
-    }
-    let theme = Theme::for_world(m.world);
-    let target = theme.bpm * a.tempo;
-    if m.score_tempo == 0. {
-        m.score_tempo = target;
-    } else {
-        // Let tempo breathe over a measure as the arrangement changes.
-        m.score_tempo += (target - m.score_tempo) * 0.14;
-    }
-    let beat = 60. / m.score_tempo;
-    let swing = if n % 2 == 1 { theme.swing } else { 0. };
-    let chord = theme.chords[bar].map(|offset| theme.tonic + i32::from(offset));
-    let root = chord[0];
-    let quiet = matches!(mode, Mode::Prepare | Mode::Training);
-    let boss = mode == Mode::Boss;
-
-    let bass_pattern = if quiet {
-        0x0101
-    } else {
-        theme.bass_hits | a.pulse
-    };
-    if hits(bass_pattern, n) {
-        let key = if n == 0 || n == 8 || boss {
-            root
-        } else {
-            chord[2]
-        };
-        let duration = beat * if quiet { 1.55 } else { 0.68 };
-        let gain = 0.125 * a.bass;
-        m.map_note(theme.bass, key, duration, gain, 0., swing, 0.022);
-        if !quiet {
-            m.map_note(
-                Patch::Sine,
-                key - 12,
-                duration,
-                gain * 0.56,
-                0.,
-                swing,
-                0.025,
-            );
-        }
-    }
-
-    // Sustained tones are soft and centered. Leave the stereo extremes and
-    // sharp transients free for world cues.
-    if n == 0 || n == 8 && theme.harmony == Patch::Pad {
-        let duration = beat * if n == 0 { 2.4 } else { 1.8 };
-        for (i, key) in chord[1..].iter().enumerate() {
-            m.map_note(
-                Patch::Pad,
-                *key + 12,
-                duration,
-                0.042 * a.pad,
-                (i as f32 - 1.) * 0.17,
-                0.,
-                0.15,
-            );
-        }
-        if boss {
-            m.map_note(Patch::Pad, root + 7, duration, 0.085, 0., 0., 0.16);
-            // The minor second against the tonic gives even bright maps a
-            // sinister boss texture without losing the map's melody.
-            m.map_note(Patch::Pad, root + 13, duration, 0.035, 0.10, 0.03, 0.20);
-        }
-    }
-    if !quiet && hits(theme.chord_hits, n) {
-        let key = chord[1 + (n / 2 + bar) % 3] + 12;
-        m.map_note(
-            theme.harmony,
-            key,
-            beat * 0.58,
-            0.061 * a.pad,
-            0.18,
-            swing,
-            0.018,
-        );
-    }
-
-    if n % 2 == 0 {
-        let interval = theme.melody[bar][n / 2];
-        if interval != R && (mode != Mode::Training || n % 4 == 0) {
-            let key = theme.tonic + 24 + i32::from(interval) - if boss { 12 } else { 0 };
-            let duration = beat * if quiet { 1.1 } else { 0.72 };
-            let attack = if theme.lead == Patch::Glass {
-                0.045
-            } else {
-                0.016
-            };
-            let patch = if boss { Patch::Reed } else { theme.lead };
-            m.map_note(patch, key, duration, 0.15 * a.lead, -0.15, swing, attack);
-            if !quiet && bar >= 4 && n % 4 == 0 {
-                m.map_note(
-                    theme.lead,
-                    key + 12,
-                    beat * 0.40,
-                    0.027 * a.lead,
-                    0.22,
-                    0.075,
-                    0.025,
-                );
+            match m.match_music.moment {
+                Moment::Quiet => m
+                    .score
+                    .active
+                    .as_ref()
+                    .map_or(Section::Arrival, |(s, _)| *s),
+                Moment::Wave(_) | Moment::Milestone(_) => Section::Answer,
+                Moment::Objective | Moment::Clock => Section::Push,
+                Moment::Night(_) => Section::Night,
+                Moment::Decider => Section::Decider,
             }
-        }
-    }
-
-    let drive = a.drums * (0.85 + 0.15 * m.tension);
-    let drum_pattern = if quiet { 0x0001 } else { theme.drum_hits };
-    if hits(drum_pattern, n) {
-        let patch = if boss || theme.bass == Patch::Buzz {
-            Patch::Wood
-        } else {
-            Patch::Sine
         };
-        let hz = theme.drum * if boss { 0.83 } else { 1. };
-        m.add(Note::new(patch, hz * 2.4, hz, 0.16, 0.18 * drive).on(Bus::Music));
+        m.score.select(section, m.world, m.rate);
     }
-    if !quiet && hits(theme.tap_hits | a.accent, n) {
-        let metal = matches!(m.world, World::City | World::Volcano | World::Port);
-        let (patch, hz) = if metal {
-            (Patch::Glass, 380.)
-        } else {
-            (Patch::Wood, 196.)
-        };
-        m.add(
-            Note::new(patch, hz, hz * 0.80, 0.10, 0.075 * drive)
-                .pan(0.13)
-                .at(swing)
-                .on(Bus::Music),
-        );
-        if matches!(mode, Mode::Team | Mode::Dominion) {
-            m.add(Note::new(Patch::Noise, 2320., 940., 0.047, 0.042 * drive).on(Bus::Music));
-        }
-    }
-    m.step = (m.step + 1) % LENGTH;
-    m.until_step += m.rate * beat / 4.;
-}
-
-impl Mixer {
-    fn map_note(
-        &mut self,
-        patch: Patch,
-        key: i32,
-        duration: f32,
-        volume: f32,
-        pan: f32,
-        delay: f32,
-        attack: f32,
-    ) {
-        let hz = midi(key);
-        self.add(
-            Note::new(patch, hz, hz, duration, volume)
-                .pan(pan)
-                .at(delay)
-                .attack(attack)
-                .on(Bus::Music),
-        );
-    }
+    m.step = (m.step + 1) % 128;
+    m.until_step += m.rate * m.score.beat * 0.25;
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lobby_settles_after_the_title_without_touching_effects_or_sliders() {
+        let mut m = Mixer::new(24_000, 2);
+        for _ in 0..24000 {
+            m.sample();
+        }
+        let intro = m.gain_music;
+        assert!((intro - 0.28 * 1.23).abs() < 0.001);
+        for _ in 0..9 * 24000 {
+            m.sample();
+        }
+        assert!((m.gain_music - 0.28 * 1.01).abs() < 0.001);
+        assert!(m.gain_music < intro);
+        assert_eq!(m.volume_music, 0.28);
+        assert_eq!(m.volume_fx, 0.72);
+        assert!((m.gain_fx - 0.72).abs() < 0.001);
+        assert_eq!(m.gain_ambience, 0.);
+    }
+
+    #[test]
+    fn paused_stream_and_beat_clock_stop_together() {
+        let mut m = Mixer::new(32_000, 2);
+        m.set_stage(Stage::Play);
+        m.volume_fx = 0.;
+        let mut reference = theme(World::Garden).play(0, 32000.);
+        for _ in 0..32000 {
+            m.sample();
+        }
+        m.set_stage(Stage::Pause);
+        for _ in 0..32000 {
+            m.sample();
+        }
+        let elapsed =
+            (m.step as f32 * m.score.beat * m.rate * 0.25 - m.until_step).round() as usize;
+        m.set_stage(Stage::Play);
+        // The downbeat itself has already been rendered.
+        for _ in 0..=elapsed {
+            reference.sample();
+        }
+        assert_eq!(m.score.sample(), reference.sample());
+    }
+
+    #[test]
+    fn returning_from_silence_does_not_replay_the_previous_tail() {
+        let mut g = broto_sim::Game::new(
+            broto_sim::Config {
+                mode: "equipes".into(),
+                ..Default::default()
+            },
+            4,
+        );
+        let mut m = Mixer::new(24000, 2);
+        m.volume_fx = 0.;
+        m.set_stage(Stage::Play);
+        let mut pcm = [0.; 480];
+        for t in 0..1100 {
+            g.time = t as f32 * 0.01;
+            m.update_game(&g, &[], 0.01);
+            m.render(&mut pcm);
+        }
+        assert_eq!(m.match_music.level, 0.);
+        g.mission.friendly = 39;
+        g.mission.hostile = 39;
+        for _ in 0..16 {
+            g.time += 0.01;
+            m.update_game(&g, &[], 0.01);
+            m.render(&mut pcm);
+            assert!(
+                pcm.iter().all(|v| v.abs() < 0.00001),
+                "old intro resurfaced"
+            );
+        }
+        for _ in 0..20 {
+            m.render(&mut pcm);
+        }
+        assert!(pcm.iter().any(|v| v.abs() > 0.001));
+    }
 
     #[test]
     fn critical_health_is_decisive_only_when_it_can_end_the_match() {
@@ -839,26 +442,75 @@ mod tests {
     }
 
     #[test]
-    fn final_seconds_pick_up_the_pulse_without_a_volume_jump() {
+    fn battle_passes_halfway_once_then_a_tie_switches_to_the_faster_score() {
+        let mut g = broto_sim::Game::new(
+            broto_sim::Config {
+                mode: "equipes".into(),
+                ..Default::default()
+            },
+            4,
+        );
         let mut m = Mixer::new(48000, 2);
-        m.mode = Mode::Escort;
-        step(&mut m);
-        let opening = m.score_tempo;
+        m.set_stage(Stage::Play);
         let volume = m.volume_music;
-        m.match_music.moment = Moment::Objective;
+        g.time = 90.;
+        g.mission.friendly = 19;
+        assert_eq!(moment(&g), Moment::Quiet);
+        g.mission.friendly += 1;
+        m.update_game(&g, &[], 0.01);
         step(&mut m);
-        assert!(m.score_tempo > opening && m.score_tempo < opening * 1.09);
-        m.match_music.moment = Moment::Clock;
-        for _ in 0..16 {
+        assert_eq!(m.score.active.as_ref().unwrap().0, Section::Answer);
+        for _ in 0..1100 {
+            g.time += 0.01;
+            m.update_game(&g, &[], 0.01);
+        }
+        assert_eq!(m.match_music.level, 0.);
+        g.mission.hostile = 20;
+        m.update_game(&g, &[], 0.01);
+        assert_eq!(m.match_music.level, 0.);
+        g.mission.friendly = 37;
+        m.update_game(&g, &[], 0.01);
+        step(&mut m);
+        assert_eq!(m.score.active.as_ref().unwrap().0, Section::Push);
+        let beat = m.score.beat;
+        g.mission.friendly = 39;
+        g.mission.hostile = 39;
+        g.mission.remaining = 10.;
+        m.update_game(&g, &[], 0.01);
+        for _ in 0..4 {
             step(&mut m);
         }
-        assert!(m.score_tempo > opening * 1.13 && m.score_tempo <= opening * 1.17);
+        assert_eq!(m.score.active.as_ref().unwrap().0, Section::Decider);
+        assert!(m.score.beat < beat);
         assert_eq!(m.volume_music, volume);
+        g.mission.overtime = true;
+        assert_eq!(moment(&g), Moment::Decider);
     }
 
     #[test]
-    fn map_themes_have_distinct_phrases_and_harmonies() {
-        let themes = [
+    fn the_same_number_of_points_is_not_decisive_in_domination() {
+        let mut g = broto_sim::Game::new(
+            broto_sim::Config {
+                mode: "dominio".into(),
+                ..Default::default()
+            },
+            4,
+        );
+        g.mission.friendly = 39;
+        g.mission.hostile = 39;
+        assert_eq!(moment(&g), Moment::Quiet);
+        g.mission.friendly = 75;
+        assert_eq!(moment(&g), Moment::Milestone(1));
+        g.mission.hostile = 135;
+        assert_eq!(moment(&g), Moment::Objective);
+        g.mission.remaining = 14.;
+        assert_eq!(moment(&g), Moment::Clock);
+    }
+
+    #[test]
+    fn the_map_cues_have_distinct_stereo_recordings_and_clean_loops() {
+        let mut first_notes = Vec::new();
+        for world in [
             World::Garden,
             World::Desert,
             World::Snow,
@@ -871,12 +523,45 @@ mod tests {
             World::Canal,
             World::Port,
             World::Autumn,
-        ]
-        .map(Theme::for_world);
-        for (i, theme) in themes.iter().enumerate() {
-            for other in &themes[..i] {
-                assert_ne!(theme.melody, other.melody);
-                assert_ne!(theme.chords, other.chords);
+        ] {
+            let track = theme(world);
+            let mut stream = track.play(0, 32000.);
+            let intro: Vec<_> = (0..8192).map(|_| stream.sample()).collect();
+            assert!(intro.iter().any(|[l, r]| (l - r).abs() > 0.001));
+            assert!(!first_notes.contains(&intro));
+            first_notes.push(intro);
+            let mut end = track.play(3, 32000.);
+            let mut expected = track.play(2, 32000.);
+            let frames = (track.beat() * 16. * 32000.).round() as usize;
+            let mut last = [0.; 2];
+            for _ in 0..frames {
+                last = end.sample();
+            }
+            let start = end.sample();
+            assert_eq!(start, expected.sample());
+            for i in 0..2 {
+                assert!((last[i] - start[i]).abs() < 0.035);
+            }
+        }
+    }
+
+    #[test]
+    fn menu_and_special_cues_loop_after_the_pickup() {
+        for (section, phrases) in [
+            (Section::Menu, 10),
+            (Section::Night, 3),
+            (Section::Decider, 4),
+        ] {
+            let (track, start) = section.track(World::Garden);
+            assert_eq!(start, 0);
+            let mut stream = track.play(phrases - 1, 32000.);
+            let mut expected = track.play(1, 32000.);
+            let frames = (track.beat() * 16. * 32000.).round() as usize;
+            for _ in 0..frames {
+                stream.sample();
+            }
+            for _ in 0..64 {
+                assert_eq!(stream.sample(), expected.sample());
             }
         }
     }
@@ -896,8 +581,6 @@ mod tests {
         assert_eq!(Mode::from_game("defesa", true, false), Mode::Prepare);
         assert_eq!(Mode::from_game("defesa", false, true), Mode::Boss);
         assert_eq!(Mode::from_game("treino", false, true), Mode::Training);
-        let prepare = Mode::Prepare.arrangement();
-        let defense = Mode::Defense.arrangement();
-        assert!(prepare.tempo < defense.tempo && prepare.drums < defense.drums);
+        assert!(Mode::Prepare.gain() < Mode::Defense.gain());
     }
 }

@@ -162,7 +162,7 @@
   "Escafandro": ["Deep-sea Diver", "Buzo"],
   "Escavador": ["Digger", "Excavador"],
   "Escudeiro": ["Shieldbearer", "Escudero"],
-  "Espalhe pólen em um raio de 6,6 m. Os rivais ficam lentos e os primeiros a entrar adormecem.": ["Scatter pollen in a 6.6 m radius. Enemies are slowed and the first to enter fall asleep.", "Esparce polen en un radio de 6,6 m. Los enemigos se ralentizan y los primeros en entrar se quedan dormidos."],
+  "Espalhe pólen em um raio de 4 m. Os rivais ficam lentos e os primeiros a entrar adormecem.": ["Scatter pollen in a 4 m radius. Enemies are slowed and the first to enter fall asleep.", "Esparce polen en un radio de 4 m. Los enemigos se ralentizan y los primeros en entrar se quedan dormidos."],
   "Espelho d’água": ["Water Mirror", "Espejo de agua"],
   "Espinheira": ["Thornbush", "Arbusto espinoso"],
   "Estaca de gelo": ["Ice Spike", "Estaca de hielo"],

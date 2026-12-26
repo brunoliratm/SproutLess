@@ -2,7 +2,7 @@ use super::*;
 
 const DURATION: f32 = 8.;
 const REACH: f32 = 11.;
-pub const CLOUD_RADIUS: f32 = 3.2;
+pub const CLOUD_RADIUS: f32 = 2.25;
 const CLOUD_LIFE: f32 = 2.5;
 const ABSORB_MAX: f32 = 40.;
 

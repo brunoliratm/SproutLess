@@ -4,11 +4,14 @@ use super::*;
 use std::f32::consts::TAU;
 
 pub(crate) const WIND_WIDTH: f32 = 0.48;
-pub(crate) const POLLEN_RADIUS: f32 = 6.6;
+pub(crate) const POLLEN_RADIUS: f32 = 4.;
+pub(crate) const PEEL_RADIUS: f32 = 3.;
+pub(crate) const HAIL_RADIUS: f32 = 3.5;
+pub(crate) const BOT_HAIL_RADIUS: f32 = 2.8;
 pub(crate) const UPDRAFT_LIFE: f32 = 3.2;
 pub const UPDRAFT_RADIUS: f32 = 1.8;
 pub(crate) const MORTAR_LIFE: f32 = 3.3;
-pub(crate) const MORTAR_RADIUS: f32 = 3.65;
+pub(crate) const MORTAR_RADIUS: f32 = 2.5;
 pub(crate) const PRIMARY_BARREL_RADIUS: f32 = 2.6;
 pub(crate) const KEG_BLAST_RADIUS: f32 = 3.8;
 const MORTAR_BEATS: [(f32, f32); 6] = [

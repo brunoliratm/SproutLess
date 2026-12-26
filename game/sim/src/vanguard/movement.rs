@@ -224,7 +224,10 @@ impl Game {
                 } else if q.elapsed >= duration - 0.000001 {
                     q.elapsed = 0.;
                     q.phase = match q.phase {
-                        ForgePhase::Prepare => ForgePhase::Advance,
+                        ForgePhase::Prepare => {
+                            self.world_sound(self.target_body(a), "dash", 0.92);
+                            ForgePhase::Advance
+                        }
                         ForgePhase::Advance => ForgePhase::Recover,
                         ForgePhase::Recover => {
                             finished = true;

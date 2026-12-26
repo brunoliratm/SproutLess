@@ -83,7 +83,7 @@ impl Game {
     fn resolve_whirlpool(&mut self, pool: &Whirlpool) {
         let source = pool.center + Vec3::Y * 0.32;
         self.burst(source, 18, "#a3efff");
-        self.world_sound(source, "wave", 0.8);
+        self.world_sound(source, "vortex", 0.8);
         let mut victims = self.team_targets(!pool.friendly);
         victims.retain(|&victim| {
             if !self.exposed_target(victim) {
@@ -183,7 +183,11 @@ mod tests {
         g.tick_artifacts(DELAY - 0.01);
         assert_eq!(g.bot(caught).hp, hp);
         assert!(!g.bot(caught).impulse.moving());
+        assert!(!g.events.iter().any(|e| e.name == "vortex"));
         g.tick_artifacts(0.02);
+        let sound = g.events.iter().find(|e| e.name == "vortex").unwrap();
+        assert_eq!(sound.source, "world");
+        assert_eq!(sound.pos, center + Vec3::Y * 0.32);
         assert_eq!(g.bot(caught).hp, hp - 30.);
         assert_eq!(g.bot(caught).slow, 1.2);
         for safe in [friend, covered, outside] {
@@ -196,6 +200,7 @@ mod tests {
         assert!((dist(g.target_pos(caught), center) - 0.8).abs() < 0.001);
         assert!((dist(g.target_pos(near), center) - g.bot(near).d.radius).abs() < 0.001);
         g.tick_artifacts(0.6);
+        assert_eq!(g.events.iter().filter(|e| e.name == "vortex").count(), 1);
         assert_eq!(g.bot(caught).hp, hp - 30.);
         assert!(g.artifacts.whirlpools.is_empty());
     }

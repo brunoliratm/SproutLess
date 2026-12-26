@@ -33,10 +33,18 @@ pub fn shot_color(kind: &str) -> &'static str {
 }
 fn fruit_radius(kind: &str) -> Option<f32> {
     match kind {
-        "coco" => Some(3.35),
-        "bananeira" => Some(3.55),
-        "melancia" => Some(4.55),
+        "coco" => Some(2.25),
+        "bananeira" => Some(2.4),
+        "melancia" => Some(3.),
         _ => None,
+    }
+}
+
+fn acid_radius(kind: &str) -> f32 {
+    if kind == "cuspidor" {
+        1.05
+    } else {
+        1.25
     }
 }
 
@@ -357,7 +365,7 @@ impl Game {
                 if z.frost > 0 && z.slow > 0. {
                     z.frost = 0;
                     let at = z.center();
-                    self.blast(at, 3.4, actual * 0.7, color, "power", Some(i));
+                    self.blast(at, 2.25, actual * 0.7, color, "power", Some(i));
                 } else {
                     z.frost = 1;
                     z.slow = z.slow.max(1.2);
@@ -1106,11 +1114,15 @@ impl Game {
             }
             let color = shot_color(&b.kind);
             if self.result_left > 0. {
-                match b.kind.as_str() {
-                    "melancia" | "bomba" | "coco" | "bananeira" | "cebola" => {
-                        self.blast(point, 2.5, 0., color, "blast", None)
-                    }
-                    _ => self.burst(point, 5, color),
+                let radius = match b.kind.as_str() {
+                    "cebola" | "cuspidor" => Some(acid_radius(&b.kind)),
+                    "bomba" => Some(techniques::PRIMARY_BARREL_RADIUS),
+                    kind => fruit_radius(kind),
+                };
+                if let Some(radius) = radius {
+                    self.blast(point, radius, 0., color, "blast", None);
+                } else {
+                    self.burst(point, 5, color);
                 }
                 continue;
             }
@@ -1221,16 +1233,20 @@ impl Game {
                     );
                 }
             } else {
-                self.blast(point, 2.5, b.damage, color, "blast", None);
                 self.acid_pool(&b, point, color);
             }
         }
     }
     fn acid_pool(&mut self, b: &Bullet, point: Vec3, color: &str) {
-        let (radius, life, dps) = if b.kind == "cuspidor" {
-            (2.45, 2.35, 15.)
+        let radius = acid_radius(&b.kind);
+        // Team AI already dealt its direct hit before laying down the pool.
+        if b.team_owner.is_none() {
+            self.blast(point, radius, b.damage, color, "blast", None);
+        }
+        let (life, dps) = if b.kind == "cuspidor" {
+            (2.35, 15.)
         } else {
-            (3.0, 1.65, 12.)
+            (1.65, 12.)
         };
         let scale = if b.team_owner.is_some() {
             0.4
@@ -1638,6 +1654,31 @@ mod shot_events {
         let contact = g.events.iter().find(|e| e.kind == "contact").unwrap();
         assert_eq!(contact.id, bullet.id);
         assert!(contact.pos.distance(origin + v.normalize() * distance) < 1e-5);
+    }
+
+    #[test]
+    fn acid_impact_and_residue_share_a_small_radius() {
+        for (kind, radius) in [("cebola", 1.25), ("cuspidor", 1.05)] {
+            let mut g = arena("cebola");
+            let outside = g.add_enemy("marujo", Vec3::X * 2.);
+            g.enemies[outside].spawn_protection = 0.;
+            let hp = g.enemies[outside].hp;
+            g.projectile(Vec3::Y * 0.24, Vec3::NEG_Y, 20.);
+            g.bullets[0].kind = kind.into();
+            g.update_shots(1. / 45.);
+            let impact = g.events.iter().find(|e| e.kind == "explosion").unwrap();
+            let pool = g.fields.iter().find(|f| f.kind == "acid").unwrap();
+            assert_eq!((impact.r, pool.r), (radius, radius), "{kind}");
+            assert_eq!(g.enemies[outside].hp, hp);
+            let pos = pool.pos;
+            g.enemies[outside].pos = pos + Vec3::X * (radius + 0.01);
+            let inside = g.add_enemy("marujo", pos - Vec3::X * (radius - 0.01));
+            g.enemies[inside].spawn_protection = 0.;
+            let before = g.enemies[inside].hp;
+            g.update_fields(0.04);
+            assert!(g.enemies[inside].hp < before, "{kind}");
+            assert_eq!(g.enemies[outside].hp, hp, "{kind}");
+        }
     }
 
     #[test]

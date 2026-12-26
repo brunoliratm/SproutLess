@@ -483,6 +483,9 @@ impl Game {
             if training {
                 state.charge = 100.;
             }
+            if actor == Target::Player {
+                self.sound("surge_end", 0.52);
+            }
             return;
         }
         state.pulse_in -= dt;
