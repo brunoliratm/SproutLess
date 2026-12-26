@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#081f20">
+<title>Novidades · Sproutless</title>
+<link rel="icon" href="../imagens/Identidade/Sproutless.png">
+<link rel="stylesheet" href="../site.css?v=5f8c40e73afe">
+<link rel="stylesheet" href="notas.css?v=41ed2476dd16">
+<script defer src="../idioma.js?v=a96b9c58387c"></script>
+<script defer src="notas.js?v=be83c4408d88"></script>
+</head>
+<body class="news-page" id="inicio">
+<svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+ <symbol id="next" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></symbol>
+ <symbol id="open" viewBox="0 0 24 24"><path d="m5 19 14-14M6 5h13v13"/></symbol>
+ <symbol id="globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><ellipse cx="12" cy="12" rx="4.6" ry="10"/><path d="M2 12h20"/></symbol>
+ <symbol id="back" viewBox="0 0 24 24"><path d="M20 12H4m7-7-7 7 7 7"/></symbol>
+</svg>
+<header class="top">
+ <a class="brand" aria-label="Sproutless" href="../"><img src="../imagens/Identidade/Sproutless.png" alt=""><span>SPROUT<span>LESS</span></span></a>
+ <div class="tools">
+  <div class="language">
+   <button id="language" aria-label="Idioma" aria-haspopup="menu" aria-controls="languages" aria-expanded="false"><svg aria-hidden="true"><use href="#globe"/></svg></button>
+   <div id="languages" role="menu" aria-label="Idioma" hidden>
+    <button role="menuitemradio" tabindex="-1" data-lang="auto" aria-checked="true">Automático</button>
+    <button role="menuitemradio" tabindex="-1" data-lang="pt" lang="pt-BR" aria-checked="false">Português</button>
+    <button role="menuitemradio" tabindex="-1" data-lang="en" lang="en" aria-checked="false">English</button>
+    <button role="menuitemradio" tabindex="-1" data-lang="es" lang="es" aria-checked="false">Español</button>
+   </div>
+  </div>
+  <a class="small-dl" href="../"><svg aria-hidden="true"><use href="#back"/></svg>Voltar ao site</a>
+ </div>
+</header>
+<main>
+ <div class="news-mast">
+  <div class="inner">
+   <p class="label">Notas de atualização</p>
+   <h1>Novidades</h1>
+   <div class="editions" aria-label="Todas as versões" role="group"></div>
+  </div>
+ </div>
+ <div class="paper">
+  <div class="inner" data-news></div>
+ </div>
+</main>
+<footer>
+ <div class="inner">
+  <div class="foot-base">
+   <a href="../"><svg aria-hidden="true"><use href="#back"/></svg>Voltar ao site</a>
+   <a href="#inicio">Voltar ao início <svg aria-hidden="true"><use href="#next"/></svg></a>
+  </div>
+ </div>
+</footer>
+</body>
+</html>

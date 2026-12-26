@@ -6,7 +6,7 @@ const data = {
       "role": "Assalto",
       "weapon": "Semeadora",
       "skill": "Coroa de volta",
-      "power": "Lance sete espinhos em leque. Mude de posição e use de novo para trazê-los de volta por outro ângulo."
+      "power": "Lance sete espinhos até 14 m. O ácido causa mais 24 de dano em 3 s. Use Q de novo para puxá-los de volta."
     },
     {
       "id": "pimenta",
@@ -38,7 +38,7 @@ const data = {
       "role": "Controle",
       "weapon": "Agulha polar",
       "skill": "Jardim de inverno",
-      "power": "Plante um broto e use de novo em até 3,5 s para plantar outro. A raiz entre os dois desacelera os rivais."
+      "power": "O broto fere e desacelera os rivais ao nascer. Use Q de novo em até 3,5 s para espalhar pulsos de gelo pela raiz."
     },
     {
       "id": "orquidea",
@@ -61,8 +61,8 @@ const data = {
       "name": "Menta",
       "role": "Suporte",
       "weapon": "Seiva vital",
-      "skill": "Raiz de passagem",
-      "power": "Divida a cura com um aliado, o broto ou uma defesa à vista. Sem alvo, plante um jardim de cura aos seus pés."
+      "skill": "Jardim de menta",
+      "power": "Plante um jardim por 8 s. Ele cura você e os aliados em um raio de 2,25 m."
     },
     {
       "id": "pitaya",
@@ -85,8 +85,8 @@ const data = {
       "name": "Pipô",
       "role": "Rajada",
       "weapon": "Pipoqueira",
-      "skill": "Estouro no ponto",
-      "power": "Receba 45% menos dano. Após 0,45 s, use de novo para empurrar ou espere 1,35 s pelo estouro maior."
+      "skill": "Modo sentinela",
+      "power": "Firme as raízes por até 7 s para atirar sem pausas entre rajadas. Você recebe 15% mais dano. Use de novo para sair."
     },
     {
       "id": "maracuja",
@@ -110,15 +110,15 @@ const data = {
       "role": "Suporte",
       "weapon": "Buquê lilás",
       "skill": "Buquê de reserva",
-      "power": "Lance três botões de flor. Aliados feridos os recolhem para se curar. Os que sobram florescem e curam ao redor."
+      "power": "Lance três botões até 9,5 m. Cada um cura um aliado a até 2,4 m. Os que sobram florescem e curam em área."
     },
     {
       "id": "vitoria",
       "name": "Iara",
       "role": "Corpo a corpo",
       "weapon": "Folha em meia-lua",
-      "skill": "Dobra do lago",
-      "power": "Erga uma folha de 160 de vida. Ao atacar, abaixe a folha e dê proteção breve aos aliados que estavam atrás."
+      "skill": "Redemoinho de pétalas",
+      "power": "Mire no chão a até 8 m. Após 0,45 s, a corrente puxa os rivais para o centro, causa 30 de dano e os deixa lentos por 1,2 s."
     },
     {
       "id": "bananeira",
@@ -152,7 +152,7 @@ const data = {
       "role": "Corrosivo",
       "weapon": "Lança-lodo",
       "skill": "Gole de lodo",
-      "power": "Deslize e deixe uma poça. Volte e use de novo para beber o lodo e se curar. Quanto antes, maior a cura."
+      "power": "Deslize e deixe um rastro que fere e desacelera rivais. Volte e use Q para beber o lodo. Quanto antes, maior a cura."
     },
     {
       "id": "mergulhador",
@@ -312,19 +312,9 @@ const data = {
       "goal": "Proteja o broto"
     },
     {
-      "id": "infinito",
-      "name": "Sobrevivência",
-      "goal": "Sobreviva às ondas"
-    },
-    {
       "id": "escolta",
       "name": "Escolta",
       "goal": "Dispute o carrinho"
-    },
-    {
-      "id": "treino",
-      "name": "Campo de treino",
-      "goal": "Teste suas habilidades"
     },
     {
       "id": "equipes",
@@ -335,6 +325,16 @@ const data = {
       "id": "dominio",
       "name": "Domínio",
       "goal": "Controle as bandeiras"
+    },
+    {
+      "id": "infinito",
+      "name": "Sobrevivência",
+      "goal": "Sobreviva às ondas"
+    },
+    {
+      "id": "treino",
+      "name": "Campo de treino",
+      "goal": "Teste suas habilidades"
     }
   ]
 };

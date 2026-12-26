@@ -32,15 +32,21 @@ html:has(dialog[open]){overflow:hidden}
 @supports not (scrollbar-gutter:stable){
   html:has(dialog[open]){padding-right:calc(100vw - 100%)}
 }
-.top{position:sticky;top:0;z-index:10;display:flex;align-items:center;justify-content:space-between;padding:0 5%;height:var(--bar);background:#081f1f;box-shadow:0 3px #02161530}
+.top{position:sticky;top:0;z-index:10;display:flex;align-items:center;justify-content:space-between;padding:0 5%;height:var(--bar);background:#081f1feb}
+.top.overlay{margin-bottom:calc(-1 * var(--bar));background:transparent;transition:background-color .25s}
+.top.overlay:before{content:"";position:absolute;inset:0 0 -62% 0;z-index:-1;background:linear-gradient(#031b20cf,#031b207a 55%,transparent);pointer-events:none;transition:opacity .25s}
+.top.overlay:is(.scrolled,:has(nav.visible)){background:#062525ed}
+.top.overlay:is(.scrolled,:has(nav.visible)):before{opacity:0}
+.top.overlay :is(nav,.brand){text-shadow:0 2px 4px #031a1bc9}
+.top.overlay :is(#language,#menu) svg{filter:drop-shadow(0 1px 2px #031a1b)}
 .brand{font-size:28px;letter-spacing:-.025em;transform:rotate(-2deg);gap:10px}
 .brand img{width:46px;transform:rotate(-5deg);border-radius:11px}
 .brand span span{color:var(--lime)}
-nav{height:100%;display:flex;gap:clamp(28px,3.3vw,64px);font-size:20px}
+nav{height:100%;display:flex;gap:clamp(20px,2.35vw,50px);font-size:clamp(18px,1.48vw,21px)}
 nav a{position:relative;transition:color .2s}
-nav a:after{content:"";position:absolute;bottom:0;left:-7%;width:114%;height:6px;transform:scaleX(0) skewX(-30deg);transition:transform .22s var(--out);background:currentColor}
-nav a:is([aria-current],:hover){color:var(--lime)}
-nav a[aria-current]:after{transform:scaleX(1) skewX(-30deg)}
+nav a:after{content:"";position:absolute;bottom:18%;left:0;width:100%;height:4px;transform:scaleX(0) skewX(-30deg);transition:transform .22s var(--out);background:currentColor}
+nav a:is([aria-current],.current,:hover){color:var(--lime)}
+nav a:is([aria-current],.current):after{transform:scaleX(1) skewX(-30deg)}
 .small-dl{padding:13px 24px;font-size:20px;position:relative;color:var(--ink)}
 .small-dl:before{content:"";position:absolute;inset:0;z-index:-1;background:var(--lime);transform:skewX(-8deg);border-radius:4px;box-shadow:inset 0 -4px #64bd42;transition:transform .18s var(--pop)}
 .small-dl:hover:before{transform:skewX(-8deg) scale(1.05)}
@@ -60,7 +66,7 @@ nav a[aria-current]:after{transform:scaleX(1) skewX(-30deg)}
 #languages button[aria-checked=true]:before{background:var(--lime);box-shadow:inset 0 -3px #72c748}
 #languages button[aria-checked=true]:after{content:"";width:12px;height:6px;transform:rotate(-45deg);border:solid currentColor;border-width:0 0 3px 3px;margin-bottom:4px}
 /* As camadas decorativas se movem sem deslocar o download. */
-.hero{isolation:isolate;position:relative;overflow:hidden;height:clamp(580px,46vw,850px);background:#62d4fa;text-align:center}
+.hero{isolation:isolate;position:relative;overflow:hidden;padding-top:var(--bar);height:calc(var(--bar) + clamp(580px,46vw,850px));background:#62d4fa;text-align:center}
 .scenery,.scene,.hero:before,.scene:after{position:absolute;inset:0;pointer-events:none}
 .scenery{background:url(imagens/Mapas/Vistas/vila-rua.webp) center 47%/cover;filter:saturate(1.23) blur(2px);inset:-7px;transform:translate(var(--pan,0),var(--tilt,0));transition:transform .75s ease-out}
 .hero:before{content:"";z-index:1;background:linear-gradient(180deg,#1bd8fc38,transparent 40%,#002b2388 74%,#061f20ef),radial-gradient(ellipse at 50% 8%,#fbffb47d,transparent 49%)}
@@ -195,7 +201,7 @@ h1 img{display:block;height:auto;width:clamp(398px,40vw,750px);transform:rotate(
 .details{padding-top:32px;min-height:150px}
 .details h3{color:var(--lime);margin-bottom:8px}
 .details p{max-width:69ch}
-.world{padding:56px 0 84px}
+.world{padding:56px 0 clamp(36px,4vw,65px)}
 .paging{display:flex;align-items:center;gap:16px;font-size:20px}
 #places{display:grid;gap:12px}
 .place{overflow:hidden;isolation:isolate;position:relative;background:var(--ink);text-align:left;color:white;display:flex;align-items:center;justify-content:flex-start;padding:0 5%;height:clamp(146px,13vw,210px);border-radius:8px;font-size:clamp(30px,3vw,54px);text-shadow:0 2px 4px #001e1d66}
@@ -257,7 +263,7 @@ dialog .try:hover{color:#30724d}
  footer .inner{grid-template-columns:1.1fr 1fr 1fr;gap:28px 3%}
  .about{grid-column:1/-1;display:flex;align-items:center;gap:30px}
  footer p{margin:0;max-width:48ch}
- .hero{height:54vw;min-height:535px}
+ .hero{height:calc(var(--bar) + max(54vw,535px))}
  .plant{--y:0%}.zombie{--y:-6%}
  .headline{padding-bottom:28px}
  .scenes{bottom:4%}
@@ -281,7 +287,7 @@ dialog .try:hover{color:#30724d}
  nav a:after{display:none}
  .tools{margin-left:auto}
  .small-dl{font-size:17px;padding:12px 18px}
- .hero{height:58vw;min-height:472px}
+ .hero{height:calc(var(--bar) + max(58vw,472px))}
  h1 img{width:44vw}
  .plant{--x:12%;--size:65vw;--y:4%}
  .zombie{--x:87%;--size:80vw;--y:0%}
@@ -314,12 +320,12 @@ dialog .try:hover{color:#30724d}
  .language svg{width:20px;height:20px}
  .platforms{margin-top:9px;gap:0}
  .platforms svg{width:22px;height:22px}
- .playback:not([hidden]){right:12px;bottom:auto;top:12px;flex-direction:column}
+ .playback:not([hidden]){right:12px;bottom:auto;top:calc(var(--bar) + 12px);flex-direction:column}
  .playback button{height:34px;width:34px;font-size:13px}
  #menu{margin-left:11px;padding:5px}
- .hero{height:clamp(530px,140vw,710px)}
+ .hero{height:calc(var(--bar) + clamp(530px,140vw,710px))}
  .hero.filming{background:linear-gradient(#154138,#092b28 31%,#062323 73%)}
- .hero.filming video{top:43%;transform:translateY(-50%);height:56%;mask-image:linear-gradient(transparent,#000 22% 80%,transparent)}
+ .hero.filming video{height:85%;mask-image:linear-gradient(#000 70%,transparent)}
  .hero.filming:before{background:linear-gradient(#04171b42 47%,#021f1ea8 75%)}
  .hero.filming .headline{padding-bottom:28px}
  .headline{padding:20px 0 69px;justify-content:start;background:linear-gradient(transparent 51%,#0421229c 64%,#051f20 96%)}
@@ -394,9 +400,17 @@ dialog .try:hover{color:#30724d}
  .zombie{--size:125vw;--y:21%}
  .hero[data-slide="2"] .plant{--y:21%}
 }
+@media(max-width:383px){
+ .top .brand{font-size:16px;gap:4px}
+ .top .small-dl{padding-inline:10px}
+ .top .tools{gap:3px}
+}
+@media(max-width:343px){
+ .top .brand span{display:none}
+}
 @media(max-width:365px){
  .tools{gap:2px}
- .brand{font-size:16px}.small-dl{font-size:14px}
+ .small-dl{font-size:14px}
  .headline .try{font-size:13px}.headline{padding-bottom:70px}
  .plant,.zombie{--y:23%}
  .paint{font-size:23px}
@@ -512,11 +526,11 @@ main:has(> .spec) + footer{border-top:1px solid #95d59129}
 .spec small{display:block;margin-top:.14em;color:#bdd9ce;font-size:.85em;font-weight:700}
 .spec:focus{outline:none}
 @media(min-width:921px) and (max-width:1140px){
- #nav{font-size:18px;gap:clamp(16px,2.2vw,25px)}
+ #nav{font-size:17px;gap:clamp(14px,1.58vw,18px)}
 }
 @media(min-width:921px) and (max-width:995px){
  .top{padding:0 3.4%}
- #nav{font-size:17px;gap:16px}
+ #nav{font-size:16px;gap:14px}
  .small-dl{padding-inline:16px}
 }
 @media(min-width:705px) and (max-width:1150px){

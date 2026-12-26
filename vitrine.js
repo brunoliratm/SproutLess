@@ -1,7 +1,7 @@
 // The page and its optional rendering worker use the same game packages.
 const renderWorker = typeof document === 'undefined';
 const stageURL = renderWorker ? null : document.currentScript.src;
-const motorURL = 'media/Elenco/motor.js?v=88dc67a37578';
+const motorURL = 'media/Elenco/motor.js?v=41926cd2dc6b';
 let motorBytes;
 
 function sproutData(encoded) {

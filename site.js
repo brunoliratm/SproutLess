@@ -1,4 +1,4 @@
-// Recorte local do almanaque e das regras da versão 1.5.9.
+// Recorte local do almanaque e das regras da versão 1.6.0.
 const details = {
   abacaxi: {"category":"Ataque","frame":[5,6,128,128]},
   pimenta: {"category":"Ataque","frame":[141,6,128,128]},
@@ -35,7 +35,7 @@ const rules = {
   defesa: "Defenda o broto por 20 ondas, sozinho, em dupla na rede local ou com um bot. Enfrente um chefe a cada cinco ondas.",
   infinito: "Uma vida e nenhum limite de ondas. A cada três, um chefe entra na arena.",
   escolta: "Uma rodada para atacar, outra para defender. Leve a carga mais longe que os rivais ou faça a entrega em menos tempo.",
-  treino: "Acerte alvos parados ou em movimento. Teste as habilidades e o Surto com vida e munição infinitas.",
+  treino: "Treine com vida e munição infinitas. Por padrão, use Q para a habilidade, E para o impulso e C para o Surto.",
   equipes: "Escolha seu personagem e entre no 4 contra 4. Vence a equipe que fizer 40 eliminações ou liderar após cinco minutos.",
   dominio: "Cada bandeira da sua equipe vale um ponto por segundo. Divida o time entre os três pontos e chegue a 150 primeiro."
 };
@@ -71,14 +71,17 @@ document.addEventListener('keydown',e=>{
     menu.focus();
   }
 });
+const header = get('header.top');
 const sections = all('main > section');
 const links = all('#nav a');
 let currentSection;
 function markSection(){
   const active = sections.filter(s=>s.getBoundingClientRect().top <= innerHeight * .4).at(-1) || sections[0];
+  header.classList.toggle('scrolled', scrollY > 28);
   if (active === currentSection) return;
   currentSection = active;
   for(const link of links){
+    if(link.dataset.section) link.classList.toggle('current',link.dataset.section === active.id);
     if(link.hash === '#' + active.id) link.setAttribute('aria-current','location');
     else link.removeAttribute('aria-current');
   }
@@ -286,12 +289,7 @@ get('.stage .prev').onclick=()=>showHero(current-1);
 get('.stage .next').onclick=()=>showHero(current+1);
 
 
-const shots={
-  defesa:'Guardioes/Onda-3',escolta:'Escolta/Escolta-disputa',equipes:'Combate/Boris-Investida',
-  dominio:'Mapas/Vistas/ruinas-equipes',infinito:'Mapas/Vistas/fungos-rua',
-  treino:'Habilidades/Dr-Ponto'
-};
-const modes=Object.keys(shots).map(id=>data.modes.find(m=>m.id===id));
+const modes=data.modes;
 const still=get('#mode-fallback'), pauseModes=get('#toggle-modes');
 let clip=get('#gameplay'), standby=clip.cloneNode(false), prepared=-1;
 standby.removeAttribute('id');
@@ -392,7 +390,7 @@ function modeError(){
     clip.src=clip.src.replace(/\.mp4$/,'.webm');
   }else{
     clip.hidden=true;
-    still.src='imagens/'+shots[modes[modeIndex].id]+'.webp';
+    still.src='media/Modos/'+modes[modeIndex].id+'.webp';
     still.hidden=false;
   }
   playMode();

@@ -1,0 +1,111 @@
+/* Início e histórico compartilham a mesma arte de cada versão. */
+.news .inner{padding:clamp(34px,3.5vw,60px) 0 clamp(38px,4vw,70px);border-top:2px solid #15483129}
+.news-heading,.news-byline,.editions{display:flex;align-items:center}
+.news-heading{justify-content:space-between;gap:12px;margin-bottom:clamp(20px,2vw,36px)}
+.news-heading h2{display:flex;align-items:center;gap:.26em}
+.news-heading h2:before{content:"";width:.51em;height:.55em;transform:skew(-24deg);background:repeating-linear-gradient(90deg,#299458 0 24%,transparent 24% 37%)}
+.stories{display:grid;grid-template-columns:1fr 1fr;gap:clamp(26px,3.5vw,62px)}
+.news-link{position:relative;display:block;height:100%}
+.news-link>div+div{padding-right:4%}
+.news-link h3{display:flex;align-items:baseline;gap:12px;justify-content:space-between;line-height:1.1;letter-spacing:-.025em}
+.news-link h3:after{content:"";flex:none;width:.33em;height:.33em;margin-right:6px;border-top:.1em solid #298246;border-right:.1em solid #298246;transform:rotate(45deg) translateY(-.14em);transition:translate .2s var(--out)}
+.news-link:is(:hover,:focus-visible) h3:after{translate:4px}
+.news-link:is(:hover,:focus-visible) h3,.all-news:hover,.release-link:hover{color:#1f743d}
+.news-link p,.changelog p,.changes li{color:#264a45;font-weight:700}
+.news-link p{margin-top:.5em;font-size:clamp(16px,1.18vw,20px);max-width:65ch}
+.all-news,.release-link{font-size:clamp(15px,1.19vw,21px);font-weight:900;padding-block:8px;color:#1b633c}
+.all-news svg,.release-link svg{width:1em;height:1em;stroke-width:3}
+.news-byline{gap:.85em;font-size:clamp(14px,1vw,18px);font-weight:800;color:#3b5f56;margin:1.3em 0 .75em}
+.news-byline span,.editions a{font:400 1.18em/1.05 Lilita,sans-serif;background:var(--gold);color:var(--ink);clip-path:var(--cut);padding:.32em .9em .38em}
+.news-art{position:relative;isolation:isolate;overflow:hidden;aspect-ratio:2.46;background-color:#286842;clip-path:polygon(0 3%,98% 0,100% 88%,99.1% 86%,99.5% 98%,1% 100%,1.2% 89%,0 93%)}
+.news-art:before,.news-art:after,.news-art i{position:absolute;content:"";inset:0;pointer-events:none}
+.news-art:before{background:center/cover;transition:scale .4s var(--out)}
+.news-link:is(:hover,:focus-visible) .news-art:before{scale:1.08}
+.news-art:after{background:radial-gradient(#04161255 21%,transparent 24%) 0 0/7px 7px;mask-image:linear-gradient(125deg,black,transparent 34% 67%,black);z-index:-1}
+.news-art i{inset:auto auto auto var(--x);top:var(--y);width:var(--s);aspect-ratio:1;background:var(--portrait) var(--frame,0%) center/300% 100% no-repeat;transform:translateX(-50%) rotate(var(--a)) scaleX(var(--flip,1));filter:drop-shadow(0 4px 0 #06232266) saturate(1.16);transition:translate .3s var(--out)}
+.news-link:is(:hover,:focus-visible) .news-art i:nth-child(even){translate:0 -2%}
+.sentry:before{z-index:-2;background-image:linear-gradient(108deg,#41d7acd9,#ffe97533 48%,#f78a0e24 54%,#601995db),url(../imagens/Mapas/Vistas/outono-rua.webp)}
+.sentry i:first-child{--portrait:url(../imagens/Personagens/Modelos/ninja.webp);--x:87%;--y:3%;--s:54%;--a:-11deg}
+.sentry i:nth-child(2){--portrait:url(../imagens/Personagens/Modelos/vitoria.webp);--x:15%;--y:3%;--s:53%;--a:8deg}
+.sentry i:nth-child(3){--portrait:url(../imagens/Personagens/Modelos/bomba.webp);--x:64%;--y:-2%;--s:63%;--a:-6deg}
+.sentry i:nth-child(4){--portrait:url(../imagens/Personagens/Modelos/milho.webp);--x:38%;--y:-22%;--s:73%;--a:9deg}
+.party:before{z-index:-2;background-image:linear-gradient(105deg,#8cdc2bc9,#e8ff990d 49%,#33277700 50%,#8424d9c7),url(../imagens/Mapas/Vistas/vila-rua.webp)}
+.party i:first-child{--portrait:url(../imagens/Personagens/Modelos/pimenta.webp);--x:11%;--y:7%;--s:51%;--a:7deg}
+.party i:nth-child(2){--portrait:url(../imagens/Personagens/Modelos/pitaya.webp);--x:35%;--y:-8%;--s:61%;--a:9deg;--flip:-1}
+.party i:nth-child(3){--portrait:url(../imagens/Personagens/Modelos/marujo.webp);--x:88%;--y:1%;--s:54%;--a:-6deg}
+.party i:nth-child(4){--portrait:url(../imagens/Personagens/Modelos/ferreiro.webp);--x:62%;--y:-12%;--s:73%;--a:-5deg}
+.launch:before{z-index:-2;background-image:linear-gradient(112deg,#fdea5038 23%,#ffca4f03 42%,#041b2738),url(../imagens/Mapas/Vistas/fazenda-rua.webp)}
+.launch i:first-child,.launch i:nth-child(2){inset:0;aspect-ratio:auto;width:auto;transform:none;background:radial-gradient(#3368254f 19%,transparent 23%) 0 0/8px 8px,linear-gradient(76deg,#60d546,#deff42 36%);clip-path:polygon(0 0,37% 0,23% 23%,42% 15%,31% 41%,51% 26%,38% 58%,48% 55%,23% 100%,0 100%)}
+.launch i:nth-child(2){background:radial-gradient(#6a24994d 19%,transparent 23%) 0 0/8px 8px,linear-gradient(76deg,#a746df,#f6bcff 34%);transform:scaleX(-1)}
+.launch i:nth-child(3){--portrait:url(../imagens/Personagens/Modelos/abacaxi.webp);--x:27%;--y:-25%;--s:86%;--a:12deg;--flip:-1}
+.launch i:nth-child(4){--portrait:url(../imagens/Personagens/Modelos/marujo.webp);--x:75%;--y:-15%;--s:88%;--a:-9deg}
+.news-page .top{margin-bottom:calc(-1 * var(--bar));background:linear-gradient(#041c1eed,#052221d9)}
+.news-page .small-dl{isolation:isolate;font-family:Lilita,sans-serif;line-height:1.04;font-weight:400}
+.news-page .inner{max-width:1300px}
+.news-mast{padding:calc(var(--bar) + clamp(34px,4.5vw,90px)) 0 clamp(48px,5.7vw,110px);position:relative;background:linear-gradient(105deg,#072627 10%,#092324bc 50%,#4c1e533d),url(../imagens/Mapas/Vistas/fungos-rua.webp) center 45%/cover}
+.news-mast:after{content:"";position:absolute;inset:auto 0 -1px;height:34px;clip-path:var(--edge);background:var(--white)}
+.news-mast .label{color:var(--lime)}
+.news-mast h1{font-size:clamp(50px,6.1vw,104px);letter-spacing:-.045em;text-transform:uppercase}
+.editions{gap:10px;flex-wrap:wrap;margin-top:20px}
+.editions a{background:var(--white)}
+.editions a:is(:hover,:focus-visible){background:var(--lime)}
+:is(.news-page,#news-dialog) article{display:grid;grid-template-columns:42% minmax(0,1fr);gap:5%;padding:clamp(28px,4vw,70px) 0 clamp(38px,5vw,86px);outline:none}
+.news-page article+article{border-top:2px solid #15483129}
+.news-page .news-art{position:sticky;top:calc(var(--bar) + 26px)}
+.news-page .news-byline{margin-top:0}
+.changelog h2{font-size:clamp(34px,3.25vw,56px);line-height:1.04;text-transform:none}
+.changelog p{font-size:clamp(17px,1.32vw,22px);margin-top:.8em}
+.changes h3{display:flex;align-items:center;gap:.45em;font-size:clamp(24px,1.9vw,32px);margin-top:1em}
+.changes h3:before{content:"";width:6px;height:.77em;transform:skew(-16deg);background:#328a52}
+.changes ul{padding:0 0 0 1.2em;margin:.6em 0 0}
+.changes li{margin:.4em 0}
+.changes li::marker{color:#238147}
+.release-link{margin-top:1em}
+.news-page .foot-base{border:0;padding:0}
+.news-page .foot-base a:first-child svg{transform:none}
+#news-dialog{width:min(94%,1080px);padding:0;overflow:hidden;--gutter:clamp(18px,3vw,36px)}
+#news-dialog[open]{display:grid;grid-template-rows:auto minmax(0,1fr)}
+.history-head{display:flex;align-items:center;gap:clamp(12px,3vw,35px);background:var(--ink);color:var(--white);padding:14px var(--gutter)}
+.history-head h2{margin:0;display:flex;align-items:center;gap:.32em;font-size:clamp(26px,3vw,38px)}
+.history-head h2:before{content:"";width:.55em;height:.56em;transform:skew(-24deg);background:repeating-linear-gradient(90deg,var(--lime) 0 24%,transparent 24% 37%)}
+#news-dialog .close{position:static;flex:none;margin-left:auto;border-color:var(--white)}
+.news-versions{display:flex;gap:5px;overflow:auto;overscroll-behavior:contain;padding:3px}
+.news-versions button{font-size:19px;flex:none;min-height:38px;padding:0 18px;clip-path:var(--cut)}
+.news-versions button:hover{background:var(--lime);color:var(--ink)}
+.news-versions button[aria-pressed=true]{background:var(--gold);color:var(--ink)}
+.news-versions button:focus-visible{background:#7ce9fc;color:var(--ink);outline:0}
+.news-content{overflow:auto;overscroll-behavior:contain;scrollbar-color:var(--lime) var(--ink);outline-offset:-4px}
+#news-dialog article{padding:var(--gutter);gap:var(--gutter)}
+#news-dialog .news-art{position:sticky;top:var(--gutter)}
+#news-dialog .news-byline{margin-top:0}
+#news-dialog .changelog h2{font-size:clamp(26px,3.1vw,38px);margin:0}
+#news-dialog .changelog p{font-size:17px}
+#news-dialog .changes h3{font-size:24px;margin-top:.82em}
+#news-dialog .changes li{font-size:16px}
+@media(max-width:920px){
+ :is(.news-page,#news-dialog) article{grid-template-columns:37% auto;gap:4%}
+ .news-link>div+div{padding-right:0}
+}
+@media(max-width:700px){
+ .history-head{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px;padding:10px var(--gutter) 6px}
+ #news-dialog .close{grid-column:2;grid-row:1}
+ .news-versions{grid-column:1/-1}
+ .news-versions button{font-size:17px;padding:0 15px}
+ #news-dialog .news-art{position:relative;top:0}
+ .news-heading{flex-wrap:wrap;gap:3px 8px}
+ .news-heading h2:before{display:none}
+ .all-news{font-size:14px}
+ .stories,:is(.news-page,#news-dialog) article{grid-template-columns:1fr;gap:26px}
+ .news-link p{font-size:16px}
+ .news-byline{margin:.9em 0 .55em}
+ .news-page .news-art{position:relative;top:auto}
+ .news-page .brand{font-size:17px}
+ .news-page .tools{gap:13px}
+ .news-page .small-dl{padding-inline:13px}
+}
+@media(max-width:370px){
+ .news-page .brand span{display:none}
+ .news-heading h2{font-size:27px}
+ .all-news{font-size:13px}
+ .news-page .foot-base{flex-wrap:wrap}
+}

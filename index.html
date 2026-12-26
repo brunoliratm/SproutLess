@@ -6,15 +6,17 @@
 <meta name="theme-color" content="#081f20">
 <title>Sproutless — Plantas ou zumbis?</title>
 <link rel="icon" href="imagens/Identidade/Sproutless.png">
-<link rel="stylesheet" href="site.css?v=b8fe3495686f">
+<link rel="stylesheet" href="site.css?v=5f8c40e73afe">
+<link rel="stylesheet" href="news/notas.css?v=41ed2476dd16">
 <link rel="preload" as="font" href="assets/lilita-one.ttf" type="font/ttf" crossorigin>
 <link rel="preload" as="font" href="assets/nunito.ttf" type="font/ttf" crossorigin>
-<script defer src="elenco.js?v=8b4a42dabc20"></script>
-<script defer src="textos-jogo.js?v=41bb616a2c8a"></script>
-<script defer src="idioma.js?v=655e4696ff46"></script>
-<script defer src="media/Elenco/modelos.js?v=7d285cd5bf97"></script>
-<script defer src="vitrine.js?v=35fb70b39f90"></script>
-<script defer src="site.js?v=b461f13fd5d4"></script>
+<script defer src="elenco.js?v=cdd9e43b54c2"></script>
+<script defer src="textos-jogo.js?v=cc3292365f36"></script>
+<script defer src="idioma.js?v=a96b9c58387c"></script>
+<script defer src="news/notas.js?v=be83c4408d88"></script>
+<script defer src="media/Elenco/modelos.js?v=935ecc6d5ba6"></script>
+<script defer src="vitrine.js?v=1271eb6a7002"></script>
+<script defer src="site.js?v=e1e840635f5b"></script>
 </head>
 <body>
 <svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
@@ -49,14 +51,15 @@
  <symbol id="pixels" viewBox="0 0 24 24"><path d="M3 9V4h6m6 0h6v5M3 15v5h6m6 0h6v-5"/><rect x="8" y="9" width="8" height="6" rx="1"/></symbol>
  <symbol id="disk" viewBox="0 0 24 24"><rect x="2" y="12" width="20" height="8" rx="2"/><path d="m2.2 13 3.2-8h13.2l3.2 8M6 16h.2m3.7 0h.2"/></symbol>
 </svg>
-<header class="top">
- <a class="brand" href="#inicio"><img src="imagens/Identidade/Sproutless.png" alt=""><span>SPROUT<span>LESS</span></span></a>
+<header class="top overlay">
+ <a class="brand" aria-label="Sproutless" href="#inicio"><img src="imagens/Identidade/Sproutless.png" alt=""><span>SPROUT<span>LESS</span></span></a>
  <button id="menu" aria-label="Menu" aria-controls="nav" aria-expanded="false"><svg viewBox="0 0 24 24"><path d="M2 5h20M2 12h20M2 19h20"/></svg></button>
  <nav id="nav" aria-label="Navegação principal">
   <a href="#inicio" aria-current="location">Início</a>
   <a href="#personagens">Personagens</a>
   <a href="#modos">Modos</a>
   <a href="#mapas">Mapas</a>
+  <a href="news/" aria-haspopup="dialog" data-open-news data-section="novidades">Novidades</a>
   <a href="#requisitos">Requisitos</a>
  </nav>
  <div class="tools">
@@ -162,6 +165,15 @@
    <div id="places"></div>
   </div>
  </section>
+ <section class="news paper" id="novidades" aria-labelledby="news-title">
+  <div class="inner">
+   <div class="news-heading">
+    <h2 id="news-title">Novidades</h2>
+    <a class="all-news" href="news/" aria-haspopup="dialog" data-open-news>Todas as versões <svg aria-hidden="true"><use href="#next"/></svg></a>
+   </div>
+   <div class="stories" data-news></div>
+  </div>
+ </section>
 <section class="spec" id="requisitos" tabindex="-1" aria-labelledby="req-title">
  <div class="inner split">
   <div class="side">
@@ -214,40 +226,49 @@
   </div>
   <div class="foot-links">
    <h3>Downloads</h3>
-   <a href="https://github.com/brunoliratm/SproutLess/releases/download/v1.5.9/Sproutless-1.5.9-Setup-x64.exe" download><svg><use href="#windows"/></svg>Windows <small>.exe</small></a>
+   <a href="https://github.com/brunoliratm/SproutLess/releases/download/v1.6.0/Sproutless-1.6.0-Setup-x64.exe" download><svg><use href="#windows"/></svg>Windows <small>.exe</small></a>
    <button data-download="linux"><svg><use href="#linux"/></svg>Linux <svg><use href="#next"/></svg></button>
    <a href="#requisitos">Requisitos de sistema</a>
    <a href="https://github.com/brunoliratm/SproutLess/releases" target="_blank" rel="noopener noreferrer">Todos os formatos <svg aria-hidden="true"><use href="#open"/></svg></a>
   </div>
   <div class="foot-links">
    <h3>Projeto</h3>
+   <a href="news/" aria-haspopup="dialog" data-open-news>Novidades <svg aria-hidden="true"><use href="#next"/></svg></a>
    <a href="https://github.com/brunoliratm/SproutLess" rel="noopener noreferrer" target="_blank"><svg><use href="#github"/></svg>GitHub<svg><use href="#open"/></svg></a>
    <a href="creditos/">Créditos e licenças <svg aria-hidden="true"><use href="#next"/></svg></a>
   </div>
   <div class="foot-base">
-   <span><img src="imagens/Identidade/Sproutless.png" alt="" width="28" height="28">Sproutless · 1.5.9</span>
+   <span><img src="imagens/Identidade/Sproutless.png" alt="" width="28" height="28">Sproutless · 1.6.0</span>
    <a href="#inicio">Voltar ao início <svg><use href="#next"/></svg></a>
   </div>
  </div>
 </footer>
+<dialog id="news-dialog" aria-labelledby="history-title">
+ <div class="history-head">
+  <h2 id="history-title">Novidades</h2>
+  <div class="news-versions" role="group" aria-label="Todas as versões"></div>
+  <button class="close round" aria-label="Fechar"><svg aria-hidden="true"><use href="#x"/></svg></button>
+ </div>
+ <div class="news-content" tabindex="0" role="region" aria-label="Notas de atualização"></div>
+</dialog>
 <dialog id="downloads" aria-labelledby="dl-title">
  <button class="close round" aria-label="Fechar"><svg><use href="#x"/></svg></button>
- <p class="label">Versão completa · 1.5.9</p>
+ <p class="label">Versão completa · 1.6.0</p>
  <h2 id="dl-title">Baixar Sproutless</h2>
  <p>30 personagens jogáveis, 6 modos e 12 mapas. Jogue offline ou em rede local com até quatro pessoas.</p>
  <div class="systems">
   <div class="system" data-system="linux">
    <button aria-expanded="true" aria-controls="linux-build"><svg><use href="#linux"/></svg>Linux <small>x86-64</small></button>
    <div id="linux-build" class="build"><div>
-     <a href="https://github.com/brunoliratm/SproutLess/releases/download/v1.5.9/sproutless_1.5.9_amd64.deb" download><svg><use href="#download"/></svg>Baixar .deb <small>Ubuntu e Debian</small></a>
-     <a href="https://github.com/brunoliratm/SproutLess/releases/download/v1.5.9/sproutless-1.5.9-1.x86_64.rpm" download><svg><use href="#download"/></svg>Baixar .rpm <small>Fedora</small></a>
-     <a href="https://github.com/brunoliratm/SproutLess/releases/download/v1.5.9/Sproutless-1.5.9-x86_64.AppImage" download><svg><use href="#download"/></svg>Baixar AppImage <small>Portátil</small></a>
+     <a href="https://github.com/brunoliratm/SproutLess/releases/download/v1.6.0/sproutless_1.6.0_amd64.deb" download><svg><use href="#download"/></svg>Baixar .deb <small>Ubuntu e Debian</small></a>
+     <a href="https://github.com/brunoliratm/SproutLess/releases/download/v1.6.0/sproutless-1.6.0-1.x86_64.rpm" download><svg><use href="#download"/></svg>Baixar .rpm <small>Fedora</small></a>
+     <a href="https://github.com/brunoliratm/SproutLess/releases/download/v1.6.0/Sproutless-1.6.0-x86_64.AppImage" download><svg><use href="#download"/></svg>Baixar AppImage <small>Portátil</small></a>
    </div></div>
   </div>
   <div class="system" data-system="windows">
    <button aria-expanded="false" aria-controls="windows-build"><svg><use href="#windows"/></svg>Windows <small>x64</small></button>
    <div id="windows-build" class="build" inert><div>
-     <a href="https://github.com/brunoliratm/SproutLess/releases/download/v1.5.9/Sproutless-1.5.9-Setup-x64.exe" download><svg><use href="#download"/></svg>Baixar .exe <small>Instalador</small></a>
+     <a href="https://github.com/brunoliratm/SproutLess/releases/download/v1.6.0/Sproutless-1.6.0-Setup-x64.exe" download><svg><use href="#download"/></svg>Baixar .exe <small>Instalador</small></a>
    </div></div>
   </div>
  </div>
