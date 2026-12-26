@@ -78,14 +78,14 @@
       },
       "art": "sentry",
       "balance": [
-        [8, 14, "m", "Naná · Alcance da coroa", "Naná · Crown range", "Naná · Alcance de la corona"],
-        [0.76, 2.4, "m", "Vanda · Alcance de cura do botão", "Vanda · Bud healing range", "Vanda · Alcance de curación del capullo"],
-        [2.6, 3.8, "m", "Vanda · Raio da floração", "Vanda · Bloom radius", "Vanda · Radio de floración"],
-        [18, 14, "s", "Iara · Recarga do Q", "Iara · Q cooldown", "Iara · Recarga de la Q"],
-        [4.2, 2.6, "m", "Fusco · Raio do tiro principal", "Fusco · Primary blast radius", "Fusco · Radio del disparo principal"],
-        [6, 3.8, "m", "Fusco · Raio do Q do jogador", "Fusco · Player Q blast radius", "Fusco · Radio de la Q del jugador"],
-        [5, 3.8, "m", "Fusco · Raio do Q do bot", "Fusco · Bot Q blast radius", "Fusco · Radio de la Q del bot"],
-        [2.15, 1.55, "m", "Fusco · Raio de cada carga", "Fusco · Blast radius per charge", "Fusco · Radio de cada carga"]
+        ["buff", 8, 14, "m", "Naná · Alcance da coroa", "Naná · Crown range", "Naná · Alcance de la corona"],
+        ["buff", 0.76, 2.4, "m", "Vanda · Alcance de cura do botão", "Vanda · Bud healing range", "Vanda · Alcance de curación del capullo"],
+        ["buff", 2.6, 3.8, "m", "Vanda · Raio da floração", "Vanda · Bloom radius", "Vanda · Radio de floración"],
+        ["buff", 18, 14, "s", "Iara · Recarga do Q", "Iara · Q cooldown", "Iara · Recarga de la Q"],
+        ["nerf", 4.2, 2.6, "m", "Fusco · Raio do tiro principal", "Fusco · Primary blast radius", "Fusco · Radio del disparo principal"],
+        ["nerf", 6, 3.8, "m", "Fusco · Raio do Q do jogador", "Fusco · Player Q blast radius", "Fusco · Radio de la Q del jugador"],
+        ["nerf", 5, 3.8, "m", "Fusco · Raio do Q do bot", "Fusco · Bot Q blast radius", "Fusco · Radio de la Q del bot"],
+        ["nerf", 2.15, 1.55, "m", "Fusco · Raio de cada carga", "Fusco · Blast radius per charge", "Fusco · Radio de cada carga"]
       ]
     },
     {
@@ -153,11 +153,11 @@
       },
       "art": "party",
       "balance": [
-        [2, 4, "", "Jogadores na LAN em modos 4 × 4", "LAN players in 4v4 modes", "Jugadores en LAN en modos 4 contra 4"],
-        [25, 40, "", "Batalha · Eliminações para vencer", "Battle · Eliminations to win", "Batalla · Eliminaciones para ganar"],
-        [4, 5, "min", "Batalha · Duração", "Battle · Time limit", "Batalla · Tiempo límite"],
-        [3.05, 3.6, "m", "Bóris · Alcance do martelo", "Bóris · Hammer reach", "Bóris · Alcance del martillo"],
-        [100, 120, "°", "Bóris · Arco do golpe", "Bóris · Swing arc", "Bóris · Arco del golpe"]
+        ["rule", 2, 4, "", "Jogadores na LAN em modos 4 × 4", "LAN players in 4v4 modes", "Jugadores en LAN en modos 4 contra 4"],
+        ["rule", 25, 40, "", "Batalha · Eliminações para vencer", "Battle · Eliminations to win", "Batalla · Eliminaciones para ganar"],
+        ["rule", 4, 5, "min", "Batalha · Duração", "Battle · Time limit", "Batalla · Tiempo límite"],
+        ["buff", 3.05, 3.6, "m", "Bóris · Alcance do martelo", "Bóris · Hammer reach", "Bóris · Alcance del martillo"],
+        ["buff", 100, 120, "°", "Bóris · Arco do golpe", "Bóris · Swing arc", "Bóris · Arco del golpe"]
       ]
     },
     {
@@ -239,16 +239,23 @@
   });
 
   // Only compare consecutive public versions. The launch entry has no baseline.
-  function comparison(release, lang) {
+  const groups = {
+    buff: ['Buffs', 'Buffs', 'Mejoras'],
+    nerf: ['Nerfs', 'Nerfs', 'Debilitamientos'],
+    rule: ['Regras da partida', 'Match rules', 'Reglas de la partida']
+  };
+
+  function comparison(release, lang, kind, rows) {
     const locale = {pt:0, en:1, es:2}[lang.split('-')[0]] ?? 1;
     const previous = releases[releases.indexOf(release) + 1];
     const format = new Intl.NumberFormat(lang);
     const table = document.createElement('table');
     table.className = 'balance';
+    table.dataset.group = kind;
     const caption = table.createCaption();
-    caption.textContent = ['O que mudou', 'What changed', 'Qué cambió'][locale];
+    caption.textContent = groups[kind][locale];
     const row = table.createTHead().insertRow();
-    const name = ['Ajuste', 'Balance changes', 'Ajustes'][locale];
+    const name = ['Ajuste', 'Change', 'Ajuste'][locale];
     for (const text of [name, 'v' + previous.version, 'v' + release.version]) {
       const th = document.createElement('th');
       th.scope = 'col';
@@ -256,14 +263,23 @@
       row.append(th);
     }
     const body = table.createTBody();
-    for (const [before, after, unit, ...names] of release.balance) {
+    // A shorter cooldown is a buff. Direction alone cannot describe a balance change.
+    const impact = {buff:['Melhoria','Buff','Mejora'], nerf:['Enfraquecimento','Nerf','Debilitamiento']};
+    for (const [, before, after, unit, ...names] of rows) {
       const line = body.insertRow();
       const label = document.createElement('th');
       label.scope = 'row';
       label.textContent = names[locale];
       line.append(label);
       const suffix = unit && unit !== '°' ? ' ' + unit : unit;
-      for (const value of [before, after]) line.insertCell().textContent = format.format(value) + suffix;
+      line.insertCell().textContent = format.format(before) + suffix;
+      const current = line.insertCell();
+      current.textContent = format.format(after) + suffix;
+      if (impact[kind]) {
+        current.className = kind;
+        current.title = impact[kind][locale];
+        current.setAttribute('aria-label', current.textContent + ' · ' + current.title);
+      }
     }
     return table;
   }
@@ -279,7 +295,12 @@
     if (!changes) return;
     article.querySelector('.release-link span').textContent = t('Ver no GitHub');
     changes.replaceChildren();
-    if (release.balance) changes.append(comparison(release, lang));
+    if (release.balance) {
+      for (const kind of Object.keys(groups)) {
+        const rows = release.balance.filter(row => row[0] === kind);
+        if (rows.length) changes.append(comparison(release, lang, kind, rows));
+      }
+    }
     for (const [key, name] of Object.entries(categories)) {
       if (!copy[key].length) continue;
       const heading = document.createElement('h3');
