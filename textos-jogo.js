@@ -58,7 +58,7 @@ const gameCopy = {
   "Serena": ["Serena", "Serena"],
   "Dose de néctar": ["Nectar Dose", "Dosis de néctar"],
   "Jardim do sono": ["Garden of Sleep", "Jardín del sueño"],
-  "Espalhe pólen em um raio de 6,6 m. Os rivais ficam lentos e os primeiros a entrar adormecem.": ["Scatter pollen in a 6.6 m radius. Enemies are slowed and the first to enter fall asleep.", "Esparce polen en un radio de 6,6 m. Los enemigos se ralentizan y los primeros en entrar se quedan dormidos."],
+  "Espalhe pólen em um raio de 4 m. Os rivais ficam lentos e os primeiros a entrar adormecem.": ["Scatter pollen in a 4 m radius. Enemies are slowed and the first to enter fall asleep.", "Esparce polen en un radio de 4 m. Los enemigos se ralentizan y los primeros en entrar se quedan dormidos."],
   "Quincas": ["Quincas", "Quincas"],
   "Defesa": ["Defense", "Defensa"],
   "Casca de canhão": ["Shell Cannon", "Cañón de cáscara"],

@@ -1,4 +1,4 @@
-// Recorte local do almanaque e das regras da versão 1.6.0.
+// Recorte local do almanaque e das regras da versão 1.6.1.
 const details = {
   abacaxi: {"category":"Ataque","frame":[5,6,128,128]},
   pimenta: {"category":"Ataque","frame":[141,6,128,128]},

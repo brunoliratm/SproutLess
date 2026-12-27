@@ -94,7 +94,7 @@ const data = {
       "role": "Controle",
       "weapon": "Dose de néctar",
       "skill": "Jardim do sono",
-      "power": "Espalhe pólen em um raio de 6,6 m. Os rivais ficam lentos e os primeiros a entrar adormecem."
+      "power": "Espalhe pólen em um raio de 4 m. Os rivais ficam lentos e os primeiros a entrar adormecem."
     },
     {
       "id": "coco",

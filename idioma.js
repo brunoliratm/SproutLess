@@ -109,7 +109,7 @@ const siteCopy = {
   'Tentar novamente': ['Try again', 'Volver a intentar'],
   'Voltar ao início': ['Back to top', 'Volver al inicio'],
   'Fechar': ['Close', 'Cerrar'],
-  'Versão completa · 1.6.0': ['Full game · 1.6.0', 'Versión completa · 1.6.0'],
+  'Versão completa · 1.6.1': ['Full game · 1.6.1', 'Versión completa · 1.6.1'],
   'Baixar Sproutless': ['Download Sproutless', 'Descargar Sproutless'],
   '30 personagens jogáveis, 6 modos e 12 mapas. Jogue offline ou em rede local com até quatro pessoas.': ['30 playable characters, 6 modes and 12 maps. Play offline or with up to four players on the same network.', '30 personajes jugables, 6 modos y 12 mapas. Juega sin conexión o con hasta cuatro jugadores en la misma red.'],
   'Atualizações automáticas': ['Automatic updates', 'Actualizaciones automáticas'],

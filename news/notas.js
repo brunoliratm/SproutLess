@@ -2,6 +2,72 @@
 (() => {
   const releases = [
     {
+      "version": "1.6.1",
+      "date": "2026-12-26",
+      "pt": {
+        "title": "Novos sons para as batalhas e poças menores",
+        "summary": "Ouça a trilha de cada mapa e fique de olho no chão. Agora basta um passo mais curto para escapar do ácido da Cecê e do Gosmo.",
+        "added": [
+          "Cada um dos 12 mapas ganhou uma trilha própria. A música muda quando chega um chefe ou a partida entra na prorrogação.",
+          "O menu tem um novo tema. Armas, habilidades e ambientes também ganharam novos sons."
+        ],
+        "changed": [
+          "Cecê e Gosmo deixam poças menores. A borda visível fica dentro da área que causa dano.",
+          "Serena precisa mirar o pólen mais perto do grupo. As cascas da Carmela e o granizo do Nival também cobrem menos espaço."
+        ],
+        "fixed": [
+          "Os disparos rápidos voltaram a ser ouvidos por quem está perto, mesmo quando a rede entrega vários tiros de uma vez."
+        ]
+      },
+      "en": {
+        "title": "New battle music and smaller acid pools",
+        "summary": "Listen for a different score on each map. A shorter sidestep now gets you clear of Cecê’s and Gosmo’s acid.",
+        "added": [
+          "Each of the 12 maps has its own music. The score changes when a boss arrives or a match goes into overtime.",
+          "The main menu has a new theme. Weapons, abilities and map ambience have new sounds, too."
+        ],
+        "changed": [
+          "Cecê and Gosmo leave smaller pools. The visible edge stays inside the damage radius.",
+          "Aim Serena’s pollen closer to the group. Carmela’s peels and Nival’s hail also cover less ground."
+        ],
+        "fixed": [
+          "Nearby players can hear each shot in a burst, even when several shots arrive in the same network update."
+        ]
+      },
+      "es": {
+        "title": "Nueva música de combate y charcos más pequeños",
+        "summary": "Cada mapa tiene su propia música. Ahora basta un paso más corto para salir del ácido de Cecê y Gosmo.",
+        "added": [
+          "Los 12 mapas tienen música propia. La banda sonora cambia cuando aparece un jefe o la partida entra en la prórroga.",
+          "El menú principal tiene un tema nuevo. También hay nuevos sonidos para las armas, las habilidades y los entornos."
+        ],
+        "changed": [
+          "Cecê y Gosmo dejan charcos más pequeños. El borde visible se mantiene dentro del radio de daño.",
+          "Apunta el polen de Serena más cerca del grupo. Las cáscaras de Carmela y el granizo de Nival también cubren menos terreno."
+        ],
+        "fixed": [
+          "Los jugadores cercanos oyen cada disparo de la ráfaga aunque varios lleguen en la misma actualización de red."
+        ]
+      },
+      "art": "echo",
+      "balance": [
+        ["nerf", 3, 1.25, "m", "Cecê · Poça de ácido (raio)", "Cecê · Acid pool (radius)", "Cecê · Charco de ácido (radio)"],
+        ["nerf", 2.5, 1.25, "m", "Cecê · Impacto (raio)", "Cecê · Impact (radius)", "Cecê · Impacto (radio)"],
+        ["nerf", 3.2, 2.25, "m", "Cecê · Nuvem corrosiva (raio)", "Cecê · Corrosive cloud (radius)", "Cecê · Nube corrosiva (radio)"],
+        ["nerf", 2.45, 1.05, "m", "Gosmo · Poça de ácido (raio)", "Gosmo · Acid pool (radius)", "Gosmo · Charco de ácido (radio)"],
+        ["nerf", 2.5, 1.05, "m", "Gosmo · Impacto (raio)", "Gosmo · Impact (radius)", "Gosmo · Impacto (radio)"],
+        ["nerf", 3.35, 2.25, "m", "Quincas · Coco (raio)", "Quincas · Coconut (radius)", "Quincas · Coco (radio)"],
+        ["nerf", 3.55, 2.4, "m", "Carmela · Banana (raio)", "Carmela · Banana (radius)", "Carmela · Banana (radio)"],
+        ["nerf", 4.6, 3, "m", "Carmela · Cascas (raio)", "Carmela · Peels (radius)", "Carmela · Cáscaras (radio)"],
+        ["nerf", 4.55, 3, "m", "Melô · Melancia (raio)", "Melô · Watermelon (radius)", "Melô · Sandía (radio)"],
+        ["nerf", 3.65, 2.5, "m", "Melô · cada fruta do morteiro (raio)", "Melô · Each mortar hit (radius)", "Melô · Cada impacto de mortero (radio)"],
+        ["nerf", 6.6, 4, "m", "Serena · Pólen (raio)", "Serena · Pollen (radius)", "Serena · Polen (radio)"],
+        ["nerf", 3.4, 2.25, "m", "Nival · Estilhaço (raio)", "Nival · Ice shard (radius)", "Nival · Esquirla de hielo (radio)"],
+        ["nerf", 5.5, 3.5, "m", "Nival · Granizo do jogador (raio)", "Nival · Player hail (radius)", "Nival · Granizo del jugador (radio)"],
+        ["nerf", 3.75, 2.8, "m", "Nival · Granizo do bot (raio)", "Nival · Bot hail (radius)", "Nival · Granizo del bot (radio)"]
+      ]
+    },
+    {
       "version": "1.6.0",
       "date": "2026-12-26",
       "pt": {
@@ -308,7 +374,7 @@
       const items = document.createElement('ul');
       for (const description of copy[key]) {
         const item = document.createElement('li');
-        const hero = /^(Naná|Lira|Iara|Menta|Vanda|Silvo|Fusco|Pipô|Bóris)(?= |’)/.exec(description);
+        const hero = /^(Naná|Lira|Iara|Menta|Vanda|Silvo|Fusco|Pipô|Bóris|Cecê|Serena)(?= |’)/.exec(description);
         if (hero) {
           const name = document.createElement('strong');
           name.textContent = hero[0];

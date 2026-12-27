@@ -24,6 +24,11 @@
 .news-art:after{background:radial-gradient(#04161255 21%,transparent 24%) 0 0/7px 7px;mask-image:linear-gradient(125deg,black,transparent 34% 67%,black);z-index:-1}
 .news-art i{inset:auto auto auto var(--x);top:var(--y);width:var(--s);aspect-ratio:1;background:var(--portrait) var(--frame,0%) center/300% 100% no-repeat;transform:translateX(-50%) rotate(var(--a)) scaleX(var(--flip,1));filter:drop-shadow(0 4px 0 #06232266) saturate(1.16);transition:translate .3s var(--out)}
 .news-link:is(:hover,:focus-visible) .news-art i:nth-child(even){translate:0 -2%}
+.echo:before{z-index:-2;background-image:linear-gradient(108deg,#00c59abf,#82fff411 46%,#9a59ff20 54%,#a137c1ba),url(../imagens/Mapas/Vistas/neon-rua.webp)}
+.echo i:first-child{--portrait:url(../imagens/Personagens/Modelos/abacaxi.webp);--x:12%;--y:3%;--s:52%;--a:9deg}
+.echo i:nth-child(2){--portrait:url(../imagens/Personagens/Modelos/geada.webp);--x:87%;--y:0%;--s:54%;--a:-9deg}
+.echo i:nth-child(3){--portrait:url(../imagens/Personagens/Modelos/cuspidor.webp);--x:63%;--y:-5%;--s:66%;--a:-5deg}
+.echo i:nth-child(4){--portrait:url(../imagens/Personagens/Modelos/cebola.webp);--x:36%;--y:-40%;--s:68%;--a:7deg}
 .sentry:before{z-index:-2;background-image:linear-gradient(108deg,#41d7acd9,#ffe97533 48%,#f78a0e24 54%,#601995db),url(../imagens/Mapas/Vistas/outono-rua.webp)}
 .sentry i:first-child{--portrait:url(../imagens/Personagens/Modelos/ninja.webp);--x:87%;--y:3%;--s:54%;--a:-11deg}
 .sentry i:nth-child(2){--portrait:url(../imagens/Personagens/Modelos/vitoria.webp);--x:15%;--y:3%;--s:53%;--a:8deg}
@@ -90,7 +95,7 @@
  .history-head{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px;padding:10px var(--gutter) 6px}
  #news-dialog .close{grid-column:2;grid-row:1}
  .news-versions{grid-column:1/-1}
- .news-versions button{font-size:17px;padding:0 15px}
+ .news-versions button{font-size:clamp(15px,4.6vw,17px);padding:0 clamp(6px,2vw,12px);flex-grow:1}
  #news-dialog .news-art{position:relative;top:0}
  .news-heading{flex-wrap:wrap;gap:3px 8px}
  .news-heading h2:before{display:none}
