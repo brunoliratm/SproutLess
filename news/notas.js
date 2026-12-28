@@ -291,7 +291,7 @@
     return article;
   }
 
-  const stories = entries.map(release => {
+  const stories = list.querySelector('article') ? [] : entries.map(release => {
     const article = story(release, !!editions);
     if (editions) {
       const link = document.createElement('a');
@@ -386,11 +386,7 @@
     }
   }
 
-  function render() {
-    stories.forEach((article, i) => fill(article, entries[i]));
-  }
-  document.addEventListener('site-language', render);
-  render();
+  stories.forEach((article, i) => fill(article, entries[i]));
 
   // Direct links still work in a new tab and on browsers without native dialogs.
   if (!dialog?.showModal) return;

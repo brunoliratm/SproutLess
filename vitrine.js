@@ -15,7 +15,7 @@ function sproutData(encoded) {
 function readPackage(src) {
   return new Promise((resolve, reject) => {
     const script = document.createElement('script');
-    script.src = src;
+    script.src = new URL(src, stageURL);
     script.onload = script.onerror = () => {
       script.remove();
       if (script.bytes) resolve(script.bytes);

@@ -4,12 +4,30 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#081f20">
-<title>Novidades · Sproutless</title>
+<!-- SEO -->
+<title>Sproutless | Novidades e notas de atualização</title>
+<meta name="description" content="Compare as versões de Sproutless. Veja quais personagens ganharam melhorias, quais ataques perderam alcance e o que mudou nos mapas, modos e sons.">
+<link rel="canonical" href="https://brunoliratm.github.io/SproutLess/news/">
+<link rel="alternate" hreflang="pt-BR" href="https://brunoliratm.github.io/SproutLess/news/">
+<link rel="alternate" hreflang="en" href="https://brunoliratm.github.io/SproutLess/en/news/">
+<link rel="alternate" hreflang="es" href="https://brunoliratm.github.io/SproutLess/es/news/">
+<link rel="alternate" hreflang="x-default" href="https://brunoliratm.github.io/SproutLess/news/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Sproutless">
+<meta property="og:title" content="Sproutless | Novidades e notas de atualização">
+<meta property="og:description" content="Compare as versões de Sproutless. Veja quais personagens ganharam melhorias, quais ataques perderam alcance e o que mudou nos mapas, modos e sons.">
+<meta property="og:url" content="https://brunoliratm.github.io/SproutLess/news/">
+<meta property="og:locale" content="pt_BR">
+<meta property="og:image" content="https://brunoliratm.github.io/SproutLess/imagens/Identidade/Sproutless-social.jpg">
+<meta property="og:image:width" content="3840">
+<meta property="og:image:height" content="2160">
+<meta property="og:image:alt" content="Naná e Bóris ao lado do logotipo de Sproutless na capa do trailer.">
+<meta name="twitter:card" content="summary_large_image">
+<!-- /SEO -->
 <link rel="icon" href="../imagens/Identidade/Sproutless.png">
-<link rel="stylesheet" href="../site.css?v=5f8c40e73afe">
+<link rel="stylesheet" href="../site.css?v=70cf9fb738a4">
 <link rel="stylesheet" href="notas.css?v=5464a602adf4">
-<script defer src="../idioma.js?v=80b0616c7f6c"></script>
-<script defer src="notas.js?v=dd4424a94cee"></script>
+<script defer src="../idioma.js?v=9e0cc8f4874d"></script>
 </head>
 <body class="news-page" id="inicio">
 <svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
@@ -24,10 +42,12 @@
   <div class="language">
    <button id="language" aria-label="Idioma" aria-haspopup="menu" aria-controls="languages" aria-expanded="false"><svg aria-hidden="true"><use href="#globe"/></svg></button>
    <div id="languages" role="menu" aria-label="Idioma" hidden>
-    <button role="menuitemradio" tabindex="-1" data-lang="auto" aria-checked="true">Automático</button>
-    <button role="menuitemradio" tabindex="-1" data-lang="pt" lang="pt-BR" aria-checked="false">Português</button>
-    <button role="menuitemradio" tabindex="-1" data-lang="en" lang="en" aria-checked="false">English</button>
-    <button role="menuitemradio" tabindex="-1" data-lang="es" lang="es" aria-checked="false">Español</button>
+    <!-- languages -->
+    <a role="menuitemradio" tabindex="-1" data-lang="auto" aria-checked="false" href="./">Automático</a>
+    <a role="menuitemradio" tabindex="-1" data-lang="pt" lang="pt-BR" hreflang="pt-BR" aria-checked="true" href="./">Português</a>
+    <a role="menuitemradio" tabindex="-1" data-lang="en" lang="en" hreflang="en" aria-checked="false" href="../en/news/">English</a>
+    <a role="menuitemradio" tabindex="-1" data-lang="es" lang="es" hreflang="es" aria-checked="false" href="../es/news/">Español</a>
+<!-- /languages -->
    </div>
   </div>
   <a class="small-dl" href="../"><svg aria-hidden="true"><use href="#back"/></svg>Voltar ao site</a>
@@ -38,11 +58,86 @@
   <div class="inner">
    <p class="label">Notas de atualização</p>
    <h1>Novidades</h1>
-   <div class="editions" aria-label="Todas as versões" role="group"></div>
+   <div class="editions" aria-label="Todas as versões" role="group"><!-- editions -->
+<a href="#v1.6.1">v1.6.1</a>
+<a href="#v1.6.0">v1.6.0</a>
+<a href="#v1.5.9">v1.5.9</a>
+<a href="#v1.5.8">v1.5.8</a>
+<!-- /editions --></div>
   </div>
  </div>
  <div class="paper">
-  <div class="inner" data-news></div>
+  <div class="inner" data-news><!-- stories -->
+<article id="v1.6.1" tabindex="-1"><div><div class="news-art echo" aria-hidden="true"><i></i><i></i><i></i><i></i></div></div><div class="changelog"><div class="news-byline"><span>v1.6.1</span><time datetime="2026-12-26">26 de dezembro de 2026</time></div><h2 aria-live="polite">Novos sons para as batalhas e poças menores</h2><p>Ouça a trilha de cada mapa e fique de olho no chão. Agora basta um passo mais curto para escapar do ácido da Cecê e do Gosmo.</p></div><div class="patch"><div class="changes"><table class="balance" data-group="nerf"><caption>Nerfs</caption><thead><tr><th scope="col">Ajuste</th><th scope="col">v1.6.0</th><th scope="col">v1.6.1</th></tr>
+</thead><tbody><tr><th scope="row">Cecê · Poça de ácido (raio)</th><td>3 m</td><td class="nerf" title="Enfraquecimento" aria-label="1,25 m · Enfraquecimento">1,25 m</td></tr>
+<tr><th scope="row">Cecê · Impacto (raio)</th><td>2,5 m</td><td class="nerf" title="Enfraquecimento" aria-label="1,25 m · Enfraquecimento">1,25 m</td></tr>
+<tr><th scope="row">Cecê · Nuvem corrosiva (raio)</th><td>3,2 m</td><td class="nerf" title="Enfraquecimento" aria-label="2,25 m · Enfraquecimento">2,25 m</td></tr>
+<tr><th scope="row">Gosmo · Poça de ácido (raio)</th><td>2,45 m</td><td class="nerf" title="Enfraquecimento" aria-label="1,05 m · Enfraquecimento">1,05 m</td></tr>
+<tr><th scope="row">Gosmo · Impacto (raio)</th><td>2,5 m</td><td class="nerf" title="Enfraquecimento" aria-label="1,05 m · Enfraquecimento">1,05 m</td></tr>
+<tr><th scope="row">Quincas · Coco (raio)</th><td>3,35 m</td><td class="nerf" title="Enfraquecimento" aria-label="2,25 m · Enfraquecimento">2,25 m</td></tr>
+<tr><th scope="row">Carmela · Banana (raio)</th><td>3,55 m</td><td class="nerf" title="Enfraquecimento" aria-label="2,4 m · Enfraquecimento">2,4 m</td></tr>
+<tr><th scope="row">Carmela · Cascas (raio)</th><td>4,6 m</td><td class="nerf" title="Enfraquecimento" aria-label="3 m · Enfraquecimento">3 m</td></tr>
+<tr><th scope="row">Melô · Melancia (raio)</th><td>4,55 m</td><td class="nerf" title="Enfraquecimento" aria-label="3 m · Enfraquecimento">3 m</td></tr>
+<tr><th scope="row">Melô · cada fruta do morteiro (raio)</th><td>3,65 m</td><td class="nerf" title="Enfraquecimento" aria-label="2,5 m · Enfraquecimento">2,5 m</td></tr>
+<tr><th scope="row">Serena · Pólen (raio)</th><td>6,6 m</td><td class="nerf" title="Enfraquecimento" aria-label="4 m · Enfraquecimento">4 m</td></tr>
+<tr><th scope="row">Nival · Estilhaço (raio)</th><td>3,4 m</td><td class="nerf" title="Enfraquecimento" aria-label="2,25 m · Enfraquecimento">2,25 m</td></tr>
+<tr><th scope="row">Nival · Granizo do jogador (raio)</th><td>5,5 m</td><td class="nerf" title="Enfraquecimento" aria-label="3,5 m · Enfraquecimento">3,5 m</td></tr>
+<tr><th scope="row">Nival · Granizo do bot (raio)</th><td>3,75 m</td><td class="nerf" title="Enfraquecimento" aria-label="2,8 m · Enfraquecimento">2,8 m</td></tr>
+</tbody></table><h3>Adições</h3><ul><li>Cada um dos 12 mapas ganhou uma trilha própria. A música muda quando chega um chefe ou a partida entra na prorrogação.</li>
+<li>O menu tem um novo tema. Armas, habilidades e ambientes também ganharam novos sons.</li>
+</ul><h3>Alterações</h3><ul><li><strong>Cecê</strong> e Gosmo deixam poças menores. A borda visível fica dentro da área que causa dano.</li>
+<li><strong>Serena</strong> precisa mirar o pólen mais perto do grupo. As cascas da Carmela e o granizo do Nival também cobrem menos espaço.</li>
+</ul><h3>Correções</h3><ul><li>Os disparos rápidos voltaram a ser ouvidos por quem está perto, mesmo quando a rede entrega vários tiros de uma vez.</li>
+</ul></div><a class="release-link" target="_blank" rel="noopener noreferrer" href="https://github.com/brunoliratm/SproutLess/releases/tag/v1.6.1"><span>Ver no GitHub</span><svg aria-hidden="true"><use href="#open"></use></svg></a></div></article>
+<article id="v1.6.0" tabindex="-1"><div><div class="news-art sentry" aria-hidden="true"><i></i><i></i><i></i><i></i></div></div><div class="changelog"><div class="news-byline"><span>v1.6.0</span><time datetime="2026-12-26">26 de dezembro de 2026</time></div><h2 aria-live="polite">Pipô vira sentinela e Iara controla a correnteza</h2><p>Firme o Pipô no chão para disparar sem pausa ou junte os rivais no redemoinho da Iara.</p></div><div class="patch"><div class="changes"><table class="balance" data-group="buff"><caption>Buffs</caption><thead><tr><th scope="col">Ajuste</th><th scope="col">v1.5.9</th><th scope="col">v1.6.0</th></tr>
+</thead><tbody><tr><th scope="row">Naná · Alcance da coroa</th><td>8 m</td><td class="buff" title="Melhoria" aria-label="14 m · Melhoria">14 m</td></tr>
+<tr><th scope="row">Vanda · Alcance de cura do botão</th><td>0,76 m</td><td class="buff" title="Melhoria" aria-label="2,4 m · Melhoria">2,4 m</td></tr>
+<tr><th scope="row">Vanda · Raio da floração</th><td>2,6 m</td><td class="buff" title="Melhoria" aria-label="3,8 m · Melhoria">3,8 m</td></tr>
+<tr><th scope="row">Iara · Recarga do Q</th><td>18 s</td><td class="buff" title="Melhoria" aria-label="14 s · Melhoria">14 s</td></tr>
+</tbody></table><table class="balance" data-group="nerf"><caption>Nerfs</caption><thead><tr><th scope="col">Ajuste</th><th scope="col">v1.5.9</th><th scope="col">v1.6.0</th></tr>
+</thead><tbody><tr><th scope="row">Fusco · Raio do tiro principal</th><td>4,2 m</td><td class="nerf" title="Enfraquecimento" aria-label="2,6 m · Enfraquecimento">2,6 m</td></tr>
+<tr><th scope="row">Fusco · Raio do Q do jogador</th><td>6 m</td><td class="nerf" title="Enfraquecimento" aria-label="3,8 m · Enfraquecimento">3,8 m</td></tr>
+<tr><th scope="row">Fusco · Raio do Q do bot</th><td>5 m</td><td class="nerf" title="Enfraquecimento" aria-label="3,8 m · Enfraquecimento">3,8 m</td></tr>
+<tr><th scope="row">Fusco · Raio de cada carga</th><td>2,15 m</td><td class="nerf" title="Enfraquecimento" aria-label="1,55 m · Enfraquecimento">1,55 m</td></tr>
+</tbody></table><h3>Adições</h3><ul><li><strong>Pipô</strong> trocou a explosão do Q pelo modo sentinela. Firme as raízes e mire em terceira pessoa por até 7 s. Você dispara sem pausas e recebe 15% a mais de dano. A pipoca explode 0,75 s depois de ativar o Surto.</li>
+<li>Segure o botão direito para erguer o escudo de Iara ou Bóris, se proteger sob a terra com Dina ou manter a raiz de cura da Menta ligada a um aliado.</li>
+<li>Depois de cair, acompanhe um aliado até voltar à partida.</li>
+<li>Cinco Surtos ganharam efeitos automáticos. Naná dispara espinhos extras, Cauê devolve impactos frontais com a casca fechada, Fusco espalha estilhaços, Fumaça solta vapor e Kuro projeta um corte de sombra.</li>
+</ul><h3>Alterações</h3><ul><li>Q ativa a habilidade, E dá impulso e C ativa o Surto com um toque. A ação do F saiu do jogo.</li>
+<li><strong>Iara</strong> trocou a folha no Q por um redemoinho. Mire no chão a até 8 m para reunir os rivais, causar 30 de dano e aplicar lentidão por 1,2 s. A folha passou para o botão direito.</li>
+<li><strong>Menta</strong> sempre planta o jardim com Q, mesmo quando há um aliado ferido. Segure o botão direito para curar pela raiz.</li>
+<li><strong>Lira</strong> causa dano e lentidão num raio de 3 m assim que o broto nasce. Use Q de novo em até 3,5 s para ligar os brotos com pulsos de gelo.</li>
+<li><strong>Naná</strong> lança os sete espinhos na inclinação da mira, em um leque mais fechado. O ácido causa 24 de dano em 3 s. Outro acerto renova a duração sem acumular o dano.</li>
+<li><strong>Vanda</strong> lança os botões mais longe pela rota. Cada um pode curar um aliado a até 2,4 m. Os que sobram florescem e curam em área.</li>
+<li><strong>Silvo</strong> segura a flecha na força máxima até você soltar o botão de ataque. O rastro de lodo do Gosmo deixa os adversários mais lentos.</li>
+<li><strong>Fusco</strong> avisa pelo pavio e pelas faíscas. Os círculos vermelhos saíram e as cargas menores agora caem mais perto do barril.</li>
+</ul><h3>Correções</h3><ul><li>A mira do Pipô fica centralizada enquanto ele gira. Passar a mira por uma quina distante deixou de aproximar a câmera.</li>
+<li>A investida do Bóris desloca os adversários para os lados. As armas e os braços acompanham melhor o movimento dos personagens.</li>
+</ul></div><a class="release-link" target="_blank" rel="noopener noreferrer" href="https://github.com/brunoliratm/SproutLess/releases/tag/v1.6.0"><span>Ver no GitHub</span><svg aria-hidden="true"><use href="#open"></use></svg></a></div></article>
+<article id="v1.5.9" tabindex="-1"><div><div class="news-art party" aria-hidden="true"><i></i><i></i><i></i><i></i></div></div><div class="changelog"><div class="news-byline"><span>v1.5.9</span><time datetime="2026-12-25">25 de dezembro de 2026</time></div><h2 aria-live="polite">Até quatro jogadores na rede local</h2><p>Jogue com seus amigos ou enfrente a turma em Batalha, Domínio e Escolta, mesmo entre Windows e Linux.</p></div><div class="patch"><div class="changes"><table class="balance" data-group="buff"><caption>Buffs</caption><thead><tr><th scope="col">Ajuste</th><th scope="col">v1.5.8</th><th scope="col">v1.5.9</th></tr>
+</thead><tbody><tr><th scope="row">Bóris · Alcance do martelo</th><td>3,05 m</td><td class="buff" title="Melhoria" aria-label="3,6 m · Melhoria">3,6 m</td></tr>
+<tr><th scope="row">Bóris · Arco do golpe</th><td>100°</td><td class="buff" title="Melhoria" aria-label="120° · Melhoria">120°</td></tr>
+</tbody></table><table class="balance" data-group="rule"><caption>Regras da partida</caption><thead><tr><th scope="col">Ajuste</th><th scope="col">v1.5.8</th><th scope="col">v1.5.9</th></tr>
+</thead><tbody><tr><th scope="row">Jogadores na LAN em modos 4 × 4</th><td>2</td><td>4</td></tr>
+<tr><th scope="row">Batalha · Eliminações para vencer</th><td>25</td><td>40</td></tr>
+<tr><th scope="row">Batalha · Duração</th><td>4 min</td><td>5 min</td></tr>
+</tbody></table><h3>Adições</h3><ul><li>Escolha seu modo, mapa e personagem na mesma sala para partidas solo e em rede.</li>
+<li>Clique em uma vaga para convidar um amigo ou adicionar um bot. Cada convidado deve marcar Pronto.</li>
+<li>Em Guardiões do broto, se um amigo sair, um bot assume a planta dele e mantém as melhorias.</li>
+<li>No PC, o menu avisa quando há uma nova versão disponível.</li>
+</ul><h3>Alterações</h3><ul><li>Em Batalha, vença com 40 eliminações ou lidere o placar ao fim de cinco minutos. Em caso de empate, vale a morte súbita.</li>
+<li>Os bots se reagrupam perto dos objetivos e reagem aos disparos.</li>
+<li>Com a saída de Colheita dourada, agora há seis modos de jogo.</li>
+<li><strong>Bóris</strong> alcança mais longe e cobre um arco maior com o martelo.</li>
+</ul><h3>Correções</h3><ul><li>Quando uma barreira baixa bloqueia os tiros, os bots procuram outro ângulo para revidar.</li>
+<li>Os bots com martelo agora contornam barreiras antes de atacar.</li>
+</ul></div><a class="release-link" target="_blank" rel="noopener noreferrer" href="https://github.com/brunoliratm/SproutLess/releases/tag/v1.5.9"><span>Ver no GitHub</span><svg aria-hidden="true"><use href="#open"></use></svg></a></div></article>
+<article id="v1.5.8" tabindex="-1"><div><div class="news-art launch" aria-hidden="true"><i></i><i></i><i></i><i></i></div></div><div class="changelog"><div class="news-byline"><span>v1.5.8</span><time datetime="2026-12-24">24 de dezembro de 2026</time></div><h2 aria-live="polite">Sproutless estreia no Windows e no Linux</h2><p>Escolha entre 30 personagens e dispute partidas em 12 mapas e sete modos de jogo.</p></div><div class="patch"><div class="changes"><h3>Adições</h3><ul><li>Jogue offline com bots ou em dupla na rede local, inclusive entre Windows e Linux.</li>
+<li>Defenda o jardim por 20 ondas em Guardiões do broto. A cada cinco ondas, chega um chefe.</li>
+<li>Jogue ao lado de um amigo ou contra ele em Batalha, Domínio e Escolta. Os bots completam as equipes.</li>
+<li>Escolha entre português, inglês e espanhol para os textos do jogo.</li>
+</ul></div><a class="release-link" target="_blank" rel="noopener noreferrer" href="https://github.com/brunoliratm/SproutLess/releases/tag/v1.5.8"><span>Ver no GitHub</span><svg aria-hidden="true"><use href="#open"></use></svg></a></div></article>
+<!-- /stories --></div>
  </div>
 </main>
 <footer>

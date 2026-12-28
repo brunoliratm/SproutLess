@@ -1,5 +1,4 @@
-// The page and the game use the same Portuguese keys. Only the presentation
-// stores this preference. It never writes to a browser or desktop game profile.
+// Portuguese keys are shared by the static pages and the interactive controls.
 const siteCopy = {
   'Requisitos de sistema': ['System requirements', 'Requisitos del sistema'],
   'Ver requisitos de sistema': ['View system requirements', 'Ver requisitos del sistema'],
@@ -26,12 +25,10 @@ const siteCopy = {
   '64 bits': ['64-bit', '64 bits'],
   'Resolução de tela': ['Display resolution', 'Resolución de pantalla'],
   'Processador, memória e placa de vídeo são estimativas.': ['CPU, memory and graphics requirements are estimates.', 'Los requisitos de procesador, memoria y tarjeta gráfica son estimaciones.'],
-  'Sproutless — Plantas ou zumbis?': ['Sproutless — Plants or zombies?', 'Sproutless — ¿Plantas o zombis?'],
   'Menu': ['Menu', 'Menú'],
   'Navegação principal': ['Main navigation', 'Navegación principal'],
   'Início': ['Home', 'Inicio'],
   'Novidades': ['News', 'Noticias'],
-  'Novidades · Sproutless': ['News · Sproutless', 'Noticias · Sproutless'],
   'Todas as versões': ['All releases', 'Todas las versiones'],
   'Notas de atualização': ['Patch notes', 'Notas de actualización'],
   'Adições': ['Added', 'Novedades'],
@@ -44,7 +41,7 @@ const siteCopy = {
   'Downloads': ['Downloads', 'Descargas'],
   'Idioma': ['Language', 'Idioma'],
   'Automático': ['Automatic', 'Automático'],
-  'Um FPS de plantas e zumbis': ['A plants vs. zombies FPS', 'Un FPS de plantas y zombis'],
+  'FPS grátis de plantas e zumbis': ['A free FPS with plants and zombies', 'FPS gratis de plantas y zombis'],
   'Baixar agora': ['Download now', 'Descargar ahora'],
   'Sistemas e disponibilidade': ['Platforms and availability', 'Sistemas y disponibilidad'],
   'Prévia limitada no navegador': ['Limited browser demo', 'Demo limitada en el navegador'],
@@ -75,13 +72,13 @@ const siteCopy = {
   'Próximos mapas': ['Next maps', 'Siguientes mapas'],
   'Vista aérea': ['Aerial view', 'Vista aérea'],
   'Ao nível dos olhos': ['Ground view', 'Vista a ras del suelo'],
-  'Em Batalha, Domínio e Escolta, até quatro pessoas podem jogar em rede local. Bots no nível Difícil completam as equipes de quatro.': ['Battle, Domination and Escort support up to four players on a local network. Bots on Hard fill the open spots on each team of four.', 'En Batalla, Dominio y Escolta pueden jugar hasta cuatro personas en red local. Los bots en nivel Difícil completan los equipos de cuatro.'],
+  'Jogue offline contra bots ou reúna até quatro pessoas em rede local no Windows e no Linux. Em Batalha, Domínio e Escolta, os bots completam as equipes de quatro.': ['Play offline against bots or join up to three friends on a local network on Windows and Linux. Bots fill out both teams of four in Battle, Domination and Escort.', 'Juega sin conexión contra bots o reúne hasta cuatro personas en red local en Windows y Linux. En Batalla, Dominio y Escolta, los bots completan los equipos de cuatro.'],
+  'Guia do jogador (EN)': ['Player guide', 'Guía del jugador (EN)'],
   'O jogo': ['The game', 'El juego'],
   'Prévia limitada': ['Limited demo', 'Demo limitada'],
   'Todos os formatos': ['All formats', 'Todos los formatos'],
   'Projeto': ['Project', 'Proyecto'],
   'Créditos e licenças': ['Credits and licenses', 'Créditos y licencias'],
-  'Créditos e licenças · Sproutless': ['Credits and licenses · Sproutless', 'Créditos y licencias · Sproutless'],
   'Voltar ao site': ['Back to site', 'Volver al sitio'],
   'Créditos': ['Credits', 'Créditos'],
   'e licenças': ['and licenses', 'y licencias'],
@@ -133,10 +130,10 @@ const t = (() => {
   const key = 'sproutless-site-language';
   const picker = document.querySelector('#language');
   const list = document.querySelector('#languages');
-  const options = [...list.querySelectorAll('button')];
+  const options = [...list.querySelectorAll('[data-lang]')];
   const supported = ['pt', 'en', 'es'];
-  let choice = 'auto';
-  let index;
+  const lang = document.documentElement.lang.split('-')[0];
+  const index = supported.indexOf(lang) - 1;
   function translate(value) {
     const game = typeof gameCopy === 'undefined' ? undefined : gameCopy[value];
     return (siteCopy[value] ?? game)?.[index] ?? value;
@@ -149,34 +146,23 @@ const t = (() => {
     }
     return 'en';
   }
-  // Cache only the original static copy. Cards and other mutable controls
-  // are rendered from their game data on every language change.
-  const fixed = [];
-  const nodes = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
-  while (nodes.nextNode()) {
-    const node = nodes.currentNode;
-    const original = node.nodeValue.trim();
-    if (Object.hasOwn(siteCopy, original)) fixed.push(() => node.nodeValue = translate(original));
+  // A shared URL always opens in its own language, even on another device.
+  const auto = options.find(option => option.dataset.lang === 'auto');
+  function updateLinks() {
+    const browser = preferred();
+    const target = options.find(option => option.dataset.lang === browser);
+    auto.href = target.href;
+    for (const link of options) link.hash = location.hash;
+    let choice = lang;
+    try {
+      if (localStorage.getItem(key) === 'auto' && browser === lang) choice = 'auto';
+    } catch { /* The URL works without storage. */ }
+    for (const link of options) link.setAttribute('aria-checked', link.dataset.lang === choice);
   }
-  for (const element of document.querySelectorAll('[aria-label]')) {
-    const label = element.getAttribute('aria-label');
-    fixed.push(() => element.setAttribute('aria-label', translate(label)));
-  }
-  const title = document.title;
-  function apply() {
-    const lang = choice === 'auto' ? preferred() : choice;
-    index = supported.indexOf(lang) - 1;
-    document.documentElement.lang = lang === 'pt' ? 'pt-BR' : lang;
-    document.title = translate(title);
-    fixed.forEach(render => render());
-    for (const option of options) option.setAttribute('aria-checked', option.dataset.lang === choice);
-    picker.setAttribute('aria-label', translate('Idioma') + ' · ' + list.querySelector('[data-lang="'+lang+'"]').textContent);
-    document.dispatchEvent(new Event('site-language'));
-  }
-  try {
-    const saved = localStorage.getItem(key);
-    if (supported.includes(saved)) choice = saved;
-  } catch { /* The system language still works without storage. */ }
+  picker.setAttribute('aria-label', translate('Idioma') + ' · ' + list.querySelector('[data-lang="'+lang+'"]').textContent);
+  window.addEventListener('languagechange', updateLinks);
+  window.addEventListener('hashchange', updateLinks);
+  updateLinks();
   function open(option) {
     list.hidden = false;
     picker.setAttribute('aria-expanded', 'true');
@@ -198,6 +184,7 @@ const t = (() => {
     const i = options.indexOf(document.activeElement);
     const keys = {ArrowDown:(i+1)%options.length, ArrowUp:(i+options.length-1)%options.length, Home:0, End:options.length-1};
     if (event.key === 'Escape' || event.key === 'Tab') close(true);
+    if (event.key === ' ' && i >= 0) { event.preventDefault(); options[i].click(); }
     if (Object.hasOwn(keys,event.key)) {
       event.preventDefault();
       options[keys[event.key]].focus();
@@ -208,16 +195,14 @@ const t = (() => {
       if (!list.hidden && !picker.parentElement.contains(e.target)) close();
     });
   }
-  options.forEach(option => option.onclick = () => {
-    choice = option.dataset.lang;
-    try {
-      if (choice === 'auto') localStorage.removeItem(key);
-      else localStorage.setItem(key, choice);
-    } catch { /* Keep the selection for the current page. */ }
-    apply();
-    close(true);
+  options.forEach(option => option.onclick = event => {
+    if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    try { localStorage.setItem(key, option.dataset.lang); } catch { /* Optional preference. */ }
+    if (option.href === location.href) {
+      event.preventDefault();
+      updateLinks();
+      close(true);
+    }
   });
-  window.addEventListener('languagechange', () => { if (choice === 'auto') apply(); });
-  apply();
   return translate;
 })();

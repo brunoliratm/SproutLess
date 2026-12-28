@@ -148,7 +148,6 @@ clear.onclick = () => {
   render();
   query.focus();
 };
-document.addEventListener('site-language', localize);
 
 async function load() {
   retry.hidden = true;

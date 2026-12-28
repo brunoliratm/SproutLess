@@ -42,8 +42,9 @@ const rules = {
 
 const get = selector => document.querySelector(selector);
 const all = selector => [...document.querySelectorAll(selector)];
-const picture = (id, suffix = '') => 'imagens/Personagens/Modelos/' + id + suffix + '.webp';
-const mapPath = (id, type='rua') => 'imagens/Mapas/Vistas/' + id + '-' + type + '.webp';
+const assetRoot = new URL('.', document.currentScript.src);
+const picture = (id, suffix = '') => new URL('imagens/Personagens/Modelos/' + id + suffix + '.webp', assetRoot).href;
+const mapPath = (id, type='rua') => new URL('imagens/Mapas/Vistas/' + id + '-' + type + '.webp', assetRoot).href;
 const symbol = id => '<svg aria-hidden="true"><use href="#' + id + '"/></svg>';
 function select(buttons, selected) {
   for (const b of buttons) b.setAttribute('aria-pressed', b === selected);
@@ -101,7 +102,9 @@ function selectSystem(id){
   }
 }
 for(const row of systems) row.querySelector('button').onclick=()=>selectSystem(row.dataset.system);
-for(const button of all('[data-download]')) button.onclick = () => {
+for(const button of all('[data-download]')) button.onclick = event => {
+  if(button.href && (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || !downloads.showModal)) return;
+  event.preventDefault();
   selectSystem(button.dataset.download || preferredSystem);
   downloads.showModal();
   downloads.scrollTop=0;
@@ -144,7 +147,7 @@ function watchSection(section,update,options){
 const film=get('#opening');
 const toggleFilm=get('#toggle-film');
 const cinema=get('#cinema');
-let playIntro=!reduced.matches;
+let playIntro=!reduced.matches && canPrepareMedia();
 // Give the opening a head start over the gallery. A slow or blocked video
 // must never prevent a visitor from seeing or choosing a character.
 const introReady = new Promise(resolve=>{
@@ -183,11 +186,10 @@ toggleFilm.onclick=()=>{
   syncIntro();
 };
 reduced.addEventListener('change',()=>{
-  playIntro=!reduced.matches;
+  playIntro=!reduced.matches && canPrepareMedia();
   if(!playIntro)hero.classList.remove('filming');
   syncIntro();
 });
-document.addEventListener('site-language',filmControl);
 get('#expand-film').onclick=()=>{
   let trailer=cinema.querySelector('video');
   if(!trailer){
@@ -296,12 +298,8 @@ standby.removeAttribute('id');
 standby.muted=true;
 const progress=get('.elapsed');
 let modeIndex=0, rotating=!reduced.matches, inView=false, fallbackTimer;
-const modeKeys=modes.map((m,index)=>{
-  const button=document.createElement('button');
-  button.onclick=()=>showMode(index);
-  get('.pick').append(button);
-  return button;
-});
+const modeKeys=all('.pick button');
+modeKeys.forEach((button,index)=>button.onclick=()=>showMode(index));
 function modeCaption(){
   const m=modes[modeIndex];
   get('#mode').textContent=t(m.goal);
@@ -313,18 +311,13 @@ function modeControl(){
   pauseModes.innerHTML=symbol(rotating?'pause':'play');
   pauseModes.setAttribute('aria-label',t(rotating?'Pausar modos':'Reproduzir modos'));
 }
-function translateModes(){
-  modeKeys.forEach((button,i)=>button.innerHTML=t(modes[i].name)+symbol('next'));
-  modeCaption();
-  modeControl();
-}
 function nextMode(){
   if (rotating && inView) showMode((modeIndex+1)%modes.length);
 }
 function loadMode(video,index){
   video.preload=rotating?'auto':'metadata';
   const format=video.canPlayType('video/mp4; codecs="avc1.64001f"')?'mp4':'webm';
-  video.src='media/Modos/'+modes[index].id+'.'+format;
+  video.src=new URL('media/Modos/'+modes[index].id+'.'+format,assetRoot);
 }
 function prepareNext(){
   // Buffer a single successor, only once the current clip has a head start.
@@ -390,7 +383,7 @@ function modeError(){
     clip.src=clip.src.replace(/\.mp4$/,'.webm');
   }else{
     clip.hidden=true;
-    still.src='media/Modos/'+modes[modeIndex].id+'.webp';
+    still.src=new URL('media/Modos/'+modes[modeIndex].id+'.webp',assetRoot);
     still.hidden=false;
   }
   playMode();
@@ -415,7 +408,7 @@ reduced.addEventListener('change',()=>{
   modeControl();
   playMode();
 });
-translateModes();
+modeControl();
 showMode(0);
 watchSection(get('.monitor'),near=>{
   if(near && canPrepareMedia() && rotating && still.hidden && !clip.hasAttribute('src')) loadMode(clip,modeIndex);
@@ -464,18 +457,6 @@ watchSection(get('#places'),near=>{
 showPage(0);
 get('.paging .prev').onclick=()=>showPage(page-1);
 get('.paging .next').onclick=()=>showPage(page+1);
-
-document.addEventListener('site-language',()=>{
-  caption();
-  Array.from(group.children).forEach((button,i)=>{
-    button.title=t(roster[i].name);
-    button.setAttribute('aria-label',button.title);
-  });
-  translateModes();
-  const dialog=get('#landscape');
-  if(dialog.open) showMap(maps.find(m=>m.id===dialog.dataset.map),dialog.dataset.aerial==='true');
-  showPage(page);
-});
 
 const req = get('#requisitos');
 watchSection(req,near=>{ if(near) req.classList.add('ready') },{rootMargin:'520px 0px'});
