@@ -10,22 +10,24 @@ process.chdir(resolve(__dirname, '..'));
 const site = 'https://brunoliratm.github.io/SproutLess/';
 const languages = [
   {lang:'pt-BR', dir:'', name:'Português', locale:'pt_BR',
-    image:'Naná e Bóris ao lado do logotipo de Sproutless na capa do trailer.',
+    image:'Naná à esquerda e Bóris à direita do logotipo de Sproutless.',
     home:['Sproutless | FPS grátis para Windows e Linux', 'Escolha uma planta ou um zumbi entre 30 personagens. Jogue offline com bots ou em rede local com até 4 pessoas. Baixe grátis ou teste a demo no navegador.'],
     news:['Sproutless | Novidades e notas de atualização', 'Compare as versões de Sproutless. Veja quais personagens ganharam melhorias, quais ataques perderam alcance e o que mudou nos mapas, modos e sons.'],
     creditos:['Sproutless | Créditos e licenças', 'Conheça os créditos de Sproutless e consulte as licenças das fontes, bibliotecas de gráficos e ferramentas usadas na demo para navegador.']},
   {lang:'en', dir:'en/', name:'English', locale:'en_US',
-    image:'Naná and Bóris flank the Sproutless logo in the gameplay trailer artwork.',
+    image:'Naná stands to the left of the Sproutless logo and Bóris to the right.',
     home:['Sproutless | Free hero shooter for Windows and Linux', 'Play as one of 30 plants and zombies. Fight bots offline or bring up to four players together over LAN. Download Sproutless for free or try the browser demo.'],
     news:['Sproutless | News and patch notes', 'Compare Sproutless updates, from character buffs and nerfs to map changes, new sounds and fixes. Check attack ranges and cooldowns before your next match.'],
     creditos:['Sproutless | Credits and licenses', 'Explore the credits for Sproutless. Look up licenses for the fonts, graphics libraries and WebAssembly tools used in the browser demo.']},
   {lang:'es', dir:'es/', name:'Español', locale:'es_ES',
-    image:'Naná y Bóris junto al logotipo de Sproutless en la portada del tráiler.',
+    image:'Naná a la izquierda y Bóris a la derecha del logotipo de Sproutless.',
     home:['Sproutless | FPS gratis para Windows y Linux', 'Elige entre 30 plantas y zombis. Juega sin conexión contra bots o en red local con hasta 4 personas. Descarga Sproutless gratis o prueba la demo en el navegador.'],
     news:['Sproutless | Noticias y notas de actualización', 'Compara versiones de Sproutless. Consulta los ajustes de personajes, el alcance de los ataques, los cambios en los modos de juego y las correcciones.'],
     creditos:['Sproutless | Créditos y licencias', 'Consulta los créditos de Sproutless y las licencias de las fuentes, bibliotecas gráficas y herramientas de WebAssembly que utiliza la demo en el navegador.']}
 ];
-const image = site+'imagens/Identidade/Sproutless-social.jpg';
+const cacheKey = file => '?v='+createHash('sha256').update(read(file)).digest('hex').slice(0,12);
+const imageFile = 'imagens/Identidade/Sproutless-social.jpg';
+const image = site+imageFile+cacheKey(imageFile);
 const files = new Map();
 const urls = [];
 const load = file => read(file, 'utf8');
@@ -91,7 +93,7 @@ function assets(html, language, path) {
     if (/^https?:|\/$/.test(href) && !['wiki/','jogar/'].includes(href)) return match;
     const file = join(path,href);
     const target = relative(language.dir+path,file)+(href.endsWith('/')?'/':'');
-    const query = hash ? '?v='+createHash('sha256').update(read(file)).digest('hex').slice(0,12) : '';
+    const query = hash ? cacheKey(file) : '';
     return attr+'="'+target+query+'"';
   });
 }
@@ -172,7 +174,12 @@ async function main() {
   const language = {...languages[0],demo:[demo.match(/<title>([^<]+)<\/title>/)[1],demo.match(/description:'([^']+)'/)[1]]};
   files.set('jogar/index.html',demo.replace(/<title>[\s\S]*?(?=<link rel="icon")/,()=>meta('demo',language,'jogar/').replaceAll('\n','\n  ')+'\n  '));
   urls.push(site+'jogar/');
+  const guide = languages.find(language=>language.lang==='en');
   for (const file of readdirSync('wiki').filter(file=>file.endsWith('.html'))) {
+    const path = 'wiki/'+file;
+    files.set(path,load(path)
+      .replace(/(<meta property="og:image" content=")[^"]*/,'$1'+image)
+      .replace(/(<meta property="og:image:alt" content=")[^"]*/,'$1'+escape(guide.image)));
     urls.push(site+'wiki/'+(file==='index.html'?'':file));
   }
   files.set('sitemap.xml','<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'+
