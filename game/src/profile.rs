@@ -1,4 +1,4 @@
-use broto_sim::{data, Config, Game, Hero, Map, Mode};
+use broto_sim::{data, Config, Game, Hero, Map, Mode, Skin};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 #[cfg(not(target_arch = "wasm32"))]
@@ -106,6 +106,8 @@ pub struct Best {
 #[serde(default)]
 pub struct Profile {
     pub config: Config,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub skins: BTreeMap<String, Skin>,
     pub settings: Settings,
     pub games: u32,
     pub kills: u32,
@@ -201,6 +203,23 @@ fn key(c: &Config) -> String {
 }
 
 impl Profile {
+    pub fn skin_for(&self, id: &str) -> Skin {
+        self.skins.get(id).copied().unwrap_or_default().for_hero(id)
+    }
+
+    pub fn equip(&mut self, id: &str, skin: Skin) {
+        if skin == Skin::Original {
+            self.skins.remove(id);
+        } else if skin.for_hero(id) == skin {
+            self.skins.insert(id.into(), skin);
+        }
+        self.sync_skin();
+    }
+
+    pub fn sync_skin(&mut self) {
+        self.config.skin = self.skin_for(self.config.hero_id());
+    }
+
     pub fn validate(&mut self) {
         let c = &mut self.config;
         #[cfg(target_arch = "wasm32")]
@@ -217,6 +236,9 @@ impl Profile {
             c.fighter = data().fighters[0].id.clone()
         }
         c.difficulty = c.difficulty.min(2);
+        self.skins
+            .retain(|id, skin| *skin != Skin::Original && skin.for_hero(id) == *skin);
+        self.sync_skin();
         #[cfg(not(target_arch = "wasm32"))]
         {
             let catalog = data();
@@ -543,6 +565,69 @@ impl Storage {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn equipping_the_roster_survives_a_reload_and_removing_one_preserves_the_rest() {
+        for slot in [1, 2] {
+            let mut profile = Profile::default();
+            let data = broto_sim::data();
+            let heroes = data.plants.iter().chain(&data.fighters);
+            for h in heroes.clone() {
+                profile.equip(&h.id, Skin::choices(&h.id).unwrap()[slot]);
+            }
+            let dir = std::env::temp_dir().join(format!("sproutless-outfits-{}", std::process::id()));
+            fs::create_dir(&dir).unwrap();
+            let file = dir.join("perfil.json");
+            Storage::write(&file, &profile).unwrap();
+            let bytes = fs::read(&file).unwrap();
+            fs::remove_file(file).unwrap();
+            fs::remove_dir(dir).unwrap();
+            let mut saved: Profile = serde_json::from_slice(&bytes).unwrap();
+            saved.validate();
+            for h in heroes.clone() {
+                assert_eq!(saved.skin_for(&h.id), Skin::choices(&h.id).unwrap()[slot]);
+            }
+            saved.equip("abacaxi", Skin::Original);
+            assert_eq!(saved.skin_for("abacaxi"), Skin::Original);
+            profile.skins.remove("abacaxi");
+            assert_eq!(profile.skins, saved.skins);
+        }
+    }
+
+    #[test]
+    fn skins_persist_per_hero_and_old_or_unknown_choices_use_the_original() {
+        let mut p: Profile =
+            serde_json::from_str(r#"{"games":7,"config":{"mode":"treino","plant":"maracuja"}}"#)
+                .unwrap();
+        p.validate();
+        assert_eq!(p.config.skin, Skin::Original);
+        p.equip("maracuja", Skin::Aurora);
+        p.equip("mergulhador", Skin::Abyss);
+        p.equip("maracuja", Skin::Abyss);
+        assert_eq!(p.config.skin, Skin::Aurora);
+        p.config.fighter = "mergulhador".into();
+        p.config.side = "zombie".into();
+        p.sync_skin();
+        assert_eq!(p.config.skin, Skin::Abyss);
+        let mut q: Profile = serde_json::from_slice(&serde_json::to_vec(&p).unwrap()).unwrap();
+        q.validate();
+        assert_eq!(q.games, 7);
+        assert_eq!(q.config.skin, Skin::Abyss);
+        q.config.mode = "defesa".into();
+        q.sync_skin();
+        assert_eq!(q.config.skin, Skin::Aurora);
+        q.equip("maracuja", Skin::Original);
+        assert_eq!(q.config.skin, Skin::Original);
+        assert_eq!(q.skin_for("mergulhador"), Skin::Abyss);
+        let mut old: Profile = serde_json::from_str(
+            r#"{"games":42,"skins":{"maracuja":"future","pimenta":"aurora"}}"#,
+        )
+        .unwrap();
+        old.validate();
+        assert!(old.skins.is_empty());
+        assert_eq!(old.games, 42);
+    }
+
     #[test]
     fn removing_assist_preserves_other_custom_bindings_and_round_trips() {
         let mut kept = Settings::default().bindings;

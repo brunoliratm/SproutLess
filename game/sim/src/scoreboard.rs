@@ -28,6 +28,7 @@ impl MatchStats {
 pub struct MatchRow {
     pub id: u64,
     pub hero: &'static Hero,
+    pub skin: Skin,
     pub friendly: bool,
     pub player: bool,
     pub stats: MatchStats,
@@ -173,6 +174,7 @@ impl Game {
         let mut rows = vec![MatchRow {
             id: 0,
             hero: self.hero,
+            skin: self.config.skin,
             friendly: true,
             player: true,
             stats: self.scoreboard.stats(0),
@@ -182,6 +184,7 @@ impl Game {
                 Some(MatchRow {
                     id: bot.id,
                     hero: bot.hero?,
+                    skin: bot.skin,
                     friendly,
                     player: false,
                     stats: self.scoreboard.stats(bot.id),
@@ -447,6 +450,47 @@ mod tests {
         g.weapon_damage(shooter, victim, 25., Vec3::ZERO);
         assert!(g.bot(victim).hp < before);
         assert!((g.scoreboard.stats(caster_id).support - supported).abs() < 0.0001);
+    }
+
+    #[test]
+    fn scoreboard_skins_distinguish_players_on_the_same_hero_in_both_views() {
+        let host = Config {
+            mode: "equipes".into(),
+            plant: "maracuja".into(),
+            skin: Skin::Aurora,
+            ..Default::default()
+        };
+        let guest = Config {
+            skin: Skin::Original,
+            ..host.clone()
+        };
+        let rival = Config {
+            side: "zombie".into(),
+            fighter: "mergulhador".into(),
+            skin: Skin::Abyss,
+            ..host.clone()
+        };
+        let mut game = Game::new_party(host, &[guest.clone(), rival], 192).unwrap();
+        let id = game.guest_id(0).unwrap();
+        let rival_id = game.guest_id(1).unwrap();
+        let mut client = Game::new_replica(guest, 192, id).unwrap();
+        client
+            .apply_snapshot(&game.guest_snapshot(0).unwrap())
+            .unwrap();
+        for (view, equipped, plain) in [(&game, 0, id), (&client, id, 0)] {
+            let rows = view.match_rows();
+            let portrait = |id| {
+                let row = rows.iter().find(|r| r.id == id).unwrap();
+                row.skin.portrait(&row.hero.id)
+            };
+            assert_eq!(portrait(equipped), "skin-aurora");
+            assert_eq!(portrait(plain), "maracuja");
+            assert_eq!(portrait(rival_id), "skin-abissal");
+            assert!(rows
+                .iter()
+                .filter(|r| r.id != 0 && !view.is_human_id(r.id))
+                .all(|bot| bot.skin == Skin::Original));
+        }
     }
 
     #[test]

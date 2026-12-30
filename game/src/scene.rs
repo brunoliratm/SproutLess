@@ -19,7 +19,7 @@ use crate::{
     profile::Settings,
 };
 use broto_cast::{Model, Pose, State};
-use broto_sim::{Event, Game};
+use broto_sim::{Event, Game, Skin};
 use broto_stage::{EffectView, Instance, Props, World};
 #[cfg(not(target_arch = "wasm32"))]
 mod resources {
@@ -29,6 +29,17 @@ mod resources {
 use glam::{Mat4, Quat, Vec2, Vec3};
 use glow::{self as gl, HasContext};
 use std::{collections::HashMap, f32::consts::PI};
+
+fn fit_hero(model: &mut Model, skin: Skin) {
+    if skin == Skin::Original {
+        return;
+    }
+    if Skin::costume(&model.id) == Some(skin) {
+        model.apply_costume();
+    } else {
+        model.apply_skin(skin.id());
+    }
+}
 
 const QUAD: &str = include_str!("shaders/quad.vert");
 
@@ -49,6 +60,14 @@ impl Camera {
         let a = self.vp * p.extend(1.);
         let b = a.truncate().truncate() / a.w.abs().max(0.001);
         (Vec2::new(0.5 + 0.5 * b.x, 0.5 - 0.5 * b.y), a.w)
+    }
+}
+
+fn scenery_time(time: f32, reduced: bool) -> f32 {
+    if reduced {
+        0.65
+    } else {
+        time
     }
 }
 
@@ -261,6 +280,7 @@ impl DashView {
 pub struct Motion {
     dash: DashView,
     bite: actors::BiteMotion,
+    walk: actors::LocalStride,
     pub sway: Vec2,
     landing: f32,
     spin: f32,
@@ -330,6 +350,7 @@ impl Motion {
 
 pub struct Figure<'a> {
     pub id: &'a str,
+    pub skin: Skin,
     pub area: Rect,
     pub yaw: f32,
     pub state: State,
@@ -411,7 +432,6 @@ pub struct Backdrop<'a> {
 pub struct Scene {
     g: Device,
     solid: Shader,
-    #[cfg(not(target_arch = "wasm32"))]
     grain: crate::gpu::Texture,
     prepass: Option<Shader>,
     depth: Shader,
@@ -421,8 +441,9 @@ pub struct Scene {
     max_samples: i32,
     max_side: i32,
     target: Target,
+    target_request: (i32, i32, i32),
     hand_layer: Option<Target>,
-    hand_request: Option<(i32, i32)>,
+    hand_request: Option<(i32, i32, i32)>,
     hand_visible: bool,
     mobile_depth: Target,
     strides: HashMap<u64, actors::Stride>,
@@ -430,7 +451,7 @@ pub struct Scene {
     gallery_motion: Vec<(String, broto_cast::FlexMotion)>,
     level: Option<Environment>,
     track: Option<Mesh>,
-    cast: HashMap<String, Asset>,
+    cast: HashMap<String, HashMap<Skin, Asset>>,
     gun: Option<Asset>,
     sentry: sentry::Sentry,
     effects: Effects,
@@ -473,7 +494,17 @@ impl Scene {
             ),
             "#version 330 core\nvoid main(){}",
         )?;
-        let sky = Shader::new(g, QUAD, include_str!("shaders/sky.frag"))?;
+        let sky = Shader::new(
+            g,
+            QUAD,
+            concat!(
+                "#version 330 core\n",
+                include_str!("shaders/grain.glsl"),
+                include_str!("shaders/sky.frag")
+            ),
+        )?;
+        sky.bind();
+        sky.int("grainAtlas", 5);
         let post = Shader::new(g, QUAD, include_str!("shaders/post.frag"))?;
         let max_samples = unsafe { g.get_parameter_i32(gl::MAX_SAMPLES) };
         let max_side = unsafe {
@@ -484,7 +515,6 @@ impl Scene {
         Ok(Self {
             g: g.clone(),
             solid,
-            #[cfg(not(target_arch = "wasm32"))]
             grain: model::grain(g),
             prepass,
             depth,
@@ -494,6 +524,7 @@ impl Scene {
             max_samples,
             max_side,
             target: Target::new(g, 320, 180, 1, false),
+            target_request: (320, 180, 1),
             hand_layer: None,
             hand_request: None,
             hand_visible: false,
@@ -542,11 +573,21 @@ impl Scene {
         // Team rosters are fixed. Keep the existing wave cache in solo
         // defence so returning enemies need no uploads during a fight.
         if cfg!(target_arch = "wasm32") || g.teams {
-            self.cast.retain(|id, _| {
-                id == &g.hero.id || g.enemies.iter().chain(&g.allies).any(|z| &z.kind == id)
+            self.cast.retain(|id, variants| {
+                variants.retain(|skin, _| {
+                    (id == &g.hero.id && *skin == g.config.skin)
+                        || g.enemies
+                            .iter()
+                            .chain(&g.allies)
+                            .any(|z| &z.kind == id && z.skin == *skin)
+                });
+                !variants.is_empty()
             });
         }
-        self.gun = resources::weapon(&g.hero.id).map(|model| Asset::take(&self.g, model));
+        self.gun = resources::weapon(&g.hero.id).map(|mut model| {
+            fit_hero(&mut model, g.config.skin);
+            Asset::take(&self.g, model)
+        });
         self.level(&g.world.id);
         self.track = (g.mode == "escolta").then(|| {
             let track = broto_stage::track(&g.mission.cart, &g.config.map);
@@ -556,17 +597,26 @@ impl Scene {
             g.hero.id.as_str(),
             "dioneia" | "orquidea" | "milho" | "mergulhador"
         ) {
-            self.require(&g.hero.id);
+            self.require(&g.hero.id, g.config.skin);
         }
         for z in g.enemies.iter().chain(&g.allies) {
-            self.require(&z.kind);
+            self.require(&z.kind, z.skin);
         }
     }
-    fn require(&mut self, id: &str) {
-        if !self.cast.contains_key(id) {
-            self.cast
-                .insert(id.into(), Asset::take(&self.g, resources::actor(id)));
+    fn require(&mut self, id: &str, skin: Skin) {
+        if self
+            .cast
+            .get(id)
+            .is_some_and(|variants| variants.contains_key(&skin))
+        {
+            return;
         }
+        let mut model = resources::actor(id);
+        fit_hero(&mut model, skin);
+        self.cast
+            .entry(id.into())
+            .or_default()
+            .insert(skin, Asset::take(&self.g, model));
     }
     fn level(&mut self, id: &str) {
         if self.level.as_ref().is_none_or(|s| s.id != id) {
@@ -576,7 +626,7 @@ impl Scene {
             self.level = Some(Environment::load(&self.g, id, &self.depth));
         }
     }
-    pub fn resize(&mut self, w: i32, h: i32, quality: usize, dt: f32, playing: bool) {
+    pub fn resize(&mut self, w: i32, h: i32, quality: usize, dt: f32, in_match: bool) {
         let (w, h) = (w.max(1), h.max(1));
         if (w, h, quality) != (self.width, self.height, self.quality) {
             self.frozen = None;
@@ -589,28 +639,36 @@ impl Scene {
             self.quality = quality;
             self.budget = budget::Budget::default();
         }
-        if quality == 1 && playing {
+        if quality == 1 && in_match && dt > 0. {
             #[cfg(not(target_arch = "wasm32"))]
             let gpu = self.meter.poll();
             #[cfg(target_arch = "wasm32")]
             let gpu = None;
-            self.budget.update(dt, gpu, self.max_samples > 1);
-        } else if !cfg!(target_arch = "wasm32") {
+            self.budget.update(dt, gpu, self.max_samples > 1, (w, h));
+        } else {
             self.budget.restart();
         }
-        let budget = match quality {
-            0 => 950_000.,
-            2 => 8_300_000.,
-            _ => 2_400_000.,
-        };
-        let scale = (budget / (w as f32 * h as f32)).sqrt().min(1.) * self.budget.scale();
-        let samples = self.budget.samples(quality, self.max_samples);
-        let (rw, rh) = (
-            (scale * w as f32).round().max(1.) as i32,
-            (scale * h as f32).round().max(1.) as i32,
+        let size = self.budget.target_size(
+            (w, h), quality, in_match, (self.max_side, self.max_samples),
         );
-        if (rw, rh, samples) != (self.target.w, self.target.h, self.target.samples) {
-            self.target = Target::new(&self.g, rw, rh, samples, false);
+        if size != self.target_request {
+            self.frozen = None;
+            self.target_request = size;
+            let (rw, rh, samples) = size;
+            // Some WebGL drivers cannot allocate a multisampled UHD target.
+            // Preserve resolution first and avoid retrying on every frame.
+            if self.target.w as i64 * self.target.h as i64 > 3_700_000 {
+                // Release the previous large attachments before allocating
+                // the next set. Avoid holding two full UHD buffers at once.
+                self.target = Target::new(&self.g, 1, 1, 1, false);
+            }
+            let mut target = Target::try_new(&self.g, rw, rh, samples, false);
+            if target.is_none() && samples > 1 {
+                target = Target::try_new(&self.g, rw, rh, 1, false);
+            }
+            self.target = target.unwrap_or_else(|| {
+                Target::new(&self.g, (rw / 2).max(1), (rh / 2).max(1), 1, false)
+            });
         }
     }
     fn aspect(&self) -> f32 {
@@ -623,7 +681,7 @@ impl Scene {
                 (self.width, self.height),
                 (self.target.w, self.target.h, self.target.samples),
                 self.quality,
-                self.max_side,
+                (self.max_side, self.max_samples),
             )
         });
         if self.hand_request != size {
@@ -631,7 +689,8 @@ impl Scene {
             // buffer. Do not retry the same allocation on every frame.
             self.hand_request = size;
             self.hand_layer = None;
-            self.hand_layer = size.and_then(|(w, h)| Target::try_new(&self.g, w, h, 1, false));
+            self.hand_layer =
+                size.and_then(|(w, h, msaa)| Target::try_new(&self.g, w, h, msaa, false));
         }
     }
     fn world(&mut self, moving: bool, game: Option<&Game>, bodies: &[actors::Body]) {
@@ -718,7 +777,6 @@ impl Scene {
         s.float("shadowTexel", 1. / env.shadow.w as f32);
         s.int("shadows", 1);
         s.int("softShadows", (self.quality > 0) as i32);
-        #[cfg(not(target_arch = "wasm32"))]
         self.grain.bind(5);
         s.int("hand", 0);
         s.int("actor", 0);
@@ -742,6 +800,12 @@ impl Scene {
         self.sky.v3("solar", sky.solar);
         self.sky.v3("sun", sky.sun_dir);
         self.sky.v3("eye", cam.eye);
+        let clouds = if self.quality == 0 {
+            Vec3::ZERO
+        } else {
+            lighting::cloud_layer(&env.id, self.time)
+        };
+        self.sky.v3("clouds", clouds);
         self.sky.float("glow", sky.glow);
         self.sky.float("night", night);
         self.sky.float("exposure", self.exposure);
@@ -783,7 +847,15 @@ impl Scene {
         p.int("handImage", hand.is_some() as i32);
         p.int(
             "handPass",
-            hand.map_or(0, |t| if t.w > self.width { 2 } else { 1 }),
+            // Scaled buffers already interpolate neighbouring texels.
+            // Reserve the four-tap filter for a native single sample.
+            hand.map_or(0, |t| {
+                if t.samples == 1 && t.w == self.width {
+                    1
+                } else {
+                    2
+                }
+            }),
         );
         p.v2(
             "stepSize",
@@ -831,7 +903,7 @@ impl Scene {
         reduced: bool,
     ) -> Pose {
         let t = self.time;
-        let model = &self.cast[item.id].model;
+        let model = &self.cast[item.id][&item.skin].model;
         // Keep the same inertial response as gameplay, even when the
         // model is just turning on the character selection screen.
         if slot == self.gallery_motion.len() {
@@ -854,7 +926,6 @@ impl Scene {
     }
 
     fn studio(&self) {
-        #[cfg(not(target_arch = "wasm32"))]
         self.grain.bind(5);
         model::studio(&self.solid);
     }
@@ -879,7 +950,7 @@ impl Scene {
         self.hand_request = None;
         self.hand_visible = false;
         self.flashes.clear();
-        let t = if reduced { 0.65 } else { t };
+        let t = scenery_time(t, reduced);
         let sway = if reduced {
             Vec2::ZERO
         } else {
@@ -968,13 +1039,13 @@ impl Scene {
             return;
         }
         for item in &plan.figures {
-            self.require(item.id);
+            self.require(item.id, item.skin);
         }
         self.begin_figures();
         self.studio();
         let fov = 32f32.to_radians();
         for (slot, item) in plan.figures.iter().enumerate() {
-            let asset = &self.cast[item.id];
+            let asset = &self.cast[item.id][&item.skin];
             let model = &asset.model;
             let area = item.area;
             let scale = (area.h / model.size.y).min(area.w / model.size.x);
@@ -994,7 +1065,7 @@ impl Scene {
             self.solid.mat("vp", vp);
             self.solid.v3("eye", eye);
             unsafe { self.g.clear(gl::DEPTH_BUFFER_BIT) }
-            self.cast[item.id].draw(&self.solid, root, &pose);
+            self.cast[item.id][&item.skin].draw(&self.solid, root, &pose);
         }
         self.finish_world(0., 0., None, true);
     }
@@ -1112,7 +1183,9 @@ impl Scene {
         self.prepare_hand();
         let p = &game.player;
         let steady = settings.reduced;
-        self.time = game.scene_time();
+        // Use the same clock for the sky, decorative meshes and their shadows.
+        // Gameplay and character actions still use the live simulation.
+        self.time = scenery_time(game.scene_time(), steady);
         let dt = if paused { 0. } else { dt };
         self.motion.step(game, dt);
         self.motion.dash.update(game, dt, !steady && !paused);
@@ -1206,8 +1279,12 @@ impl Scene {
         // enter the view. The third-person pose still drives the muzzle.
         let husk_drop = husks::drop(p.pitch, aim, a.lowered, body_mix);
         let show_husks = game.hero.id == "milho" && husk_drop < 0.67;
-        let actor = (body_mix > 0.10 || show_husks)
-            .then(|| self.local_body(game, &state, dt, steady, body_mix <= 0.10));
+        let actor = if body_mix > 0.10 || show_husks {
+            Some(self.local_body(game, &state, dt, steady, body_mix <= 0.10))
+        } else {
+            self.motion.walk = Default::default();
+            None
+        };
         let local = actor.as_ref().filter(|_| body_mix > 0.10);
         if let Some(body) = local {
             start = body.muzzle;
@@ -1241,7 +1318,7 @@ impl Scene {
         );
         #[cfg(not(target_arch = "wasm32"))]
         let timing = self.quality == 1 && !paused && self.meter.begin(&self.budget);
-        self.characters(game, &bodies, local.filter(|_| body_visible));
+        self.characters(game, &bodies, local.filter(|_| body_visible), steady);
         if self.in_tunnel_view() {
             self.diving(game, state.surge);
         }
@@ -1270,7 +1347,7 @@ impl Scene {
             self.solid.int("paint", 1);
             self.solid.mat("handToWorld", hand_to_world);
             if let Some(plant) = actor.as_ref().filter(|_| show_husks) {
-                self.husks(&plant.pose, &state, husk_drop);
+                self.husks(game.config.skin, &plant.pose, &state, husk_drop);
                 unsafe { self.g.clear(gl::DEPTH_BUFFER_BIT) }
             }
             // Overlapping leaves and fittings cover many of the same
@@ -1309,6 +1386,7 @@ impl<'a> Figure<'a> {
     pub fn at(id: &'a str, x: f32, y: f32, w: f32, h: f32, yaw: f32) -> Self {
         Self {
             id,
+            skin: Skin::Original,
             area: around(x, y, w, h),
             yaw,
             state: State::default(),
@@ -1318,6 +1396,10 @@ impl<'a> Figure<'a> {
 
 #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
 impl Scene {
+    pub(crate) fn render_size(&self) -> (i32, i32, i32) {
+        (self.target.w, self.target.h, self.target.samples)
+    }
+
     pub fn still(&mut self, id: &str, eye: Vec3, target: Vec3, fov: f32) {
         self.flashes.clear();
         self.level(id);
@@ -1329,11 +1411,16 @@ impl Scene {
     pub fn cast_still(&mut self, game: &Game, eye: Vec3, target: Vec3) {
         self.action_view(game, eye, target, 54., 0.);
     }
+    pub fn costume_height(&mut self, id: &str, skin: Skin) -> f32 {
+        self.require(id, skin);
+        self.cast[id][&skin].model.display_height
+    }
     pub fn actor_height(&self, id: &str) -> f32 {
-        self.cast[id].model.size.y
+        self.cast[id].values().next().unwrap().model.size.y
     }
     pub fn reset_action(&mut self) {
         self.strides.clear();
+        self.motion.walk = Default::default();
         self.local_flex = Default::default();
         self.flashes.clear();
         self.effects.props.reset();
@@ -1355,7 +1442,7 @@ impl Scene {
         self.camera = Camera::from(eye, target, Vec3::Y, self.aspect(), fov);
         let bodies = self.poses(game, dt, false, &game.events);
         let local = (show_player && !game.buried()).then(|| {
-            self.require(&game.hero.id);
+            self.require(&game.hero.id, game.config.skin);
             self.motion.step(game, dt);
             let mut state = self.player_state(game, &game.events, false);
             // The world rig uses a single preparation channel. The first
@@ -1378,7 +1465,7 @@ impl Scene {
             .props
             .frame(game, dt, &game.events, muzzle, false);
         self.pulses(game, &game.events, dt, false, muzzle);
-        self.characters(game, &bodies, local.as_ref());
+        self.characters(game, &bodies, local.as_ref(), false);
         // This camera has no reticle. The next world pass resets fxAim.
         self.solid.v2("fxAim", Vec2::splat(-2.));
         self.effects.draw(&self.g, &self.solid, props);
@@ -1421,7 +1508,7 @@ impl Scene {
     }
     fn expressions(&mut self, id: &str, path: &str, n: i32) {
         let w = 5 * n;
-        self.require(id);
+        self.require(id, Skin::Original);
         self.resize(w, n, 2, 0., false);
         self.target.begin();
         unsafe {
@@ -1432,7 +1519,7 @@ impl Scene {
             self.g.clear(gl::DEPTH_BUFFER_BIT | gl::COLOR_BUFFER_BIT);
         }
         self.studio();
-        let asset = &self.cast[id];
+        let asset = &self.cast[id][&Skin::Original];
         for i in 0..5 {
             let state = State {
                 // Hold the same gaze without raising a bow across the face.
@@ -1465,9 +1552,14 @@ impl Scene {
         use crate::gallery::Portrait;
         // A full-width inspection panel has three 512px columns on a
         // high-density screen. Keep the same 4x multisampling for exports.
-        let icon = matches!(view, Portrait::Icon | Portrait::Active(..));
-        let n = if icon { 384 } else { 640 };
+        let n = match view {
+            Portrait::Active(_, _, _, size) => size,
+            Portrait::Turntable(..) => 768,
+            Portrait::Icon => 384,
+            _ => 640,
+        };
         let angles: &[f32] = match view {
+            Portrait::Turntable(_, ref yaw) => std::slice::from_ref(yaw),
             Portrait::Expressions => return self.expressions(id, path, n),
             Portrait::Forms => &[-0.47, -0.47, -0.47],
             Portrait::Surge => &[-0.45, -0.45, 1.31, -2.61],
@@ -1491,8 +1583,19 @@ impl Scene {
                     if id == "coco" { 530. } else { 554. },
                     yaw,
                 );
-                if let Portrait::Active(form, surge) = view {
+                if let Portrait::Active(form, surge, skin, _) = view {
+                    figure.skin = skin;
                     figure.state = form.state(surge);
+                } else if let Portrait::Turntable(skin, _) = view {
+                    // A constant framing across angles prevents zoom pulses.
+                    figure.skin = skin;
+                    let (cy, height) = if id == "dioneia" {
+                        // Include the fossil crest even when the spikes face the lens.
+                        (389., 445.)
+                    } else {
+                        (figure.area.cy(), 480.)
+                    };
+                    figure.area = around(figure.area.cx(), cy, 504., height);
                 } else if view == Portrait::Combat {
                     let cy = if id == "medico" { 413. } else { 362. };
                     figure.area = around(figure.area.cx(), cy, 465., 475.);
@@ -1550,7 +1653,8 @@ impl Scene {
                 false,
             );
             let pixels = self.portrait_pixels(w, n);
-            if !matches!(view, Portrait::Active(..)) || portrait_has_margin(&pixels, n as usize, 12)
+            if !matches!(view, Portrait::Active(..))
+                || portrait_has_margin(&pixels, n as usize, n as usize / 32)
             {
                 Self::write_portrait(path, w, n, &pixels);
                 break;
@@ -1664,14 +1768,25 @@ fn weapon_view(aspect: f32, s: &State, id: &str) -> Mat4 {
         s.aim * s.aim * (3. - 2. * s.aim)
     };
     let scale = (aspect * 0.75).min(1.);
+    // A cast starts at 1 and decays to zero. Translating by that timer
+    // snapped the whole arm down at the very start of an otherwise smooth
+    // gesture. Let the rig lead, and yield to aiming or reduced motion.
+    let pulse = s.skill.clamp(0., 1.);
+    let lift = if s.reduced_motion {
+        0.
+    } else {
+        let hold = s.aim.max(s.draw).max(s.shield_lift).max(s.kick).clamp(0., 1.);
+        let arc = 4. * pulse * (1. - pulse);
+        0.45 * arc * arc * (1. - hold)
+    };
     let shift = Vec3::new(
-        (side * (0.16 + 0.10 * s.skill + 0.02 * kick) - 0.062 * s.impulse.x) * scale / aspect,
+        (side * (0.16 + 0.10 * lift + 0.02 * kick) - 0.062 * s.impulse.x) * scale / aspect,
         (-0.112
             - 0.393 * aim
             - if guitar {
                 0.
             } else {
-                0.118 * kick + 0.108 * s.skill
+                0.118 * kick + 0.108 * lift
             }
             - 0.052 * s.impulse.length())
             * scale
@@ -1686,6 +1801,30 @@ fn weapon_view(aspect: f32, s: &State, id: &str) -> Mat4 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn reduced_motion_holds_the_scenery_clock() {
+        assert_eq!(scenery_time(0., true), scenery_time(85., true));
+        assert_eq!(scenery_time(85., false), 85.);
+    }
+
+    #[test]
+    fn cast_projection_has_no_first_frame_snap_or_camera_shift_when_aiming() {
+        for id in ["abacaxi", "arqueiro", "medico", "roqueiro", "vitoria"] {
+            let mut s = State::default();
+            let rest = weapon_view(16. / 9., &s, id);
+            s.skill = 1.;
+            assert_eq!(weapon_view(16. / 9., &s, id), rest);
+            s.skill = 0.5;
+            s.reduced_motion = true;
+            assert_eq!(weapon_view(16. / 9., &s, id), rest);
+            s.reduced_motion = false;
+            s.aim = 1.;
+            let aimed = weapon_view(16. / 9., &s, id);
+            s.skill = 0.;
+            assert_eq!(weapon_view(16. / 9., &s, id), aimed);
+        }
+    }
+
     #[test]
     fn dash_camera_uses_accepted_motion_and_finishes_in_real_time() {
         assert!(!Settings::default().reduced);
@@ -1819,6 +1958,108 @@ mod tests {
     }
 
     #[test]
+    fn all_paints_preserve_the_original_geometry_and_shots() {
+        let db = broto_sim::data();
+        for hero in db.plants.iter().chain(&db.fighters) {
+            let id = hero.id.as_str();
+            let skin = Skin::alternate(id).unwrap();
+            let models = std::iter::once(broto_cast::actor(id)).chain(broto_cast::weapon(id));
+            for original in models {
+                let mut dressed = original.clone();
+                dressed.apply_skin(skin.id());
+                assert_eq!(original.parts.len(), dressed.parts.len(), "{id}");
+                let mut painted = false;
+                for (a, b) in original.parts.iter().zip(&dressed.parts) {
+                    assert_eq!(a.indices, b.indices, "{id}");
+                    assert_eq!(a.vertices.len(), b.vertices.len(), "{id}");
+                    for (v, w) in a.vertices.iter().zip(&b.vertices) {
+                        assert_eq!(v[..6], w[..6], "{id}");
+                        assert!(w[6..].iter().all(|c| c.is_finite() && *c >= 0.), "{id}");
+                        painted |= v[6..9] != w[6..9];
+                    }
+                }
+                assert!(painted, "missing pigments for {id}");
+                for surge in [0., 0.5, 1.] {
+                    let state = State {
+                        surge,
+                        attack: 0.65,
+                        ..Default::default()
+                    };
+                    let a = original.pose(0.45, &state);
+                    let b = dressed.pose(0.45, &state);
+                    assert_eq!(a.emitters, b.emitters, "{id}");
+                    assert_eq!(a.muzzle, b.muzzle, "{id}");
+                    assert_eq!(a.shield_socket, b.shield_socket, "{id}");
+                    assert_eq!(a.matrices, b.matrices, "{id}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn every_costume_adds_real_geometry_without_moving_any_gameplay_socket() {
+        let db = broto_sim::data();
+        for hero in db.plants.iter().chain(&db.fighters) {
+            let id = &hero.id;
+            let skin = Skin::costume(id).unwrap();
+            for base in std::iter::once(broto_cast::actor(id)).chain(broto_cast::weapon(id)) {
+                let mut dressed = base.clone();
+                fit_hero(&mut dressed, skin);
+                assert_eq!(
+                    (base.center, base.size),
+                    (dressed.center, dressed.size),
+                    "{id}"
+                );
+                let extra = &dressed.parts[base.parts.len()..];
+                let count = extra.iter().map(|p| p.indices.len()).sum::<usize>();
+                assert!(count >= 3 * 32, "{id} lacks a modeled accessory");
+                for part in &dressed.parts {
+                    assert!(
+                        !part.indices.is_empty() && part.indices.len() % 3 == 0,
+                        "{id}"
+                    );
+                    assert!(
+                        part.indices
+                            .iter()
+                            .all(|&i| (i as usize) < part.vertices.len()),
+                        "{id}"
+                    );
+                }
+                for v in extra.iter().flat_map(|p| &p.vertices) {
+                    assert!(v.iter().all(|c| c.is_finite()), "{id}");
+                    assert!(
+                        (Vec3::from_slice(&v[3..]).length() - 1.).abs() < 0.001,
+                        "{id}"
+                    );
+                    assert!(v[6..].iter().all(|c| *c >= 0.), "{id}");
+                }
+                for t in [0., 0.42, 1.] {
+                    let state = State {
+                        surge: t,
+                        form: t,
+                        skill: t,
+                        swing: t,
+                        glide: t,
+                        attack: 0.7,
+                        movement: 0.65,
+                        ..Default::default()
+                    };
+                    let a = base.pose(t, &state);
+                    let b = dressed.pose(t, &state);
+                    assert_eq!(b.matrices.len(), dressed.parts.len(), "{id}");
+                    assert!(b.matrices.iter().all(|m| m.is_finite()), "{id}");
+                    assert_eq!(a.emitters, b.emitters, "{id}");
+                    assert_eq!(a.muzzle, b.muzzle, "{id}");
+                    assert_eq!(a.shield_socket, b.shield_socket, "{id}");
+                    assert_eq!(a.keg_rotation, b.keg_rotation, "{id}");
+                    assert_eq!(a.equipment_charge, b.equipment_charge, "{id}");
+                    assert_eq!(a.popcorn_glow, b.popcorn_glow, "{id}");
+                }
+            }
+        }
+    }
+
+    #[test]
     fn hud_portraits_follow_visual_states_and_keep_normal_icons() {
         let atlas: std::collections::HashMap<String, [u32; 4]> =
             serde_json::from_str(include_str!("../assets/atlas.json")).unwrap();
@@ -1826,7 +2067,11 @@ mod tests {
         let mut g = Game::new(broto_sim::Config::default(), 35);
         let name = |g: &Game| {
             let (form, surge) = PortraitForm::current(g);
-            format!("{}{}", g.hero.id, form.suffix(surge))
+            format!(
+                "{}{}",
+                g.config.skin.portrait(&g.hero.id),
+                form.suffix(surge)
+            )
         };
         for hero in db.plants.iter().chain(&db.fighters) {
             g.hero = hero;
@@ -1841,6 +2086,19 @@ mod tests {
             g.player.down = 0.;
             g.player.surge.remaining = 0.;
             assert_eq!(&name(&g), normal);
+            for skin in Skin::choices(normal).unwrap().into_iter().skip(1) {
+                g.config.skin = skin;
+                let base = name(&g);
+                assert_eq!(base, format!("skin-{}", skin.id()));
+                assert_ne!(atlas[&base], atlas[normal]);
+                g.player.surge.remaining = 1.;
+                let powered = name(&g);
+                assert_eq!(powered, format!("{base}-surto"));
+                assert_ne!(atlas[&powered], atlas[&base]);
+                assert_ne!(atlas[&powered], atlas[&active]);
+                g.player.surge.remaining = 0.;
+                g.config.skin = Skin::Original;
+            }
         }
         for (id, suffix) in [
             ("cacau", "forma"),
@@ -1881,6 +2139,12 @@ mod tests {
                     )
                 );
                 assert!(atlas.contains_key(&key), "{key}");
+                for skin in Skin::choices(id).unwrap().into_iter().skip(1) {
+                    g.config.skin = skin;
+                    let equipped = name(&g);
+                    assert_ne!(atlas[&equipped], atlas[&key]);
+                }
+                g.config.skin = Skin::Original;
             }
         }
     }
@@ -1894,95 +2158,103 @@ mod tests {
             .chain(&broto_sim::data().fighters)
         {
             let id = &h.id;
-            let Some(model) = broto_cast::weapon(id) else {
+            let Some(mut model) = broto_cast::weapon(id) else {
                 assert_eq!(id, "dioneia");
                 continue;
             };
 
-            let cases = [
-                ("solta", 0., 0., 0., 0., 0.),
-                ("mira", 1., 0., 0., 0., 0.),
-                ("disparo", 1., 1., 0., 0., 0.),
-                ("transição", 0.64, 0.56, 0., 0., 0.),
-                ("solto", 0., 1., 0., 0., 0.),
-                ("recarga", 0., 0., 0.49, 0., 0.),
-                ("habilidade", 0., 0., 0., 1., 0.),
-                ("corrida", 0., 0., 0., 0., 1.),
-            ];
-            let melee = broto_sim::melee(id).is_some();
-            let steps = if melee { 24 } else { 0 };
-            let poses = cases
-                .into_iter()
-                .flat_map(|c| {
-                    let stages: &[f32] = if matches!(id.as_str(), "cacau" | "maquinista") {
-                        &[0., 0.5, 1.]
-                    } else {
-                        &[0.]
+            // The painted finish has identical geometry. Exercise both distinct meshes.
+            for skin in [Skin::Original, Skin::costume(id).unwrap()] {
+                fit_hero(&mut model, skin);
+                let cases = [
+                    ("solta", 0., 0., 0., 0., 0.),
+                    ("mira", 1., 0., 0., 0., 0.),
+                    ("disparo", 1., 1., 0., 0., 0.),
+                    ("transição", 0.64, 0.56, 0., 0., 0.),
+                    ("solto", 0., 1., 0., 0., 0.),
+                    ("recarga", 0., 0., 0.49, 0., 0.),
+                    ("habilidade", 0., 0., 0., 1., 0.),
+                    ("preparo", 0., 0., 0., 0.80, 0.),
+                    ("liberação", 0., 0., 0., 0.55, 0.),
+                    ("retorno", 0., 0., 0., 0.40, 0.),
+                    ("corrida", 0., 0., 0., 0., 1.),
+                ];
+                let melee = broto_sim::melee(id).is_some();
+                let steps = if melee { 24 } else { 0 };
+                let poses = cases
+                    .into_iter()
+                    .flat_map(|c| {
+                        let stages: &[f32] = if matches!(id.as_str(), "cacau" | "maquinista") {
+                            &[0., 0.5, 1.]
+                        } else {
+                            &[0.]
+                        };
+                        stages.iter().map(move |&form| (c, 0., 1., form))
+                    })
+                    .chain((0..steps).map(|i| {
+                        (
+                            ("golpe", 0., 0., 0., 0., 0.),
+                            (i % 12) as f32 / 6.,
+                            if i < 12 { 1. } else { -1. },
+                            0.,
+                        )
+                    }));
+                for (((name, aim, kick, reload, skill, sprint), swing, attack_side, form), surge) in
+                    poses.flat_map(|pose| [0., 0.5, 1.].map(|surge| (pose, surge)))
+                {
+                    if aim > 0.77 && matches!(id.as_str(), "bambu" | "mergulhador" | "arqueiro") {
+                        continue;
+                    }
+                    let s = State {
+                        aim,
+                        kick,
+                        reload,
+                        skill,
+                        sprint,
+                        movement: sprint,
+                        melee,
+                        form,
+                        swing,
+                        attack_side,
+                        surge,
+                        gait: 1.2,
+                        ..Default::default()
                     };
-                    stages.iter().map(move |&form| (c, 0., 1., form))
-                })
-                .chain((0..steps).map(|i| {
-                    (
-                        ("golpe", 0., 0., 0., 0., 0.),
-                        (i % 12) as f32 / 6.,
-                        if i < 12 { 1. } else { -1. },
-                        0.,
-                    )
-                }));
-            for (((name, aim, kick, reload, skill, sprint), swing, attack_side, form), surge) in
-                poses.flat_map(|pose| [0., 0.5, 1.].map(|surge| (pose, surge)))
-            {
-                if aim > 0.77 && matches!(id.as_str(), "bambu" | "mergulhador" | "arqueiro") {
-                    continue;
-                }
-                let s = State {
-                    aim,
-                    kick,
-                    reload,
-                    skill,
-                    sprint,
-                    movement: sprint,
-                    melee,
-                    form,
-                    swing,
-                    attack_side,
-                    surge,
-                    gait: 1.2,
-                    ..Default::default()
-                };
-                let pose = model.pose(2., &s);
-                for (w, h) in [
-                    (1680, 1050),
-                    (960, 540),
-                    (1280, 960),
-                    (2560, 1080),
-                    (5120, 1440),
-                    (820, 1030),
-                    (3440, 1440),
-                    (801, 479),
-                ] {
-                    let aspect = w as f32 / h as f32;
-                    let proj = weapon_view(aspect, &s, id);
-                    let mut clearance = 10f32;
-                    for (part, m) in model.parts.iter().zip(&pose.matrices) {
-                        if m.x_axis.length_squared() < 0.000001 {
-                            continue;
-                        }
-                        let full = proj * (*m);
-                        for v in &part.vertices {
-                            let p = full * Vec3::new(v[0], v[1], v[2]).extend(1.);
-                            if p.w < 0.012 {
+                    let pose = model.pose(2., &s);
+                    for (w, h) in [
+                        (1680, 1050),
+                        (960, 540),
+                        (1280, 960),
+                        (2560, 1080),
+                        (5120, 1440),
+                        (820, 1030),
+                        (3440, 1440),
+                        (801, 479),
+                    ] {
+                        let aspect = w as f32 / h as f32;
+                        let proj = weapon_view(aspect, &s, id);
+                        let mut clearance = 10f32;
+                        for (part, m) in model.parts.iter().zip(&pose.matrices) {
+                            if m.x_axis.length_squared() < 0.000001 {
                                 continue;
                             }
-                            let y = p.y / p.w;
-                            let x = p.x / p.w * aspect;
-                            clearance = clearance.min((-y).max(x.abs() * 0.76) / aspect.min(1.));
+                            let full = proj * (*m);
+                            for v in &part.vertices {
+                                let p = full * Vec3::new(v[0], v[1], v[2]).extend(1.);
+                                if p.w < 0.012 {
+                                    continue;
+                                }
+                                let y = p.y / p.w;
+                                let x = p.x / p.w * aspect;
+                                clearance =
+                                    clearance.min((-y).max(x.abs() * 0.76) / aspect.min(1.));
+                            }
                         }
-                    }
-                    if clearance < 0.155 {
-                        blocked.push(format!(
-                            "{id}/{name} (forma {form}, surto {surge}) {swing:.2}/{attack_side} {w}×{h} {clearance:.3}"
-                        ));
+                        if clearance < 0.155 {
+                            blocked.push(format!(
+                                "{id}/{skin:?}/{name} (forma {form}, surto {surge}) {swing:.2}/{attack_side} {w}×{h} {clearance:.3}"
+                            ));
+                        }
                     }
                 }
             }

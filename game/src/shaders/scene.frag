@@ -1,4 +1,3 @@
-#version 330 core
 in vec3 p,n,albedo,emit,shadowCoord;
 in vec3 rest;
 uniform int surface,ground;
@@ -8,6 +7,7 @@ uniform vec3 fxView;
 uniform vec2 fxAim;
 uniform vec3 eye,sun,hemi,soil,keyLight,fog,tint,flash;
 uniform vec3 ambientExtent;
+uniform vec3 meadow;
 uniform vec4 lights[32];
 uniform vec2 fogRange;
 uniform sampler2DShadow shadowMap,mobileShadow;
@@ -18,27 +18,6 @@ uniform float exposure,hitLight;
 uniform float shadowTexel,opacity;
 out vec4 pixel;
 
-float hash(vec2 p){
-    vec3 q=fract(p.xyx*vec3(.1031,.1030,.0973));
-    q+=dot(q,q.yzx+33.33);
-    return fract((q.x+q.y)*q.z);
-}
-// Reuse the exact lattice neighbours for colour and surface gradients.
-#ifdef GL_ES
-vec4 corners(vec2 cell){
-    return vec4(hash(cell),hash(cell+vec2(1,0)),hash(cell+vec2(0,1)),hash(cell+1.));
-}
-#else
-uniform sampler2D grainAtlas;
-vec4 corners(vec2 cell){
-    return texelFetch(grainAtlas,ivec2(cell)&(textureSize(grainAtlas,0)-1),0);
-}
-#endif
-float grain(vec2 x){
-    vec2 q=floor(x),f=fract(x);f=f*f*(3.-2.*f);
-    vec4 v=corners(q);
-    return mix(mix(v.x,v.y,f.x),mix(v.z,v.w,f.x),f.y);
-}
 // Interpolate between slices of noise in world space. A single oblique
 // projection used to stretch the grain into stripes on long vertical walls.
 float grain3(vec3 p){
@@ -99,6 +78,24 @@ vec4 grainSlope3(vec3 x){
     vec3 r=mix(a,b,u);
     return vec4(r.x,r.y,(b.x-a.x)*6.*f*(1.-f),r.z);
 }
+// Short courses of worn stone with irregular joints and a sun-facing lip.
+// Work in metres and suppress mortar detail as it becomes subpixel.
+vec3 paving(vec3 base,vec2 x,float broken,float rough,float pixelSize){
+    vec2 span=vec2(.81,.47);
+    vec2 grid=(x+vec2(.09,-.055)*(broken-.5)+.018*rough)/span;
+    grid.x+=.5*mod(floor(grid.y),2.);
+    vec2 tile=fract(grid)-.5;
+    float tone=hash(floor(grid));
+    vec2 side=(.5-abs(tile))*span;
+    float edge=min(min(side.x,side.y),.65*(side.x+side.y)-.019);
+    float shade=smoothstep(.004,.025+pixelSize,edge);
+    float bevel=shade*(1.-smoothstep(.025,.059+pixelSize,edge));
+    float key=side.x<side.y?sun.x*sign(tile.x):sun.z*sign(tile.y);
+    vec3 joint=mix(base*.58,vec3(.118,.177,.048),meadow.y*broken);
+    vec3 stone=base*(.94+.21*tone+.37*key*bevel);
+    float cover=meadow.x*(1.-smoothstep(.018,.084,pixelSize));
+    return mix(base,mix(joint,stone,shade),cover);
+}
 // Terrain is tagged by the map painter. Work in metres so the soil crosses
 // mesh boundaries, and filter small marks out before they can shimmer.
 vec3 topsoil(vec3 base, inout vec3 normal, out vec3 glow){
@@ -110,11 +107,13 @@ vec3 topsoil(vec3 base, inout vec3 normal, out vec3 glow){
     float broad=grain(turn*x*.52);
     float broken=grain(x*1.67+vec2(1.62,-.81)*broad);
     vec3 clod=grainSlope(turn*x*5.6);
-    float grit=pixelSize>=.026?0.:(grain(x*34.)-.5)*(1.-smoothstep(.008,.026,pixelSize));
+    float gritFade=1.-smoothstep(.008,.026,pixelSize);
+    vec3 gritData=gritFade>0.?grainSlope(x*34.):vec3(0.);
+    float grit=(gritData.x-.5)*gritFade;
     float rough=clod.x-.5+grit*.69;
     float patchiness=.55*broad+.26*broken+.19*clod.x+.12*grit;
     // Each draw has one profile. The even tag wears the same surface down
-    // along the route. Reuse the same filtered samples for all six finishes.
+    // along the route. Reuse the same filtered samples for all finishes.
     bool path=(ground&1)==0;
     float wear=path?.58:1.;
     float dirt=1.;
@@ -123,6 +122,7 @@ vec3 topsoil(vec3 base, inout vec3 normal, out vec3 glow){
         vec3 earth=mix(vec3(.275,.131,.057),vec3(.52,.31,.128),clamp(.28+.37*broken+.47*rough,0.,1.));
         if(!path){
             vec3 green=base*mix(vec3(.52,.72,.59),vec3(1.06,1.12,.80),broken);
+            green*=vec3(1.+.33*meadow.z-.24*meadow.y,1.-.18*meadow.z,1.+.36*meadow.y);
             float rim=smoothstep(.44,.69,patchiness);
             green=mix(green,vec3(.46,.318,.093),rim*.64);
             dirt=smoothstep(.53,.63,patchiness);
@@ -134,8 +134,12 @@ vec3 topsoil(vec3 base, inout vec3 normal, out vec3 glow){
             base=mix(base,earth,worn);
             dirt=1.-edge*smoothstep(.36,.78,1.-patchiness);
             base=mix(vec3(.245,.329,.065),base,dirt);
+            if(paint && meadow.x>0. && pixelSize<.084){
+                base=mix(base,paving(base,x,broken,rough,pixelSize),1.-edge);
+            }
         }
         chip=mix(vec3(.57,.55,.115),vec3(.54,.362,.208),dirt);
+        chip=mix(chip,vec3(.79,.286,.037),meadow.z*broken);
     }else if(ground<=4){
         // Violet humus and blue-green mycelium. A frayed, luminous thread
         // follows the edge of each colony, with spores clustered around it.
@@ -147,7 +151,7 @@ vec3 topsoil(vec3 base, inout vec3 normal, out vec3 glow){
         vec3 hypha=mix(vec3(.24,.29,.76),vec3(.079,.74,.55),broad);
         float lace=thread*wear*(.35+.65*fine);
         base=mix(base,hypha,lace*.47);
-        glow=hypha*lace*.16;
+        glow=hypha*lace*(.11+.18*clod.x);
         dirt=smoothstep(.25,.73,broken);
         chip=mix(vec3(.64,.32,.72),vec3(.27,.89,.71),broad);
     }else if(ground<=6){
@@ -155,6 +159,7 @@ vec3 topsoil(vec3 base, inout vec3 normal, out vec3 glow){
         float ice=smoothstep(.44,.68,patchiness);
         base=mix(base,vec3(.32,.55,.72),ice*(path?.39:.67));
         base*=1.+.21*(broken-.5);
+        base+=vec3(.115,.174,.20)*ice*smoothstep(.59,.89,clod.x)*fine;
         chip=vec3(.85,.97,1.);
     }else if(ground<=8){
         // Broken basalt, with occasional cinders between patches of ash.
@@ -162,7 +167,7 @@ vec3 topsoil(vec3 base, inout vec3 normal, out vec3 glow){
         float heat=crack*smoothstep(.44,.78,broad)*wear;
         base*=mix(vec3(.45,.51,.66),vec3(1.39,1.15,1.04),patchiness);
         base=mix(base,vec3(.81,.19,.035),heat*.77);
-        glow=vec3(.21,.039,.006)*heat;
+        glow=vec3(.31,.057,.008)*heat*(.48+clod.x);
         chip=mix(vec3(.22,.17,.15),vec3(.79,.32,.079),smoothstep(.55,.8,broad));
     }else if(ground<=10){
         // Broken reflections in rain pools below the violet and cyan signs.
@@ -170,6 +175,8 @@ vec3 topsoil(vec3 base, inout vec3 normal, out vec3 glow){
         vec3 signColor=mix(vec3(.041,.22,.34),vec3(.27,.08,.36),broken);
         base*=.68+.51*broken;
         base=mix(base,signColor,wet*(.18+.42*clod.x)*wear);
+        float glancing=1.-clamp(abs(normalize(eye-p).y),0.,1.);
+        glow=signColor*wet*glancing*glancing*(.075+.29*clod.x);
         chip=vec3(.16,.21,.29);
     }else if(ground<=12){
         // Wind combs parallel ridges across the dry sand between outcrops.
@@ -198,7 +205,7 @@ vec3 topsoil(vec3 base, inout vec3 normal, out vec3 glow){
         vec2 size=mix(vec2(.026,.14),vec2(.116,.078),dirt)*(.36+.88*scale);
         vec2 local=offset/size;
         float d=max(length(local),dot(abs(local),vec2(.69,.84)));
-        float fade=(1.-smoothstep(.006,.027,pixelSize))*smoothstep(.53,.84,seed);
+        float fade=(1.-smoothstep(.006,.027,pixelSize))*smoothstep(.41,.74,seed);
         float aa=clamp(28.*pixelSize,.11,.85);
         float light=1.-smoothstep(1.-aa,1.+aa,d);
         float shade=1.-smoothstep(.75,1.7,length((offset-vec2(.014,.021))/size));
@@ -206,7 +213,7 @@ vec3 topsoil(vec3 base, inout vec3 normal, out vec3 glow){
         base=mix(base*(1.-.30*shade*fade),chip,.86*light*fade);
     }
     if(paint){
-        vec2 slope=clod.yz*turn;
+        vec2 slope=clod.yz*turn+.56*gritData.yz*gritFade;
         normal=normalize(normal-vec3(slope.x,0.,slope.y)*(.055+.05*dirt)*fine);
     }
     return base;
@@ -227,62 +234,83 @@ Finish pigment(vec3 base){
     if(amount<.002)return result;
     float wash=grain3(rest*6.5)-.5;
     float fine=1.-smoothstep(.0025,.0085,pixelSize);
-    vec4 speckData=fine>0.?grainSlope3(rest*37.):vec4(0.);
+    // Keep the fine pores smaller than fruit markings, including on the
+    // character picker where a single cheek can span several hundred pixels.
+    float frequency=surface==2 ? 94. : 37.;
+    vec4 speckData=fine>0.?grainSlope3(rest*frequency):vec4(0.);
     float speck=speckData.x-.5;
-    vec3 speckSlope=speckData.yzw*37.;
+    vec3 speckSlope=speckData.yzw*frequency;
     vec3 variation=vec3(0.);
     if(surface==1){ // leaf and stem
         float fibres=1.-smoothstep(.0018,.006,pixelSize);
         vec3 scale=vec3(88.,62.,11.);
         vec4 fibreData=fibres>0.?grainSlope3(rest*scale):vec4(0.);
         float fibre=fibreData.x-.5;
-        variation=vec3(.32,.18,-.08)*wash+fine*.075*speck+fibres*.105*fibre;
-        result.gradient=.0007*fine*speckSlope+.0012*fibres*fibreData.yzw*scale;
+        // Dark sap between the fibres and warmer ridges on the new growth.
+        float vein=smoothstep(.13,.43,fibre);
+        variation=vec3(.31,.16,-.09)*wash+fine*.08*speck
+            +fibres*(.26*fibre+vec3(.25,.15,-.055)*vein);
+        result.gradient=.00065*fine*speckSlope+.0017*fibres*fibreData.yzw*scale;
         result.uneven=.38*wash+.28*fibre*fibres;
     }else if(surface==2){ // fruit peel and plant weapons
-        float pores=smoothstep(.10,.38,speck);
-        variation=vec3(.115,.20,.16)*wash+fine*(.11*speck-.17*pores);
-        float edgePoint=clamp((speck-.10)/.28,0.,1.);
-        float poreSlope=6.*edgePoint*(1.-edgePoint)/.28;
-        result.gradient=fine*(.0009-.0011*poreSlope)*speckSlope;
-        result.uneven=.38*wash+.45*pores*fine;
+        float pores=smoothstep(.27,.41,speck);
+        float ridge=smoothstep(.16,.31,speck)-pores;
+        variation=vec3(.094,.15,.13)*wash+fine*(.075*speck+.067*ridge-.19*pores);
+        result.gradient=fine*(.00024-.00124*ridge)*speckSlope;
+        result.uneven=.20*wash+.53*pores*fine;
     }else if(surface==3){ // skin
-        variation=vec3(.25,.14,.19)*wash+fine*vec3(.10,.13,.12)*speck;
-        result.gradient=.00085*fine*speckSlope;
+        variation=vec3(.30,.17,.22)*wash+fine*vec3(.125,.165,.14)*speck;
+        result.gradient=.0011*fine*speckSlope;
         result.uneven=.40*wash+.18*speck*fine;
     }else if(surface==4){ // woven clothing
-        float weaveFade=1.-smoothstep(.0016,.0042,pixelSize);
-        vec2 thread=vec2(rest.x+rest.z,rest.y-rest.z)*246.;
+        float weaveFade=1.-smoothstep(.0015,.0052,pixelSize);
+        vec2 thread=vec2(rest.x+rest.z,rest.y-rest.z)*365.;
         vec2 weave=sin(thread);
         float yarn=weave.x*weave.y;
-        variation=vec3(.155*wash+.115*fine*speck+.045*weaveFade*yarn);
-        vec2 yarnSlope=cos(thread)*weave.yx*246.;
+        variation=vec3(.16*wash+.12*fine*speck+.17*weaveFade*yarn);
+        vec2 yarnSlope=cos(thread)*weave.yx*365.;
         vec3 yarnGradient=vec3(yarnSlope.x,yarnSlope.y,yarnSlope.x-yarnSlope.y);
-        result.gradient=.0010*fine*speckSlope+.00025*weaveFade*yarnGradient;
+        result.gradient=.0010*fine*speckSlope+.00027*weaveFade*yarnGradient;
         result.uneven=.25*wash;
     }else if(surface==5){ // directional brushed metal
         float brushFade=1.-smoothstep(.0016,.0055,pixelSize);
-        vec3 scale=vec3(24.,103.,10.);
+        vec3 scale=vec3(42.,170.,12.);
         vec4 brushData=brushFade>0.?grainSlope3(rest*scale):vec4(0.);
         float brush=brushData.x-.5;
-        variation=vec3(.065*wash+.075*fine*speck+.095*brushFade*brush);
-        result.gradient=.00030*fine*speckSlope+.00062*brushFade*brushData.yzw*scale;
+        variation=vec3(.058*wash+.053*fine*speck+.22*brushFade*brush);
+        result.gradient=.00020*fine*speckSlope+.00027*brushFade*brushData.yzw*scale;
         result.uneven=.23*wash+.25*brushFade*brush;
-    }else{ // leather and wood
-        variation=vec3(.19*wash+.145*fine*speck);
+    }else{ // 7 for wood and rubber, 8 for leather even on brown gloves
+        variation=vec3(.23*wash+.20*fine*speck);
         result.gradient=.0011*fine*speckSlope;
         result.uneven=.36*wash+.16*fine*speck;
+        if(surface==7 && hand && base.r>base.b*1.6 && fine>0.){
+            // Long walnut growth rings on the stock. Warp the grain in
+            // object space so it follows the gun as it cycles and recoils.
+            vec3 scale=vec3(18.,21.,4.);
+            vec4 wood=grainSlope3(rest*scale);
+            vec3 axis=vec3(166.,345.,9.);
+            float phase=dot(rest,axis)+6.3*wood.x+2.1*wash;
+            float ring=sin(phase);
+            float line=smoothstep(.58,.98,ring);
+            float band=.10*ring-.32*line+.44*(wood.x-.5);
+            variation+=fine*vec3(.76,1.,1.12)*band;
+            result.gradient+=.00012*fine*cos(phase)*(axis+6.3*wood.yzw*scale);
+            result.uneven-=.42*fine*band;
+        }
     }
-    // Close-up detail in part space, anchored to the leaf as the hand
-    // moves. Filter it independently of the coarser third-person pattern.
-    if(hand && pixelSize<.0045 && (surface==1 || surface==2)){
-        float detail=1.-smoothstep(.0014,.0045,pixelSize);
-        vec3 scale=surface==1 ? vec3(204.,168.,36.) : vec3(148.);
+    // Filter the close-up layer separately. Its axes belong to the moving
+    // part, so the finish follows the grip, leaf or cuff during recoil.
+    if((hand || studio) && pixelSize<.0045){
+        float detail=1.-smoothstep(.0010,.0045,pixelSize);
+        vec3 scale=vec3(165.);
+        if(surface==1)scale=vec3(204.,168.,36.);
+        if(surface==5)scale=vec3(78.,253.,23.);
         vec4 small=grainSlope3(rest*scale+vec3(3.4,1.6,8.));
         float relief=small.x-.5;
-        float fleck=surface==1 ? .05*relief : -.12*smoothstep(.19,.42,relief);
-        variation+=detail*(.098*relief+fleck);
-        result.gradient+=detail*.00034*small.yzw*scale;
+        float fleck=surface==2 ? smoothstep(.26,.41,relief) : 0.;
+        variation+=detail*(.12*relief-.19*fleck);
+        result.gradient+=detail*(surface==5?.00011:.00027-.0011*fleck)*small.yzw*scale;
         result.uneven+=detail*.20*relief;
     }
     result.base=base*(1.+amount*variation);
@@ -357,12 +385,28 @@ void main(){
     vec3 groundGlow=vec3(0.);
     if(ground!=0)base=topsoil(base,normal,groundGlow);
     float uneven=0.;
-    bool material=actor && surface>0 && surface<=7;
+    bool material=actor && surface>0 && surface<=8;
     if(material && (studio || paint)){
         Finish finish=pigment(base);
         base=finish.base;
         uneven=finish.uneven;
         if(surface!=6)normal=reliefNormal(geometric,finish.gradient);
+    }
+    if(paint && !studio && !actor && ground==0){
+        // Project the paint grain onto each wall or prop in world space.
+        // Use its analytic slope for relief without extra texture samples.
+        float footprint=max(length(dFdx(p)),length(dFdy(p)));
+        float fine=1.-smoothstep(.013,.045,footprint);
+        // Stretch pigment down walls, where rain darkens the lower trim.
+        float wall=1.-abs(geometric.y);
+        vec3 scale=vec3(1.,1.-wall*.59,1.);
+        vec4 grainDetail=fine>0.?grainSlope3(p*scale*21.):vec4(0.);
+        float streak=grain3(p*scale*3.6);
+        float foot=wall*(1.-smoothstep(.015,.52,p.y+.17*(streak-.5)));
+        base*=1.+.2*(streak-.5)+.145*fine*(grainDetail.x-.5)-foot*(.29-.18*streak);
+        grainDetail.yzw*=scale;
+        vec3 slope=grainDetail.yzw-geometric*dot(geometric,grainDetail.yzw);
+        normal=normalize(normal-.073*fine*slope);
     }
     float nl=dot(normal,sun);
     float k=lightAt(max(0.,dot(geometric,sun)));
@@ -373,16 +417,11 @@ void main(){
     float rimGain=1.,air=0.;
     if(studio){
         float rim=clamp(dot(normal,normalize(vec3(.27,.62,-.63))),0.,1.);
-        vec3 fill=vec3(.26,.36,.42)*max(0.,dot(normal,normalize(vec3(.93,.32,.47))));
-        c=base*(vec3(.215,.247,.29)+env*.15+wrap*keyLight*.375+fill);
-        c+=base*vec3(1.,.78,.36)*rim*.84;
-        c+=vec3(1.,.86,.53)*pow(rim,4.)*.10;
+        vec3 fill=vec3(.18,.29,.39)*max(0.,dot(normal,normalize(vec3(.93,.32,.47))));
+        c=base*(vec3(.124,.15,.205)+env*.11+wrap*keyLight*.425+fill);
+        c+=base*vec3(1.,.74,.35)*rim*rim*1.08;
+        c+=vec3(1.,.88,.62)*pow(rim,6.)*.13;
     } else {
-        if(paint && !actor && ground==0){
-            float footprint=max(length(dFdx(p)),length(dFdy(p)));
-            float fine=1.-smoothstep(.013,.045,footprint);
-            base*=1.+.134*(grain3(p*2.25)-.5)+(fine>0.?.051*fine*(grain3(p*25.)-.5):0.);
-        }
         vec3 q=(p+geometric*(actor?.055:.22)).xzy/ambientExtent+vec3(.5,.5,0.);
         vec2 vis=visibility(q);
         float sky=clamp(vis.r*1.24,0.,1.);
@@ -416,7 +455,7 @@ void main(){
             float lamp=clamp(dot(local,vec3(.24,.68,.08)),0.,1.);
             rimGain=clamp(.28+.42*sky+.3*k+.45*lamp,.28,1.);
             float face=max(0.,dot(normal,normalize(v+vec3(-.55,.82,0.))));
-            c+=base*(.062+(.105+.15*face)*rimGain);
+            c+=base*(.043+(.077+.17*face)*rimGain);
         }
         // A short clear zone around the player keeps near combat crisp.
         float depth=max(0.,length(p-eye)-fogRange.x)/fogRange.y;
@@ -427,43 +466,67 @@ void main(){
     if(actor){
         float nv=clamp(dot(normal,v),0.,1.);
         vec3 h=normalize(v+sun);
+        float normalFootprint=max(length(dFdx(geometric)),length(dFdy(geometric)));
         float gloss=33.,strength=.21,edge=1.,broad=0.;
         vec3 specTint=vec3(1.,.95,.84);
         vec3 rimTint=mix(vec3(.045,.073,.09),vec3(.29,.265,.16),max(0.,normal.y));
         if(surface==1){
             // Low satin reflection and a restrained warm transmission lobe.
-            c+=base*vec3(.29,.23,.10)*max(0.,-nl)*rimGain;
-            gloss=31.; strength=.10; edge=.60; broad=.020;
+            c+=base*vec3(.54,.40,.09)*max(0.,-nl)*rimGain;
+            gloss=57.; strength=.16; edge=.64; broad=.012;
             rimTint=mix(rimTint,base*.24,.52);
         }else if(surface==2){
             // A waxy peel catches a small highlight, with rougher pore edges.
-            gloss=53.; strength=.16; edge=.62; broad=.025;
+            gloss=97.; strength=.32; edge=.57; broad=.009;
             rimTint=mix(rimTint,base*.24,.43);
         }else if(surface==3){
-            gloss=19.; strength=.052; edge=.45; broad=.013;
+            gloss=24.; strength=.031; edge=.45; broad=.008;
             rimTint=mix(rimTint,base*.24,.67);
         }else if(surface==4){
             // Fibres brighten at grazing angles without a shiny plastic rim.
-            gloss=8.; strength=.014; edge=.35;
-            rimTint=mix(rimTint,base*.37,.79);
+            gloss=8.; strength=.006; edge=.64;
+            rimTint=mix(rimTint,base*.51,.60);
         }else if(surface==5){
             // Reflect the authored sky/ground colors. Keep the metal's metal
             // tint and suppress the artificial white rim on its dark areas.
             vec3 r=reflect(-v,normal);
-            float skyView=smoothstep(-.20,.44,r.y);
+            float blur=min(.36,normalFootprint*1.6);
+            float skyView=smoothstep(-.035-blur,.105+blur,r.y);
             vec3 reflected=mix(soil,hemi,skyView);
             float luminosity=dot(reflected,vec3(.24,.67,.09));
             vec3 reflectedTint=clamp(reflected/max(.10,luminosity),vec3(.52),vec3(1.42));
-            vec3 metallicColor=mix(vec3(.43),clamp(base*1.45,vec3(.035),vec3(1.)),.65);
+            vec3 metallicColor=mix(vec3(.15),clamp(base*1.85,vec3(.02),vec3(1.)),.85);
             float reflectedLevel=.38+.62*clamp(luminosity,0.,1.);
-            c=c*.93+reflectedTint*metallicColor*(.065+.095*skyView)*rimGain*reflectedLevel;
-            gloss=78.; strength=.61; edge=.86; broad=.027;
-            specTint=mix(specTint,clamp(base*1.9+.12,vec3(.22),vec3(1.)),.43);
+            // A dark horizon separates ground bounce from the sky. The
+            // narrow sunward strip rolls across a turned tube or a bevel.
+            float horizon=1.-smoothstep(.01,.24+blur,abs(r.y+.08));
+            float strip=1.-smoothstep(.018,.126+blur,abs(r.y+.16*dot(r.xz,sun.xz)-.58));
+            float groundBand=1.-smoothstep(.0,.22+blur,abs(r.y+.58));
+            float reflection=.026+.23*skyView+.62*strip/(1.+8.*blur)+.14*groundBand;
+            c=c*(.44+.26*skyView-.22*horizon)
+              +reflectedTint*metallicColor*reflection*rimGain*reflectedLevel;
+            gloss=126.; strength=.91; edge=.75; broad=.011;
+            specTint=mix(specTint,clamp(base*2.1+.10,vec3(.18),vec3(1.)),.59);
             rimTint=mix(rimTint,reflectedTint*metallicColor*.24,.63);
         }else if(surface==6){
             gloss=94.; strength=.55; edge=.34;
-        }else if(surface==7){
-            gloss=23.; strength=.055; edge=.41; broad=.012;
+            if(hand){
+                gloss=115.; strength=.72; edge=.39;
+                vec3 r=reflect(-v,normal);
+                // Coated glass has a cool upper reflection and a much
+                // darker transmitted image behind the engraved reticle.
+                float glass=r.y+.24*r.x;
+                float sky=smoothstep(-.18,.065,glass);
+                float gleam=1.-smoothstep(.009,.10+normalFootprint,abs(glass-.26));
+                float crescent=smoothstep(.25,.64,1.-nv);
+                c=c*(.18+.38*sky)+rimGain*(vec3(.025,.11,.23)*sky
+                    +vec3(.19,.33,.39)*gleam+vec3(.05,.44,.40)*crescent);
+            }
+        }else if(surface==7 || surface==8){
+            gloss=27.; strength=.028; edge=.35; broad=.009;
+            if(surface==7 && hand && base.r>base.b*1.6){
+                gloss=59.; strength=.12; broad=.014;
+            }
             rimTint=mix(rimTint,base*.27,.62);
         }
         float nh=max(0.,dot(h,normal));
@@ -471,7 +534,6 @@ void main(){
         if(material){
             // Broaden unresolved highlights using only derivatives of the
             // original normal (never higher-order derivatives of the relief).
-            float normalFootprint=max(length(dFdx(geometric)),length(dFdy(geometric)));
             float smoothing=1.+gloss*.55*normalFootprint*normalFootprint;
             float exponent=max(4.,gloss*(1.-.32*uneven)/smoothing);
             float maxKey=max(keyLight.r,max(keyLight.g,keyLight.b));

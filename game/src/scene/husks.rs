@@ -36,8 +36,8 @@ fn framing(tip: Vec3, aspect: f32, state: &State, lower: f32) -> (Mat4, Mat4) {
 }
 
 impl Scene {
-    pub(super) fn husks(&self, pose: &Pose, state: &State, lower: f32) {
-        let actor = &self.cast["milho"];
+    pub(super) fn husks(&self, skin: Skin, pose: &Pose, state: &State, lower: f32) {
+        let actor = &self.cast["milho"][&skin];
         self.solid.v3("tint", Vec3::new(0.96, 1.02, 0.85));
         self.solid.v3("flash", Vec3::ZERO);
         self.solid.int("surface", 1);

@@ -5,10 +5,9 @@ use broto_sim::Config;
 use std::time::Instant;
 
 impl Scene {
-    pub fn benchmark(&mut self) {
-        let path = "/tmp/broto-bravo-verificacao";
+    pub fn benchmark(&mut self, w: i32, h: i32, path: &std::path::Path) {
         std::fs::create_dir_all(path).unwrap();
-        self.resize(1280, 720, 1, 0., false);
+        self.resize(w, h, 1, 0., false);
         let mut game = Game::new(
             Config {
                 mode: "equipes".into(),
@@ -79,7 +78,7 @@ impl Scene {
                 "{tag} p50 CPU={} us p50 total={} us p95 total={} us",
                 cpu[50], total[50], total[95]
             );
-            crate::capture::save(&self.g, 1280, 720, format!("{path}/bench-{tag}.png")).unwrap();
+            crate::capture::save(&self.g, w, h, path.join(format!("bench-{tag}.png"))).unwrap();
         }
     }
 }

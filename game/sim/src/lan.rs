@@ -62,6 +62,7 @@ impl Config {
             && (self.side == "plant" || (self.side == "zombie" && self.mode != "defesa"))
             && d.plants.iter().any(|h| h.id == self.plant)
             && d.fighters.iter().any(|h| h.id == self.fighter)
+            && self.skin == self.skin.for_hero(self.hero_id())
     }
 
     pub fn same_room(&self, other: &Config) -> bool {
@@ -118,6 +119,12 @@ impl Game {
     }
     pub(super) fn is_partner(&self, t: Target) -> bool {
         self.partner_index(t).is_some()
+    }
+    // The visible combat proxy uses a different height from the player's
+    // camera. Returning projectiles must keep the same socket after a swap.
+    pub(super) fn partner_eye(&self, target: Target) -> Option<Vec3> {
+        let p = self.guests[self.partner_index(target)?].as_ref()?;
+        Some(Self::player_eye(&p.player, &p.hero.id))
     }
     pub(super) fn local_caster(&self) -> u64 {
         self.active_guest.map_or(0, |i| self.guest_ids[i].unwrap())
@@ -302,6 +309,9 @@ impl Enemy {
         self.shield_time = p.shield_time;
         self.marked = p.marked;
         self.slow = p.slow;
+        self.aid_flash_until = p.aid_flash_until;
+        self.frost = p.frost;
+        self.pollen_hits = p.pollen_hits;
         self.frozen = 0.;
         if p.hp <= 0. {
             self.dot = 0.;
@@ -331,6 +341,8 @@ impl Enemy {
         self.ability = p.power_cd;
         self.special = p.skill;
         self.last_aim = self.center() + direction(p.yaw, p.pitch) * 16.;
+        let scope = (p.aim.clamp(0., 1.) * 255.).round() as u8;
+        self.scope = (self.kind == "mergulhador" && p.hp > 0. && scope > 0).then_some(scope);
         self.melee_side = p.primary_side(melee(&self.kind).is_some());
         self.wind = if p.swing.active() {
             self.d.windup = p.swing.impact;
@@ -372,6 +384,8 @@ impl Player {
         // Human characters retain control when chilled, on either PC.
         self.marked = z.marked;
         self.slow = z.slow.max(z.frozen);
+        self.frost = z.frost;
+        self.pollen_hits = z.pollen_hits;
         self.conditions = z.conditions;
         self.gauge = z.gauge;
         self.conditions.burn_until = if z.burn > 0. { now + z.burn } else { 0. };

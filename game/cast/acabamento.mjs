@@ -9,7 +9,21 @@ export function finishPlants(code, patch) {
   change('new THREE.CylinderGeometry(endRadius,r,1,16)', 'new THREE.CylinderGeometry(endRadius,r,1,20)');
   change('new THREE.TorusGeometry(1, .12, 8, 24)', 'new THREE.TorusGeometry(1, .12, 10, 32)');
   change('const segments=26, sides=18;', 'const segments=30, sides=20;');
-  change('const positions=[],uv=[],indices=[],sides=24;', 'const positions=[],uv=[],indices=[],sides=32;');
+  // A leaf sheath narrows into the stem at both sockets. Form the pale
+  // lip and darker scar in the same rings, preserving the first and last.
+  change('const a=l/sides*2*PI, rr=r*(1+rib*Math.cos(a*5));',
+    `const a=l/sides*2*PI;
+      const flare=stalk?stemSheath(a,t):0;
+      const rr=r*(1+rib*Math.cos(a*5)+.047*flare);`);
+  change('function growth(m,points,radii,c,material=',`function stemSheath(a,t){
+  const joint=.19+.057*Math.cos(2*a+.74)+.03*Math.sin(3*a);
+  return Math.exp(-(((t-joint)/.032)**2))*Math.sin(PI*t);
+}
+function growth(m,points,radii,c,material=`);
+  change('const frames=line.computeFrenetFrames(segments,false);',`const frames=line.computeFrenetFrames(segments,false);
+  const tint=color(c),green=tint.g>tint.r*.88&&tint.g>tint.b*.90;
+  const stalk=m.plantId&&green&&material==='skin'&&rib>=.035&&Math.max(...radii)>.05;`);
+  change('const positions=[],uv=[],indices=[],sides=24;', 'const positions=[],uv=[],indices=[],sides=pigment?48:32;');
   change('const sides=24,rings=5,positions=[],uv=[],indices=[];', 'const sides=32,rings=6,positions=[],uv=[],indices=[];');
 
   // Every primitive supplies a material number before batching. Existing
@@ -61,7 +75,7 @@ function leaf(m,a,b,width,c,curve=.15,thickness=.17,normal=[0,0,1],material='ski
   const shade=base.clone().lerp(color(green?'#244c40':'#674159'),.52);
   // A face-bearing leaf has its own split midrib. Leave the blade last
   // in the skin batch so the eyes and mouth are fitted to the blade itself.
-  const vascular=!smoothFace&&(vein||green&&large);
+  const vascular=vein||green&&large;
   // The veins share edges with the blade itself, including at the tips.
   // Sample more densely around the centre on the front of the leaf.
   const face=vascular&&!near?[1,.866,.66,.44,.28,.072,0,-.072,-.28,-.44,-.66,-.866,-1]:null;
@@ -87,9 +101,11 @@ function leaf(m,a,b,width,c,curve=.15,thickness=.17,normal=[0,0,1],material='ski
       const column=face?.[j]??Math.cos(u),up=face?(j<face.length?1:-1):Math.sin(u)>0?1:-1;
       const lateral=near?column*Math.abs(column)**.72:column;
       const v=Math.abs(lateral),fan=Math.sin(PI*t);
-      const midrib=face&&up>0&&v<.001?fan**.44:0;
+      // Menta's midrib tapers away under the moving eyes and mouth.
+      const opening=smoothFace?THREE.MathUtils.smoothstep(Math.abs(t-.452),.15,.235):1;
+      const midrib=face&&up>0&&v<.001?opening*fan**.44:0;
       const branches=face&&large&&up>0?
-        Math.pow(.5+.5*Math.cos(PI*9.5*(t-.18*v-.24)),6)*fan*v*(1-v):0;
+        Math.pow(.5+.5*Math.cos(PI*9.5*(t-.18*v-.24)),6)*fan*v*(1-v)*opening:0;
       const band=stripe&&up>0?THREE.MathUtils.smoothstep(.65-t,0,.09)*(1-THREE.MathUtils.smoothstep(v,.075,.33)):0;
       const point=surface(t,lateral,up).addScaledVector(z,width*(.023*midrib+.024*branches+.037*band*fan));
       positions.push(...point.toArray());uv.push(j/sides,t);
@@ -103,7 +119,16 @@ function leaf(m,a,b,width,c,curve=.15,thickness=.17,normal=[0,0,1],material='ski
       const tint=base.clone().lerp(light,top+.22*t+edge*.23+mid*.14+side+pigment)
         .lerp(shade,(up<0?.36:.065)+.26*(1-t)**2);
       if(band)tint.lerp(stripe,band*.93);
-      if(face)tint.lerp(ink,.63*midrib+1.43*branches);
+      if(face){
+        // The lower arc has just five interior columns. Keep the rib visible
+        // from behind while fading each secondary vein into the thin edge.
+        const underside=up<0&&large;
+        const spine=underside&&v<.001?fan**.44:midrib;
+        const fork=underside?(.5+.5*Math.cos(PI*9.5*(t-.18*v-.24)))**4*fan*v*(1-v):branches;
+        const socket=(1-t)**5;
+        tint.lerp(shade,.36*socket+.29*fan*Math.exp(-(((v-.27)/.15)**2)))
+          .lerp(ink,(underside?.39:.69)*spine+(underside?1.26:1.92)*fork+.13*edge*fan);
+      }
       if(near){
         const midrib=Math.exp(-((v/.053)**2))*fan**.42;
         const branches=Math.pow(.5+.5*Math.cos(PI*12*(t-.17*v)),9)*fan*v*(1-v);
@@ -144,7 +169,6 @@ function leaf(m,a,b,width,c,curve=.15,thickness=.17,normal=[0,0,1],material='ski
   // tube. Roots, stalks and pedicels share a tapered matte shoulder.
   change("  g.setIndex(indices);g.computeVertexNormals();\n  m.add(g,c,V(0,0,0),V(1,1,1),quat(),material);g.dispose();\n}\nfunction stem", `
   g.setIndex(indices);g.computeVertexNormals();
-  const tint=color(c),green=tint.g>tint.r*.88&&tint.g>tint.b*.90;
   if(green||material==='matte'||material==='skin'&&rib>=.05){
     const rgb=[],light=tint.clone().lerp(color(green?'#b7cf79':material==='matte'?'#bc946a':'#ffe2a1'),green?.34:.22);
     const dark=tint.clone().lerp(color(green?'#214f36':material==='matte'?'#4a382e':'#783b43'),.24);
@@ -155,6 +179,12 @@ function leaf(m,a,b,width,c,curve=.15,thickness=.17,normal=[0,0,1],material='ski
       const pigment=light.clone().lerp(tint,.57+.20*Math.cos(a+t*.8))
         .lerp(dark,.21*(1-t)+(green?.13:.26)*(1-fibre));
       pigment.lerp(light,(green?.18:.32)*fibre+.11*grain);
+      if(stalk){
+        const sheath=stemSheath(a,t);
+        const groove=.5-.5*Math.cos(5*a);
+        pigment.lerp(dark,.52*stemSheath(a,t+.049)+.36*groove**3+.38*(1-t)**6)
+          .lerp(light,.76*sheath+.27*fibre*(1-t));
+      }
       rgb.push(...pigment.toArray());
     }
     g.setAttribute('color',new THREE.Float32BufferAttribute(rgb,3));
@@ -176,7 +206,7 @@ function stem`);
   // Fit each plant to its own barrel. The stem rides the same joint as
   // the fruit, while the two free leaves flex from their actual roots.
   change("p=palettes[name],root=new THREE.Group();","p={...palettes[name],species:name},root=new THREE.Group();");
-  code = `import {pineappleRind,pineappleCrown} from '${new URL('./abacaxi.mjs',import.meta.url).href}';\n` + code;
+  code = `import {pineappleRind,pineappleCrown,pineappleScutes} from '${new URL('./abacaxi.mjs',import.meta.url).href}';\n` + code;
   code = `import {plantGrip} from '${new URL('./calice.mjs',import.meta.url).href}';\n` + code;
   const gripStart=code.indexOf('function fpsStem(');
   const gripEnd=code.indexOf('function seedFlower(',gripStart);
@@ -310,16 +340,25 @@ function facePath`, `  if(rows[0][0]<rows.at(-1)[0])for(let i=0;i<indices.length
   geometry.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));
   geometry.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));
   geometry.setIndex(indices);geometry.computeVertexNormals();
-  if(rows.some(row=>row.length>5)){
-    const colors=[];
+  if(pigment||rows.some(row=>row.length>5)){
+    const colors=[],base=color(c);
+    const leaf=base.g>base.r*.88&&base.g>base.b*.9;
     for(const [i,row] of rows.entries())for(let j=0;j<sides;j++){
-      const a=j/sides*2*PI,paint=color(row[5]??c).multiplyScalar(1+.10*Math.cos(a*5+i*.52));
+      const a=j/sides*2*PI,t=i/(rows.length-1);
+      const paint=pigment?pigment(a,t):color(row[5]??c).multiplyScalar(1+.10*Math.cos(a*5+i*.52));
+      if(leaf){
+        // Raised midrib and paired veins on the reverse of the trap crown.
+        const back=Math.max(0,-Math.cos(a)),dist=Math.abs(Math.sin(a));
+        const midrib=back**50;
+        const vein=(.5+.5*Math.cos(PI*10*(t-.22*dist)))**4*back*dist*Math.sin(PI*t);
+        paint.lerp(color('#d5ea79'),.41*midrib+.48*vein)
+          .lerp(color('#25735b'),.28*(1-back)*dist);
+      }
       colors.push(...paint.toArray());
     }
-    colors.push(...color(rows[0][5]??c).toArray(),...color(rows.at(-1)[5]??c).toArray());
+    colors.push(...colors.slice(0,3),...colors.slice(-3));
     geometry.setAttribute('color',new THREE.Float32BufferAttribute(colors,3));
-    const base=color(c);
-    geometry.userData.surface=base.g>base.r*.88&&base.g>base.b*.9?1:7;
+    geometry.userData.surface=pigment?2:leaf?1:7;
     c='#ffffff';
   }
   m.add(geometry,c,V(0,0,0),V(1,1,1),quat(),'skin');geometry.dispose();
@@ -346,13 +385,6 @@ export function finishZombies(code, patch) {
   if(finish) detailProfile(p,geometry,rows,sides,finish);`);
   change('uniformProfile(p,stripes,20);', "uniformProfile(p,stripes,20,['torso',beltY]);");
   change('uniformProfile(p,rows,18);', "uniformProfile(p,rows,18,['torso',beltY]);");
-  change('uniformProfile(p,sleeveRows);', "uniformProfile(p,sleeveRows,18,['sleeve',side]);");
-  change(`      [-.490,x,.087,.030,.030,0x5c4135],
-    ]);`, `      [-.490,x,.087,.030,.030,0x5c4135],
-    ],18,['cuff',-.386]);`);
-  change(`    [end+.045,wristX,.085,r*.68,r*.71,wristColor],
-  ]);`, `    [end+.045,wristX,.085,r*.68,r*.71,wristColor],
-  ],18,cuff?['cuff',cuffY]:null);`);
   change(`    [knee-.095,side*.014,.015,r*.12,r*.13,bare?d.skin:pants],
   ]);`, `    [knee-.095,side*.014,.015,r*.12,r*.13,bare?d.skin:pants],
   ],18,['trouser',side]);`);
@@ -435,7 +467,8 @@ export function finishZombies(code, patch) {
 function detailProfile(p,geometry,rows,sides,finish){
   const pos=geometry.attributes.position,norm=geometry.attributes.normal,paint=geometry.attributes.color;
   const positions=[],normals=[],uv=[],colors=[],indices=[];
-  const [kind,param]=finish;
+  const [kind,param,hem]=finish;
+  const sleeve=kind==='sleeve'||kind==='cuff';
   function atRow(y){
     if(y>=rows[0][0])return 0;
     for(let i=1;i<rows.length;i++)if(y>=rows[i][0])return i-1+(rows[i-1][0]-y)/(rows[i-1][0]-rows[i][0]);
@@ -480,10 +513,12 @@ function detailProfile(p,geometry,rows,sides,finish){
     }
   }
   function horizontal(y,a0,a1,count){
-    strip(y,y,a0,a1,.007,0,Math.max(8,Math.ceil(Math.abs(a1-a0)*5)));
+    // Match the cuff facets so the thread never cuts across a corner.
+    const steps=sleeve?sides:Math.max(8,Math.ceil(Math.abs(a1-a0)*5));
+    strip(y,y,a0,a1,sleeve?.005:.007,0,steps,false,sleeve?.0018:.0027);
     for(let i=0;i<count;i++){
       const a=THREE.MathUtils.lerp(a0,a1,(i+.5)/count);
-      strip(y-.001,y+.001,a-.038,a+.038,.0035,0,1,true,.0050);
+      strip(y-.001,y+.001,a-.038,a+.038,.0035,0,1,true,sleeve?.0034:.0050);
     }
   }
   if(kind==='torso'){
@@ -492,9 +527,9 @@ function detailProfile(p,geometry,rows,sides,finish){
     horizontal(param-.032,-Math.PI,Math.PI,22);
   }else if(kind==='sleeve'){
     vertical(.047,-.169,param*1.10,4);
-    horizontal(-.187,-Math.PI,Math.PI,12);
+    if(hem)horizontal(-.185,-Math.PI,Math.PI,12);
   }else if(kind==='cuff'){
-    horizontal(param-.014,-Math.PI,Math.PI,12);
+    horizontal(param,-Math.PI,Math.PI,12);
   }else if(kind==='trouser'){
     vertical(rows[1][0],rows[rows.length-4][0],param*1.12,5);
     strip(rows[4][0],rows[4][0],-.86,.86,.006,0,10);
@@ -526,6 +561,6 @@ export function desktopPalette(id){ return roster[id]; }
 
 export function finishUndeadWeapons(code,patch) {
   code=patch(code,'new THREE.SphereGeometry(1,16,10)','new THREE.SphereGeometry(1,Math.max(sx,sy,sz)>.07?20:14,Math.max(sx,sy,sz)>.07?12:9)');
-  code=patch(code,'profile.map(([r,d])=>new THREE.Vector2(r,d)),24','profile.map(([r,d])=>new THREE.Vector2(r,d)),32');
+  code=patch(code,"profile,kind='metal',segments=24","profile,kind='metal',segments=32");
   return code+`\nexport function desktopPalette(id){ return appearance[id]; }\n`;
 }

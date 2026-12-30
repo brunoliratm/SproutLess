@@ -264,6 +264,35 @@ async function check([mode,map,actor,reason],origin) {
       assert(files.has('stage-sala-gz.js'), 'Sala 3D não carregada');
       if(mode==='defesa')await shot('setup');
       assert(![...files].some(f=>f.startsWith('modo-')), 'Vídeos antes de abrir os modos');
+      if(extended && actor==='mergulhador'){
+        // Switch back to the original and re-equip the skin at native QHD.
+        // The saved skin must survive the return to a smaller window.
+        await page.setViewportSize({width:2560,height:1440});
+        await frames(5);
+        const size=await page.locator('#game').evaluate(c=>[c.width,c.height]);
+        assert.deepEqual(size,[2560,1440]);
+        const click=async(x,y)=>{await page.mouse.click(x*2,y*2);await frames();};
+        const saved=expected=>page.waitForFunction(({key,expected})=>{
+          const p=JSON.parse(localStorage.getItem(key));
+          return (p?.skins?.mergulhador??'original')===expected &&
+                 (p?.config?.skin??'original')===expected;
+        },{key:storage,expected});
+        await click(155,405);
+        await click(1170,46); // Skins
+        await click(1090,323);
+        await saved('abissal');
+        await shot('abissal');
+        await click(1090,171);
+        await saved('original');
+        await click(1090,475);
+        await saved('cosmonauta');
+        await shot('cosmonauta');
+        await click(1115,660);
+        await page.setViewportSize({width:1152,height:720});
+        await frames(4);
+        assert.deepEqual(await page.locator('#game').evaluate(c=>[c.width,c.height]),[1152,720]);
+        await saved('cosmonauta');
+      }
       if(mode==='defesa' && !reason) {
         const click=async(x,y)=>{await page.mouse.click(x*0.9,36+y*0.9);await frames();};
         const video=page.locator('#mode-video');

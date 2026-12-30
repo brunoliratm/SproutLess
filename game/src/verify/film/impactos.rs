@@ -78,7 +78,7 @@ pub(super) fn run(a: &mut App, gl: &Device, path: &Path) -> io::Result<()> {
         let events = std::mem::take(&mut game.events);
         let beam = events
             .iter()
-            .find(|e| e.kind == "beam" && e.style == "spark")
+            .find(|e| e.kind == "beam" && e.style == "lavender_aid")
             .unwrap();
         assert!(beam.gun, "The secondary heal must originate at the muzzle");
         let mut base = Vec::new();

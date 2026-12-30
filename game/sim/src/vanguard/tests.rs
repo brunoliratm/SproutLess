@@ -144,6 +144,30 @@ fn riff_recovery_does_not_cancel_an_independent_friendly_speed_grant() {
 }
 
 #[test]
+fn zito_holds_the_hive_on_an_empty_lane_and_covers_the_cart_under_fire() {
+    use crate::aid::tests::{add_bot, team_arena};
+    let mut g = team_arena();
+    g.mode = "escolta".into();
+    g.mission.cart.pos = Vec3::ZERO;
+    let zito = add_bot(&mut g, "apicultor", false, Vec3::new(0., 0., -6.));
+    let guard = add_bot(&mut g, "ferreiro", false, Vec3::new(0., 0., -1.9));
+    assert!(g.on_objective(guard));
+    assert!(!g.bot_hive(zito));
+    assert!(g.vanguard.hives.is_empty());
+
+    g.bot_mut(guard).damage_at = g.time - 0.2;
+    assert!(g.bot_hive(zito));
+    assert_eq!(g.vanguard.hives[0].recipient, g.actor_id(guard));
+
+    g.vanguard.hives.clear();
+    g.bot_mut(guard).damage_at = 0.;
+    add_bot(&mut g, "abacaxi", true, Vec3::new(2., 0., 3.));
+    g.bot_mut(zito).angle = 0.;
+    assert!(g.bot_hive(zito));
+    assert_eq!(g.vanguard.hives[0].recipient, g.actor_id(guard));
+}
+
+#[test]
 fn zito_solo_filters_heavy_damage_and_consumes_exactly_one_light_shot() {
     let mut g = arena("apicultor");
     let i = enemy(&mut g, Vec3::Z * 6.);

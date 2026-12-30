@@ -29,6 +29,106 @@ fn replica_for(g: &Game, i: usize) -> Game {
 }
 
 #[test]
+fn skins_follow_players_across_views_escort_legs_and_bot_handoffs() {
+    let host = Config {
+        mode: "escolta".into(),
+        plant: "maracuja".into(),
+        fighter: "mergulhador".into(),
+        skin: Skin::Aurora,
+        ..Default::default()
+    };
+    let plain = Config {
+        skin: Skin::Original,
+        ..host.clone()
+    };
+    let rival = Config {
+        side: "zombie".into(),
+        ..plain.clone()
+    };
+    let guests = [
+        plain,
+        Config {
+            skin: Skin::Abyss,
+            ..rival.clone()
+        },
+        rival,
+    ];
+    let mut game = Game::new_party(host.clone(), &guests, 58).unwrap();
+    let mut clients = [0, 1, 2].map(|i| replica_for(&game, i));
+    let ids = game.guest_ids;
+    for leg in 0..2 {
+        if leg == 1 {
+            let cart = &game.mission.cart;
+            game.start_escort(!cart.attacking, Some(cart.result()));
+        }
+        game.step_party(1. / 45., &Input::default(), &[]);
+        for (i, client) in clients.iter_mut().enumerate() {
+            let frame = game.guest_snapshot(i).unwrap();
+            client.apply_snapshot(&frame).unwrap();
+            assert_eq!(client.config.skin, guests[i].skin);
+            for z in client.allies.iter().chain(&client.enemies) {
+                let expected = match ids.iter().position(|&id| id == Some(z.id)) {
+                    Some(j) if j == i => host.skin,
+                    Some(j) => guests[j].skin,
+                    None => Skin::Original,
+                };
+                assert_eq!(z.skin, expected);
+            }
+        }
+        assert_eq!(game.config.skin, host.skin);
+        for (i, config) in guests.iter().enumerate() {
+            let slot = game.guests[i].as_ref().unwrap().slot;
+            assert_eq!(game.bot(slot).skin, config.skin);
+        }
+    }
+    game.drop_guest(1);
+    let frame = game.guest_snapshot(2).unwrap();
+    clients[2].apply_snapshot(&frame).unwrap();
+    for view in [&game, &clients[2]] {
+        let mut actors = view.enemies.iter().chain(&view.allies);
+        let bot = actors.find(|z| Some(z.id) == ids[1]).unwrap();
+        assert_eq!(bot.skin, Skin::Original);
+    }
+}
+
+#[test]
+fn skins_default_safely_and_incompatible_picks_cannot_join_a_room() {
+    for json in [r#"{"map":"neve"}"#, r#"{"map":"neve","skin":"futura"}"#] {
+        let saved: Config = serde_json::from_str(json).unwrap();
+        assert_eq!(saved.map, "neve");
+        assert_eq!(saved.skin, Skin::Original);
+    }
+    let plant = Config {
+        mode: "equipes".into(),
+        plant: "maracuja".into(),
+        skin: Skin::Aurora,
+        ..Default::default()
+    };
+    assert!(plant.valid_for_lan());
+    let mut wrong = plant.clone();
+    wrong.skin = Skin::Abyss;
+    assert!(!wrong.valid_for_lan());
+    assert!(Game::new_lan(plant, wrong.clone(), 11).is_err());
+    assert_eq!(Game::new(wrong, 11).config.skin, Skin::Original);
+}
+
+#[test]
+fn garden_bot_keeps_its_own_original_skin_even_on_the_same_hero() {
+    let config = Config {
+        plant: "maracuja".into(),
+        skin: Skin::Aurora,
+        ..Default::default()
+    };
+    let solo = Game::new_garden_with_bot(config.clone(), "maracuja", 11).unwrap();
+    assert_eq!(solo.allies[0].skin, Skin::Original);
+    let mut game = Game::new_lan(config.clone(), config, 11).unwrap();
+    assert_eq!(game.allies[0].skin, Skin::Aurora);
+    game.drop_guest(0);
+    assert_eq!(game.config.skin, Skin::Aurora);
+    assert_eq!(game.allies[0].skin, Skin::Original);
+}
+
+#[test]
 fn party_validates_sizes_maps_and_names_before_changing_rosters() {
     let config = Config {
         mode: "equipes".into(),

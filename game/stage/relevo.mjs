@@ -1,6 +1,11 @@
 // Elevated positions in the compact Guardiões gardens. Terrain and architecture
 // are authored from the same boxes used by movement, navigation and gunfire.
-import { Kit, face, pictogram } from './details.mjs';
+import { Kit, face, pictogram, miniFlower } from './details.mjs';
+import * as T from 'three';
+import { approaches, crossing, fixture } from './passagens.mjs';
+import { waterCourse } from './riachos.mjs';
+import { rounded } from './escolta.mjs';
+import { pathDistance, tufo, malhaOrganica } from './folhagem.mjs';
 
 const themes={
     vila:{names:['Varanda do pomar','Colina do jardim'],deck:[5.0,4.3,1.92],bank:[3.3,5.1,1.76,.72,.60],
@@ -89,31 +94,32 @@ function fits(plan,feature,clearOfLane,attached=null) {
 }
 
 function laneDistance(plan,p) {
-    let nearest=Infinity;
-    for(const route of plan.garden.lanes??plan.garden.gates.map(g=>[g,plan.garden.core])){
-        for(let i=1;i<route.length;i++){
-            const [x,z]=route[i-1],dx=route[i][0]-x,dz=route[i][1]-z;
-            const length=dx*dx+dz*dz;
-            if(length===0)continue;
-            const t=Math.max(0,Math.min(1,((p[0]-x)*dx+(p[1]-z)*dz)/length));
-            nearest=Math.min(nearest,Math.hypot(p[0]-x-t*dx,p[1]-z-t*dz));
+    const lanes=plan.garden.lanes??plan.garden.gates.map(g=>[g,plan.garden.core]);
+    return Math.min(...lanes.map(route=>pathDistance(route,...p)));
+}
+
+// Shared by sight lines and the clear width of a walking trail. The
+// interval is the portion of the segment inside the expanded footprint.
+function crossingRange(o,from,to,radius=0) {
+    let lo=0,hi=1;
+    for(const [i,center,extent] of [[0,o.x,o.w/2+radius],[1,o.z,o.d/2+radius]]){
+        const value=from[i],delta=to[i]-value;
+        if(Math.abs(delta)<1e-7){
+            if(Math.abs(value-center)>extent)return null;
+        }else{
+            const a=(center-extent-value)/delta,b=(center+extent-value)/delta;
+            lo=Math.max(lo,Math.min(a,b));hi=Math.min(hi,Math.max(a,b));
+            if(lo>hi)return null;
         }
     }
-    return nearest;
+    return [lo,hi];
 }
 
 function hidden(plan,from,to,height) {
-    const dx=to[0]-from[0],dz=to[1]-from[1];
     return [...plan.obstacles,...plan.ceilings].some(o=>{
-        let lo=0,hi=1;
-        for(const [value,delta,center,span] of [[from[0],dx,o.x,o.w],[from[1],dz,o.z,o.d]]){
-            if(Math.abs(delta)<1e-7){if(Math.abs(value-center)>span/2)return false;}
-            else{
-                const a=(center-span/2-value)/delta,b=(center+span/2-value)/delta;
-                lo=Math.max(lo,Math.min(a,b));hi=Math.min(hi,Math.max(a,b));
-                if(lo>hi)return false;
-            }
-        }
+        const interval=crossingRange(o,from,to);
+        if(!interval)return false;
+        const [lo,hi]=interval;
         const upper=height+(1.3-height)*lo,lower=height+(1.3-height)*hi;
         return o.h>Math.min(upper,lower)&&(o.base??0)<Math.max(upper,lower);
     });
@@ -206,6 +212,113 @@ function add(plan,feature) {
     }
 }
 
+// The hill is a through-route with a firing position on the side facing
+// the objective. Keep its entire centre free for passing and retreating.
+export function lookout(plan,bank){
+    const {alongX,boxes}=bank;
+    const uses={
+        vila:['mill'],neve:['rescue'],neon:['relay'],ruinas:['sundial'],
+        farol:plan.garden?['beacon']:['fishery','mooring'],
+        fungos:plan.garden?['mycelium']:['nursery','prism'],
+        canais:['lotus','sluice'],fazenda:['irrigation','harvest'],
+        vulcao:['cooling','smelter'],porto:['freight','switch'],
+        outono:['shrine','archive'],
+    };
+    bank.use=uses[plan.id][plan.banks?.indexOf(bank)??0];
+    bank.course=waterCourse(bank);
+    const top=boxes[(boxes.length-1)/2], p=midpoint(top);
+    const target=plan.garden?.core??plan.rail.reduce((a,b)=>distance(p,a)<distance(p,b)?a:b);
+    const toward=Math.sign(alongX?target[1]-top.z:target[0]-top.x)||1;
+    const span=alongX?top.d:top.w;
+    // Set the cover on the paved crown, beyond the 2.4 m through-lane.
+    const depth=.58, offset=toward*Math.max(1.2+depth/2,Math.min(1.85,span/2-.68));
+    const length=Math.min(2.44,(alongX?top.w:top.d)-.66);
+    bank.breastwork=floorBox(p,alongX,0,offset,length,depth,top.h+.92,top.h);
+    // One tall end gives a single player hard cover while leaving the
+    // sightline above the rest of the wall and both exits unobstructed.
+    const end=(alongX?target[0]-top.x:target[1]-top.z)>0?-1:1;
+    bank.pier=floorBox(p,alongX,end*(length-.66)/2,offset,.6,depth,top.h+1.94,bank.breastwork.h);
+    plan.posts.push(bank.breastwork,bank.pier);
+}
+
+// Where a stair faces the fence, follow the quay or turn around the
+// neighbouring building. The last corner lines up with a door or pickup.
+const returns={
+    mooring:[[36,39],[30,39],[30,33]],
+    nursery:[[-8,40],[-12.25,40],[-12.25,24.1]],
+    irrigation:[[-46,43],[-30,43]],
+    harvest:[[34,32],[38.8,32],[38.8,25]],
+    sluice:[[35,-40],[29,-40]],
+    freight:[[-52,-38],[-64.75,-38]],
+    archive:[[21,-27],[21,-24],[29.4,-24]],
+};
+
+// Continue each stair into the nearest reachable lane or doorway. The short
+// lead-out keeps a player coming down the stairs facing open ground.
+function trailConnections(plan,bank) {
+    const {boxes,alongX}=bank;
+    const routes=plan.garden?.lanes??[plan.rail];
+    const entries=plan.roomMetadata.flatMap(r=>r.entries??[]);
+    const solids=[...plan.obstacles,...plan.posts].filter(o=>!boxes.includes(o)&&(o.base??0)<1.8);
+    const trails=[];
+    for(const side of [-1,1]){
+        const end=boxes.at(side<0?0:-1);
+        const edge=access(end,alongX,side),dx=alongX?side:0,dz=alongX?0:side;
+        const start=[edge[0]-dx*1.18,edge[1]-dz*1.18];
+        const spots=entries.concat(plan.pickups);
+        const bends=returns[bank.use];
+        if(bends&&distance(bends[0],edge)<2){
+            const last=bends.at(-1);
+            const dest=spots.sort((a,b)=>distance(last,a)-distance(last,b))[0];
+            const line=rounded([start,...bends,dest],.7);
+            const route=[start];
+            for(let i=1;i<line.length;i++){
+                const a=line[i-1],b=line[i],n=Math.ceil(distance(a,b)*4);
+                for(let j=1;j<=n;j++)route.push(j===n?b:a.map((x,l)=>x+(b[l]-x)*j/n));
+            }
+            trails.push(route);
+            continue;
+        }
+        for(const path of routes)for(let i=1;i<path.length;i++){
+            const [x,z]=path[i-1],u=path[i][0]-x,v=path[i][1]-z;
+            if(!u&&!v)continue;
+            const t=Math.max(0,Math.min(1,((edge[0]-x)*u+(edge[1]-z)*v)/(u*u+v*v)));
+            spots.push([x+u*t,z+v*t]);
+        }
+        for(const dest of spots.sort((a,b)=>distance(a,edge)-distance(b,edge))){
+            const len=distance(dest,edge);
+            if(len>16)break;
+            if(len<.45||((dest[0]-edge[0])*dx+(dest[1]-edge[1])*dz)<-len*.51)continue;
+            let found=false;
+            for(const off of [0,2.5,-2.5,4,-4,5,-5]){
+                if(off*((dest[0]-edge[0])*dz-(dest[1]-edge[1])*dx)<0)continue;
+                const turn=[edge[0]+off*dz,edge[1]-off*dx];
+                const curve=new T.CubicBezierCurve(...[start,edge,turn,dest].map(a=>new T.Vector2(...a)));
+                const path=curve.getPoints(Math.ceil((len+1.18)*3)).map(p=>p.toArray());
+                // Test the swept footprint, including the gaps between
+                // samples. A wide bot needs 0.55 m plus a little leeway.
+                if(path.some((p,i)=>Math.abs(p[0])>plan.half[0]-.68||Math.abs(p[1])>plan.half[1]-.68
+                    ||i>0&&solids.some(o=>crossingRange(o,path[i-1],p,.61))))continue;
+                trails.push(path);
+                found=true;
+                break;
+            }
+            if(found)break;
+        }
+    }
+    return trails;
+}
+
+export function connectTrails(plan){
+    const banks=plan.heights?.banks??plan.banks??[];
+    for(const b of banks)b.trails=trailConnections(plan,b);
+}
+
+export function drawLookout(k,bank,p){
+    approaches(k,bank,p);
+    fixture(k,bank);
+}
+
 export function placeHeights(plan,clearOfLane) {
     plan.heights={terraces:[],banks:[]};
     const palette=themes[plan.id];
@@ -277,30 +390,113 @@ function terraceLook(k,t,p) {
     }
 }
 
-function bankLook(k,b,p) {
-    for(const [i,o] of b.boxes.entries()){
-        const soil=p.soil[i%p.soil.length],cap=p.turf[i%p.turf.length];
-        solid(k,o,soil,cap,.14);
-        // Low stepped contours form the silhouette. Layered faces suggest
-        // packed snow, exposed cliff, moss or mycelium within those bounds.
-        walls(o,k,(f,length)=>{
-            if(o.h>.42)for(let band=.21,j=0;band<o.h-.17;band+=.31,j++){
-                const count=Math.max(1,Math.floor(length/.8));
-                for(let c=0;c<count;c++){
-                    const size=length/count*.78;
-                    f.box((c+.5-count*.5)*length/count,band,.002,size,.045+(c%3)*.025,.008,p.soil[(i+j+c+1)%3]);
+const outcrop=new T.IcosahedronGeometry(1,0);
+
+// A single continuous skin on each shoulder. Sections share their boundary
+// vertices so the slope follows the bend without steps in its silhouette.
+function hillside(bank,widths,side,p) {
+    const {alongX,boxes}=bank;
+    const step=(o)=>alongX?o.w:o.d, span=(o)=>alongX?o.d:o.w;
+    return malhaOrganica(({ponto,triangulo})=>{
+        let previous;
+        function section(o,i,u,neighbor=i,toe=false) {
+            const other=boxes[neighbor];
+            const edge=span(o)/2, dz=(alongX?other.z-o.z:other.x-o.x)*side;
+            const outer=(edge+span(other)/2+dz)/2;
+            const inside=Math.min(widths[i]/2,widths[neighbor]/2+dz)-.085;
+            const phase=i*1.63+side*3.41+u*1.54;
+            const lift=.045*Math.sin(phase);
+            const y=toe?-.04:(o.h+other.h)*.5;
+            const low=toe?-.12:Math.min(o.h,other.h)-.18;
+            const v=outer+.045*Math.cos(phase);
+            const pt=(t,h,c)=>{
+                const a=side*(inside+(v-inside)*t);
+                return ponto(o.x+(alongX?u:a),h,o.z+(alongX?a:u),c);
+            };
+            const row=[
+                pt(-.2,low,p.soil[0]),
+                pt(.06,y+.018,p.turf[0]),
+                pt(.39,y+.075+lift,p.turf[1]),
+                pt(.77,y+.034-lift*.55,p.turf[2]),
+                pt(.96,y-.04,p.turf[0]),
+                pt(1,y-.14+lift,p.soil[1]),
+                pt(.99,y*.43+lift,p.soil[0]),
+                pt(1.05,-.11,p.soil[2]),
+            ];
+            if(previous){
+                for(let j=1;j<row.length;j++){
+                    const a=previous[j-1],b=previous[j],c=row[j-1],d=row[j];
+                    if(alongX===(side>0)){triangulo(a,b,c);triangulo(b,d,c);}
+                    else {triangulo(a,c,b);triangulo(b,c,d);}
                 }
             }
-        });
-        const len=b.alongX?o.w:o.d,span=b.alongX?o.d:o.w;
-        const patchCount=Math.max(1,Math.floor(len/.8));
-        for(let j=0;j<patchCount;j++){
-            const u=((j+.5)/patchCount-.5)*len;
-            for(const side of [-1,1]){
-                const v=side*(span*.27+k.rand(-.08,.08));
-                const x=o.x+(b.alongX?u:v),z=o.z+(b.alongX?v:u);
-                const r=Math.min(len/patchCount*.38,.42);
-                k.disc(x,z,b.alongX?r:.35,b.alongX?.35:r,p.turf[(i+j+(side>0?1:2))%3],o.h+.003);
+            previous=row;
+        }
+        for(const [i,o] of boxes.entries()) {
+            const len=step(o);
+            if(i===0)section(o,i,-len*.5-.25,i,true);
+            section(o,i,-len*.5,Math.max(0,i-1));
+            const n=Math.ceil(len/1.2);
+            for(let j=0;j<n;j++)section(o,i,len*((j+.5)/n-.5));
+            if(i===boxes.length-1){
+                section(o,i,len*.5);
+                section(o,i,len*.5+.25,i,true);
+            }
+        }
+    });
+}
+
+// The path is exactly level with the traversable treads. The wide summit
+// opens to the parapet and the descending trail on the other side.
+export function bankLook(k,b,p,id){
+    const {alongX,boxes}=b;
+    if(!['rescue','mycelium','nursery','prism','sundial','beacon','archive','harvest'].includes(b.use))return crossing(k,b,p);
+    const cold=id==='neve', spores=id==='fungos';
+    const colors=spores?['#947fae','#75b9ac']:cold?['#82b3bc','#78989a']:['#689342','#a4b34f'];
+    const crest=(boxes.length-1)/2;
+    const widths=boxes.map((o,i)=>i===crest?(alongX?o.d:o.w)-.28:
+        Math.min(2.4,(alongX?o.d:o.w)-.86)+.055*Math.sin(i*1.65));
+    for(const side of [-1,1])k.part(hillside(b,widths,side,p),[0,0,0],[1,1,1],'#fff');
+    for(const [i,o] of boxes.entries()){
+        const len=alongX?o.w:o.d,span=alongX?o.d:o.w;
+        const pos=(u,v,h)=>[o.x+(alongX?u:v),h,o.z+(alongX?v:u)];
+        const scale=(u,v,h)=>[alongX?u:v,h,alongX?v:u];
+        const count=Math.ceil(len/1.2),w=widths[i];
+        // A recessed riser under the stone lip keeps the steps readable
+        // from below. Its ends disappear into the surrounding earth.
+        k.box(pos(0,0,(o.h-.086)/2),scale(len,w-.034,o.h-.086),p.soil[0]);
+        for(let j=0;j<count;j++){
+            const u=len*((j+.5)/count-.5);
+            const offset=.135*Math.sin(1.25*i+j);
+            const cuts=[-w*.5,-w*.19+offset,w*.17-offset,w*.5];
+            for(let n=0;n<3;n++){
+                const v=(cuts[n]+cuts[n+1])/2;
+                const tone=new T.Color(p.cap).lerp(new T.Color(p.soil[0]),.16+.15*Math.sin(7.7*i+1.8*n+j));
+                k.box(pos(u,v,o.h-.046),scale(len/count-.014,cuts[n+1]-cuts[n]-.016,.116),tone);
+            }
+            for(const sign of [-1,1]){
+                if(i===crest)continue;
+                const phase=i*5.2+sign*2.7+j*.88;
+                const v=sign*(w*.5+(span-w)*(.235+.095*Math.sin(phase)));
+                if(spores&&Math.sin(phase)>.21){
+                    const height=.22+.119*Math.cos(phase*2);
+                    const cap=b.use==='nursery'?'#ff99c7':b.use==='mycelium'?'#a8f3d5':'#80cfee';
+                    k.rod(pos(u,v,o.h-.19),pos(u,v,o.h+height),.04,p.cap);
+                    k.ball(pos(u,v,o.h+height),[.157,.044,.157],cap,[0,0,0],'light');
+                    k.ball(pos(u,v,o.h+height+.042),[.168,.093,.168],
+                        b.use==='nursery'?'#bc589e':b.use==='mycelium'?'#936cbd':'#5878ad');
+                }else if(Math.sin(phase)<-.58){
+                    k.part(outcrop,pos(u,v,o.h+.035),[.25,.19,.18],p.soil[i%3],[.2,phase,.05]);
+                }else if(Math.cos(phase)>.05){
+                    for(let a=-1;a<2;a++){
+                        k.part(tufo,pos(u+a*.125,v+a*.056,o.h+.044),[.9,.83+.23*a,.93],
+                            colors[(a+i+2)%2],[0,phase+a,0],'ground');
+                    }
+                    if(!cold&&!spores&&i%3===1){
+                        const [x,y,z]=pos(u,v,o.h-.115);
+                        miniFlower(k,x,z,y,'#ffe7a2',.45);
+                    }
+                }
             }
         }
     }
@@ -310,6 +506,9 @@ export function drawHeights(asset,plan) {
     if(!plan.heights?.terraces.length)return;
     const k=new Kit(1703+plan.id.length),p=themes[plan.id];
     for(const terrace of plan.heights.terraces)terraceLook(k,terrace,p);
-    for(const bank of plan.heights.banks)bankLook(k,bank,p);
+    for(const bank of plan.heights.banks){
+        bankLook(k,bank,p,plan.id);
+        drawLookout(k,bank,p);
+    }
     k.flush(asset);
 }

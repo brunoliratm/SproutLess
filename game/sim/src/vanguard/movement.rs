@@ -273,7 +273,7 @@ impl Game {
             let path = self.drive_forecast(a, dir, reach);
             let end = *path.last().unwrap();
             let span = flat(end - origin).dot(dir);
-            if span < 2.0 {
+            if span < 2.0 || self.abandons_objective(&z, Some(end)) {
                 continue;
             }
             let count = targets

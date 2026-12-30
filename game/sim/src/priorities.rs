@@ -355,6 +355,68 @@ impl Game {
         }
     }
 
+    /// A healing link can expose a second target to the shooter who sees
+    /// both ends. The receiver can also be physically screening the healer.
+    fn visible_patient(&self, z: &Enemy, foe: Target) -> Option<Target> {
+        let owner = self.actor_id(foe);
+        let link = self.orchard.mint.iter().find(|m| m.active && m.owner == owner && m.target.is_some())?;
+        let orchard::Recipient::Actor(id) = link.target? else {
+            return None;
+        };
+        let patient = self.source_actor(id, !z.ally)?;
+        // Both endpoints are visible on first contact, even before the
+        // observer has committed to one of them as a firing target.
+        (self.exposed_target(patient) && self.sees(z, patient, z.d.range)).then_some(patient)
+    }
+
+    // A shield can be attacked when nothing else is exposed. Do not give a
+    // blocked finishing shot the same bonus as a direct hit on the flank.
+    fn open_shot(&self, z: &Enemy, foe: Target) -> bool {
+        self.team_firing_point(z, z.pos, foe).is_some_and(|aim| {
+            !self.friendly_in_lane(z, z.pos, aim)
+                && self.shield_crossing(self.team_muzzle(z, z.pos, aim), aim, z.ally).is_none()
+        })
+    }
+
+    fn covering_partner(&self, z: &Enemy, other: &Enemy, foe: Target, radius: f32) -> bool {
+        other.id != z.id
+            && other.valid()
+            && other.frozen <= 0.
+            && other.target == Some(foe)
+            && other.awareness.contact == Some(foe)
+            && other.awareness.observed(self.time).is_some()
+            && self.time - other.awareness.seen_at <= 0.30
+            && dist(z.pos, other.pos) <= radius
+    }
+
+    fn can_interrupt_healer(&self, z: &Enemy, foe: Target) -> bool {
+        let Some(shooter) = self.source_actor(z.id, z.ally) else {
+            return false;
+        };
+        let to = self.target_body(foe);
+        let from = self.team_muzzle(z, z.pos, to);
+        let ray = to - from;
+        let dir = ray.normalize_or_zero();
+        // A hidden body can still take a hit, but cannot inform the decision to fire.
+        let mut hidden = Vec::new();
+        if self.hidden() {
+            hidden.push(Target::Player);
+        }
+        for (i, bot) in self.allies.iter().enumerate() {
+            if bot.hidden() {
+                hidden.push(Target::Ally(i));
+            }
+        }
+        for (i, bot) in self.enemies.iter().enumerate() {
+            if bot.hidden() {
+                hidden.push(Target::Enemy(i));
+            }
+        }
+        let (distance, hit) =
+            self.body_contact_except(shooter, from, dir, ray.length(), 0., &hidden);
+        hit == Some(foe) && self.shot_block(from, dir, distance, 0., z.ally).is_none()
+    }
+
     /// Only take an opportunity from the current firing lane. A visible
     /// support beam or a nearly downed foe can outweigh a few metres,
     /// without making a whole squad run after a distant medic.
@@ -383,7 +445,7 @@ impl Game {
         } else {
             0.
         };
-        if self.protected(foe) || !self.team_engagement_lane(z, foe) {
+        if self.protected(foe) || !self.open_shot(z, foe) {
             return 0.;
         }
         // A clear shot beats an equally useful target behind a teammate.
@@ -395,30 +457,43 @@ impl Game {
             && self.mode == "equipes"
             && (self.solo_team_level.unwrap_or(0) > 0 || cooperative_assist);
         let level = if assist { 1 } else { self.rival_level(z.ally) };
-        if level == 0 || self.partner_focus(z, foe) {
+        let patient = if flash > self.time { self.visible_patient(z, foe) } else { None };
+        let interrupt = patient.is_some() || (flash > self.time && z.focus == Focus::Flank);
+        if interrupt && !self.can_interrupt_healer(z, foe) {
+            return 0.;
+        }
+        if (level == 0 && !interrupt) || self.partner_focus(z, foe) {
             return 3. + bias;
         }
         // A second shooter can finish a duel, but never call the whole
         // squad off a point. Only compare targets the observer already sees.
-        let radius = [0., 10., 16.][level];
+        let radius = [10., 10., 16.][level];
         let squad = if z.ally { &self.allies } else { &self.enemies };
-        let mut partners = squad.iter().filter(|other| {
-            other.id != z.id
-                && other.valid()
-                && other.target == Some(foe)
-                && other.awareness.contact == Some(foe)
-                && other.awareness.observed(self.time).is_some()
-                && self.time - other.awareness.seen_at <= 0.30
-                && dist(z.pos, other.pos) <= radius
-        });
-        let paired = partners.next().is_some() && partners.next().is_none();
+        let mut partners = squad.iter().filter(|o| self.covering_partner(z, o, foe, radius));
+        let covered = partners.next().is_some();
+        let paired = covered && partners.next().is_none();
         // Allies help finish an exposed, weakened rival. They need a real
         // witness nearby to coordinate unless a single hit suffices.
         if assist && flash <= self.time && health > z.d.damage
             && (!paired || health > (z.d.damage * 1.1).max(0.45 * max)) {
             return 3. + bias;
         }
-        let extra = if flash > self.time || health <= z.d.damage {
+        let extra = if interrupt && !covered {
+            // Leave one teammate on the objective. The other can aim
+            // past the guard, up to the length of the visible healing link.
+            let split = patient.filter(|&t| {
+                let (health, max) = self.target_health(t);
+                health > z.d.damage.max(0.3 * max)
+                    && self.on_objective(t)
+                    && squad.iter().any(|o| {
+                        self.covering_partner(z, o, t, radius)
+                            && self.sees(o, t, crate::tactics::COMBAT_VISION_RANGE)
+                            && self.team_engagement_lane(o, t)
+                    })
+            });
+            let reach = split.map_or(0., |t| dist(self.target_pos(t), self.target_pos(foe)));
+            [4., 5., 6.5][level] + reach
+        } else if flash > self.time || health <= z.d.damage {
             [0., 3.0, 6.5][level]
         } else if paired {
             [0., 2.5, 5.5][level]
@@ -430,27 +505,30 @@ impl Game {
         3. + bias + extra
     }
 
-    /// Visible muzzle/attack direction is enough to cover someone, even when
-    /// the attacker is the human player and has no internal AI target.
+    /// Read the attack pose, not a player's or another bot's internal target.
+    pub(crate) fn attack_direction(&self, foe: Target) -> Option<Vec3> {
+        match foe {
+            Target::Player if self.player.kick > 0.05 || self.player.draw > 0.1 => {
+                Some(flat(self.forward()).normalize_or_zero())
+            }
+            Target::Enemy(_) | Target::Ally(_) => {
+                let shooter = self.bot(foe);
+                (shooter.wind > 0. || shooter.attack >= 0.15)
+                    .then(|| Vec3::new(shooter.angle.sin(), 0., shooter.angle.cos()))
+            }
+            _ => None,
+        }
+    }
+
     pub(crate) fn covering_fire(&self, z: &Enemy, foe: Target, gap: f32) -> f32 {
         if !self.teams || z.focus != Focus::Screen || gap > z.d.range || melee(&z.kind).is_some() {
             return 0.;
         }
-        let aim = match foe {
-            Target::Player if self.player.kick > 0.05 || self.player.draw > 0.1 => {
-                flat(self.forward()).normalize_or_zero()
-            }
-            Target::Enemy(_) | Target::Ally(_) => {
-                let shooter = self.bot(foe);
-                if shooter.wind <= 0. && shooter.attack < 0.15 {
-                    return 0.;
-                }
-                Vec3::new(shooter.angle.sin(), 0., shooter.angle.cos())
-            }
-            _ => return 0.,
+        let Some(aim) = self.attack_direction(foe) else {
+            return 0.;
         };
         let from = self.target_body(foe);
-        if self.protected(foe) || !self.team_engagement_lane(z, foe) {
+        if self.protected(foe) || !self.open_shot(z, foe) {
             return 0.;
         }
         let protects = self.team_targets(z.ally).into_iter().any(|t| {

@@ -169,6 +169,87 @@ impl Game {
             }
         }
     }
+    /// Direct hits from bots and players share counters on the victim. A
+    /// blocked round, a graze from a nearby burst or a shot at a prop cannot
+    /// advance either effect.
+    pub(crate) fn pollen_round(&mut self, t: Target) {
+        if !self.target_alive(t) {
+            return;
+        }
+        let hits = if t == Target::Player {
+            &mut self.player.pollen_hits
+        } else {
+            &mut self.bot_mut(t).pollen_hits
+        };
+        *hits += 1;
+        if *hits < 6 {
+            return;
+        }
+        *hits = 0;
+        let now = self.time;
+        let duration = if self.teams { 0.58 } else { 1.1 };
+        if t == Target::Player || self.is_human_id(self.actor_id(t)) {
+            // As with the pollen garden, a human keeps aim and fire control.
+            self.status_target(t, duration, 0.);
+            let fx = if t == Target::Player {
+                &mut self.player.conditions
+            } else {
+                &mut self.bot_mut(t).conditions
+            };
+            fx.pollen_until = fx.pollen_until.max(now + duration);
+        } else {
+            let z = self.bot_mut(t);
+            z.ground_stun(now, if z.d.boss { 0.33 } else { duration });
+            if z.frozen > 0. {
+                z.conditions.pollen_until = z.conditions.pollen_until.max(now + z.frozen);
+            }
+        }
+    }
+
+    pub(crate) fn ice_round(&mut self, actor: Target, t: Target, damage: f32, color: &str) {
+        let now = self.time;
+        let (frost, slow, fx) = if t == Target::Player {
+            let p = &mut self.player;
+            (&mut p.frost, &mut p.slow, &mut p.conditions)
+        } else {
+            let z = self.bot_mut(t);
+            (&mut z.frost, &mut z.slow, &mut z.conditions)
+        };
+        if *frost == 0 || *slow <= 0. || fx.frost_until <= now {
+            *frost = 1;
+            *slow = slow.max(1.2);
+            fx.frost_until = now + 1.2;
+            fx.ice_until = fx.ice_until.max(fx.frost_until);
+            return;
+        }
+        *frost = 0;
+        fx.frost_until = 0.;
+        let pos = self.target_body(t);
+        let r = 2.25;
+        let side = self.target_friendly(actor);
+        let owner = self.actor_id(actor);
+        self.emit(
+            "explosion",
+            Event {
+                pos,
+                r,
+                color: color.into(),
+                ..Default::default()
+            },
+        );
+        for other in self.team_targets(!side) {
+            if other == t || !self.target_alive(other) {
+                continue;
+            }
+            if let Some(d) = self.blast_distance(pos, r, other, side) {
+                // Shards are secondary damage. Applying weapon_damage here
+                // would recursively prime or detonate neighbouring targets.
+                let amount = damage * 0.7 * ballistics::blast_scale(d, r);
+                self.skill_damage(owner, side, other, amount, pos);
+            }
+        }
+    }
+
     pub(crate) fn body_hits(
         &self,
         eye: Vec3,
@@ -329,7 +410,7 @@ impl Game {
                     let focus = self.allies[j].center();
                     // The eye determines visibility, but the healing strand
                     // must leave the bouquet, not the centre of the lens.
-                    self.beam(origin, focus, "spark", "#88efb7", true);
+                    self.beam(origin, focus, "lavender_aid", "#88efb7", true);
                 } else if self.mode == "defesa"
                     && dist(self.player.pos, self.core.pos) < 9.
                     && self.between(origin, self.target_body(Target::Core))
@@ -340,37 +421,10 @@ impl Game {
                 }
             }
             if id == "maracuja" {
-                let z = &mut self.enemies[i];
-                z.frost += 1;
-                if z.frost >= 6 {
-                    z.frost = 0;
-                    z.ground_stun(
-                        self.time,
-                        if z.d.boss {
-                            0.33
-                        } else if self.teams {
-                            0.58
-                        } else {
-                            1.1
-                        },
-                    );
-                    if z.frozen > 0. {
-                        z.conditions.pollen_until =
-                            z.conditions.pollen_until.max(self.time + z.frozen);
-                    }
-                }
+                self.pollen_round(Target::Enemy(i));
             }
             if id == "geada" {
-                let z = &mut self.enemies[i];
-                if z.frost > 0 && z.slow > 0. {
-                    z.frost = 0;
-                    let at = z.center();
-                    self.blast(at, 2.25, actual * 0.7, color, "power", Some(i));
-                } else {
-                    z.frost = 1;
-                    z.slow = z.slow.max(1.2);
-                    z.conditions.ice_until = z.conditions.ice_until.max(self.time + 1.2);
-                }
+                self.ice_round(Target::Player, Target::Enemy(i), actual, color);
             }
             if id == "lirio" {
                 let z = &mut self.enemies[i];

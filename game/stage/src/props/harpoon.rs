@@ -2,6 +2,7 @@
 //! The contact and duration are authoritative; these are render-time phases.
 use super::*;
 use broto_sim::space::{flat, visible_segment, wall_distance};
+use broto_sim::Skin;
 use shots::{clipped_end, safe_origin};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -52,16 +53,16 @@ fn body(g: &Game, id: u64) -> Option<Vec3> {
         .map(|z| z.center())
 }
 
-fn diver(g: &Game, id: u64) -> Option<Vec3> {
+fn diver(g: &Game, id: u64) -> Option<(Vec3, Skin)> {
     if id == 0 {
         return (g.hero.id == "mergulhador" && g.player.hp > 0. && g.player.down <= 0.)
-            .then_some(g.eye());
+            .then_some((g.eye(), g.config.skin));
     }
     g.allies
         .iter()
         .chain(&g.enemies)
         .find(|z| z.id == id && z.kind == "mergulhador" && z.valid())
-        .map(|z| z.center())
+        .map(|z| (z.center(), z.skin))
 }
 
 fn wall_active(g: &Game, id: u64) -> bool {
@@ -275,7 +276,7 @@ impl Props {
         let sockets = &self.muzzles;
         let previous = &self.previous_muzzles;
         self.harpoons.retain(|owner, hook| {
-            let Some(physical) = diver(g, *owner) else {
+            let Some((physical, skin)) = diver(g, *owner) else {
                 return false;
             };
             let candidate = if *owner == 0 {
@@ -296,7 +297,7 @@ impl Props {
             let Some(flight) = hook.sample(g, *owner, source, now) else {
                 return false;
             };
-            draw.harpoon(g, flight, *owner == 0, reduced);
+            draw.harpoon(g, flight, *owner == 0, reduced, skin);
             true
         });
     }
@@ -329,7 +330,14 @@ impl DrawList {
 
     /// Show only the part of the spear that is outside the launcher. A
     /// rigid pair of flukes is swept rearwards and the rope joins the shaft.
-    fn spear(&mut self, g: &Game, source: Vec3, tip: Vec3, first_person: bool) -> Vec3 {
+    fn spear(
+        &mut self,
+        g: &Game,
+        source: Vec3,
+        tip: Vec3,
+        first_person: bool,
+        abyss: bool,
+    ) -> Vec3 {
         let delta = tip - source;
         let distance = delta.length();
         if distance < 0.008 {
@@ -342,7 +350,10 @@ impl DrawList {
         let at = |length: f32| tip - axis * (length * scale).min(visible);
         let rear = tip - axis * visible;
         let nose = (visible / (0.23 * scale)).min(1.);
-        self.spear_segment(TUBE, rear, at(0.18), 0.026 * scale, "#344e55", 0.98);
+        let shaft = if abyss { "#184863" } else { "#344e55" };
+        let point = if abyss { "#6cffff" } else { "#c8e5e5" };
+        let edge = if abyss { "#36cfed" } else { "#81b1bd" };
+        self.spear_segment(TUBE, rear, at(0.18), 0.026 * scale, shaft, 0.98);
         self.spear_segment(TUBE, at(0.58), at(0.35), 0.033 * scale, "#ad793c", 0.98);
         for seat in [0.60, 0.42, 0.30] {
             if visible > seat * scale {
@@ -356,7 +367,7 @@ impl DrawList {
                 );
             }
         }
-        self.spear_segment(CONE, at(0.23), tip, 0.077 * scale * nose, "#c8e5e5", 0.98);
+        self.spear_segment(CONE, at(0.23), tip, 0.077 * scale * nose, point, 0.98);
         self.spear_segment(
             CONE,
             at(0.245),
@@ -370,7 +381,7 @@ impl DrawList {
             for s in [-1., 1.] {
                 let hinge = at(0.14);
                 let barb = clipped_end(g, hinge, at(0.32) + side * (s * 0.13 * scale * fluke));
-                self.spear_segment(CONE, hinge, barb, 0.045 * scale * fluke, "#81b1bd", 0.98);
+                self.spear_segment(CONE, hinge, barb, 0.045 * scale * fluke, edge, 0.98);
                 self.spear_segment(TUBE, hinge, barb, 0.009 * scale * fluke, "#e5d9aa", 0.94);
             }
         }
@@ -380,13 +391,23 @@ impl DrawList {
     fn rope(
         &mut self,
         g: &Game,
-        source: Vec3,
+        flight: &Flight,
         rear: Vec3,
-        slack: f32,
-        time: f32,
         first_person: bool,
         reduced: bool,
+        abyss: bool,
     ) {
+        let Flight {
+            source,
+            time,
+            slack,
+            ..
+        } = *flight;
+        let (braid, thread) = if abyss {
+            (["#214565", "#12324d"], "#69faff")
+        } else {
+            (["#725038", "#58453a"], "#f2d499")
+        };
         let delta = rear - source;
         let distance = delta.length();
         if distance < 0.025 {
@@ -424,14 +445,14 @@ impl DrawList {
                 from,
                 end,
                 radius,
-                if i % 2 == 0 { "#725038" } else { "#58453a" },
+                braid[i % 2],
                 0.94,
             );
             // A narrow contrasting fibre runs over the dark, lit cord.
             let offset = Vec3::Y * (radius * 0.64);
             let first = self.0.len();
             let shine = clipped_end(g, from + offset, end + offset);
-            self.shot_line(from + offset, shine, radius * 0.31, color("#f2d499"), 0.66);
+            self.shot_line(from + offset, shine, radius * 0.31, color(thread), 0.66);
             self.mark_emitters(first, !first_person);
             if end.distance_squared(point) > 0.0004 {
                 break;
@@ -440,17 +461,17 @@ impl DrawList {
         }
     }
 
-    fn harpoon(&mut self, g: &Game, flight: Flight, first_person: bool, reduced: bool) {
+    fn harpoon(&mut self, g: &Game, flight: Flight, first_person: bool, reduced: bool, skin: Skin) {
         let Flight {
             source,
             tip,
-            slack,
             impact,
             launch,
-            time,
+            ..
         } = flight;
-        let rear = self.spear(g, source, tip, first_person);
-        self.rope(g, source, rear, slack, time, first_person, reduced);
+        let abyss = skin == Skin::Abyss;
+        let rear = self.spear(g, source, tip, first_person, abyss);
+        self.rope(g, &flight, rear, first_person, reduced, abyss);
         let axis = (tip - source).normalize_or(Vec3::Z);
         if launch > 0. {
             let first = self.0.len();
@@ -535,7 +556,7 @@ mod tests {
         let launch = hook.sample(&g, 0, mouth, at).unwrap();
         assert!(launch.tip.distance(mouth) < 0.16 && launch.tip.distance(mouth) > 0.08);
         let mut draw = DrawList(Vec::new());
-        draw.harpoon(&g, launch, true, false);
+        draw.harpoon(&g, launch, true, false, Skin::Original);
         assert!(draw.0.iter().any(|i| i.mesh == CONE));
         let attached = hook.sample(&g, 0, mouth, at + 0.16).unwrap();
         assert!(attached.tip.distance(contact) < 0.002);
@@ -552,6 +573,38 @@ mod tests {
         let back = hook.sample(&g, 0, moved, at + 0.67).unwrap();
         assert!(back.tip.distance(moved) < release.tip.distance(moved));
         assert!(hook.sample(&g, 0, moved, at + 0.86).is_none());
+    }
+
+    #[test]
+    fn detached_harpoon_uses_its_owners_skin_without_moving_the_tip_or_cable() {
+        let mut g = arena();
+        let i = g.add_enemy("mergulhador", Vec3::Z * 8.);
+        g.enemies[i].id = 71;
+        g.enemies[i].skin = Skin::Abyss;
+        let draw = |owner| {
+            let (_, skin) = diver(&g, owner).unwrap();
+            let mut parts = DrawList(Vec::new());
+            let flight = Flight {
+                source: Vec3::Y,
+                tip: Vec3::Y + Vec3::Z * 4.,
+                slack: 0.15,
+                impact: 0.,
+                launch: 0.,
+                time: 1.,
+            };
+            parts.harpoon(&g, flight, false, false, skin);
+            parts.0
+        };
+        let plain = draw(0);
+        let dressed = draw(71);
+        assert_eq!(plain.len(), dressed.len());
+        assert!(dressed.iter().any(|s| s.color == color("#6cffff")));
+        assert!(dressed.iter().any(|s| s.color == color("#214565")));
+        assert!(plain.iter().any(|s| s.color == color("#c8e5e5")));
+        for (a, b) in plain.iter().zip(dressed) {
+            assert_eq!(a.mesh, b.mesh);
+            assert_eq!(a.transform, b.transform);
+        }
     }
 
     #[test]
@@ -615,7 +668,7 @@ mod tests {
         let flight = harpoon.sample(&g, 0, source, t + 0.20).unwrap();
         assert!(flight.tip.z < 2.01 && flight.impact == 0.);
         let mut draw = DrawList(Vec::new());
-        draw.harpoon(&g, flight, false, false);
+        draw.harpoon(&g, flight, false, false, Skin::Original);
         assert!(draw.0.iter().any(|i| i.mesh == TUBE));
         assert!(draw.0.iter().all(|i| i.transform.w_axis.z < 2.02));
     }

@@ -78,10 +78,10 @@ class Sculpture {
   crystal(c,x,y,z,sx,sy,sz,rx=0,ry=0,rz=0,kind='normal') {
     this.add(new THREE.OctahedronGeometry(1),c,x,y,z,rx,ry,rz,sx,sy,sz,kind);
   }
-  lathe(c,x,y,z,profile,kind='metal') {
+  lathe(c,x,y,z,profile,kind='metal',segments=24) {
     // Radial profile in the (radius,z) plane, to make real hollowed muzzles.
     const g=this.world?new THREE.LatheGeometry(profile.map(([r,d])=>new THREE.Vector2(r,d)),12)
-      :new THREE.LatheGeometry(profile.map(([r,d])=>new THREE.Vector2(r,d)),24);
+      :new THREE.LatheGeometry(profile.map(([r,d])=>new THREE.Vector2(r,d)),segments);
     this.add(g,c,x,y,z,PI/2,0,0,1,1,1,kind);
   }
   finish(origin=[0,0,0]) {
@@ -180,6 +180,12 @@ function grip(m,x,y,z,wood=0x704735) {
 function triggerGuard(m,z=.06){
   m.tube(BRASS,[[-.05,-.045,z-.079],[-.057,-.11,z-.08],[-.05,-.151,z-.034],[-.045,-.136,z+.023],[-.05,-.055,z+.03]],.012,'metal',12);
   m.rod(IRON,[0,-.05,z-.025],[0,-.101,z-.009],.013,.009,'metal');
+}
+// Keep the handle, trigger and gripping fingers in the same frame.
+function pistolGrip(m,p,y,z,wood,guard){
+  grip(m,0,y,z,wood);
+  triggerGuard(m,guard);
+  triggerHand(m,p,{x:.030,y:y-.039,z:z+.012,handle:{y,z,guard}});
 }
 function leatherBand(m,x,y,z,r,w,col=0x79513d) {
   m.cyl(col,x,y,z,r,r,w,PI/2,0,0,'normal',18);
@@ -291,8 +297,7 @@ function cuspidor(b,p){
     m.box(0x8d8c64,0,.099,-.220,.110,.047,.106);
     indicator(m,0,.128,-.22,.048,'slime');
     m.cyl(0x586965,0,.016,.179,.11,.099,.043,PI/2,0,0,'metal');
-    grip(m,0,-.068,.090,0x385759);triggerGuard(m,.04);
-    triggerHand(m,p,{x:.024,y:-.111,z:.113});
+    pistolGrip(m,p,-.068,.090,0x385759,.040);
   });
   b.add('support',m=>supportHand(m,p,{x:-.049,y:-.085,z:-.245,round:.06}),[-.049,-.085,-.245]);
   b.add('bubbles',m=>{
@@ -319,12 +324,17 @@ function mergulhador(b,p){
   b.add('body',m=>{
     m.poly(0x795b43,0,-.024,.055,[[-.24,.043],[-.17,.07],[.38,.041],[.71,.011],[.71,-.047],
       [.27,-.057],[-.015,-.063],[-.105,-.117],[-.22,-.104]],.108,.015,0,PI/2);
-    m.box(0x5d6f73,0,.022,-.237,.108,.075,.69,0,0,0,'metal');
-    m.box(0xabc2bc,0,.065,-.25,.079,.041,.63,0,0,0,'metal');
+    m.box(0x44555e,0,.022,-.237,.108,.075,.69,0,0,0,'metal');
+    m.box(0x98b8b8,0,.065,-.25,.079,.041,.63,0,0,0,'metal');
     for(const side of [-1,1]) {
       m.rod(IRON,[side*.063,.016,.059],[side*.043,.021,-.590],.013,.013,'metal');
       m.rod(BRASS,[side*.060,.041,-.380],[side*.051,.027,-.620],.013,.011,'metal');
-      for(let i=0;i<5;i++)rivet(m,side*.065,-.021,.07-i*.108,PATINA,.010,false,side);
+      // Clamp both ends of the exposed rails into the breech and fore-end.
+      for(const z of [.053,-.376]){
+        m.box(0x354853,side*.057,.024,z,.044,.071,.054,0,0,0,'metal');
+        m.cyl(BRASS,side*.080,.024,z,.022,.020,.008,0,0,PI/2,'metal',8);
+        m.cyl(INK,side*.085,.024,z,.011,.011,.006,0,0,PI/2,'metal',6);
+      }
     }
     m.box(BRASS,0,.040,-.60,.135,.092,.045,0,0,0,'metal');
     m.ring(PATINA,0,.039,-.625,.053,.010,0,0,0,'metal');
@@ -338,33 +348,77 @@ function mergulhador(b,p){
       m.tube(0xb0a080,[[side*.055,-.064,-.24],[side*.078,-.021,-.38],
         [side*.070,.029,-.53],[side*.029,.039,-.62]],.007,'normal',11);
     }
-    // Brass scope, prominent eyecup and pale sea-glass objective.
-    for(const z of [-.184,.105]){
-      m.box(0x495c66,0,.10,z,.064,.065,.053,0,0,0,'metal');
-      m.ring(BRASS,0,.155,z,.061,.014,0,0,0,'metal');
+    // One pressure housing shared by the held and external models. A flange
+    // and two saddle clamps secure the sight above the sliding harpoon.
+    const shell=(color,profile,kind='metal')=>m.lathe(color,0,.155,0,profile,kind,48);
+    shell(0x436572,[[.066,-.239],[.066,-.214],[.055,-.181],[.055,.083],
+      [.072,.124],[.073,.148],[.068,.16]]);
+    shell(BRASS,[[.06,-.25],[.06,-.257],[.074,-.257],[.08,-.252],
+      [.08,-.232],[.076,-.227],[.068,-.226],[.068,-.217]]);
+    m.cyl(0x6797a2,0,.155,-.245,.062,.062,.008,PI/2,0,0,'metal',24);
+    for(const z of [-.154,.039]){
+      m.box(IRON,0,.068,z,.114,.022,.052,0,0,0,'metal');
+      m.box(0x344c55,0,.09,z,.092,.046,.038,0,0,0,'metal');
+      shell(0x41505c,[[.054,z-.017],[.063,z-.014],[.063,z+.014],[.054,z+.017]]);
+      shell(BRASS,[[.063,z-.006],[.065,z-.004],[.065,z+.004],[.063,z+.006]]);
+      for(const side of [-1,1]){
+        m.cyl(BRASS,side*.046,.089,z,.010,.012,.008,0,0,PI/2,'metal',8);
+        if(!m.world)m.box(INK,side*.051,.089,z,.003,.003,.013,.55,0,0,'metal');
+      }
     }
-    m.cyl(0x5e7881,0,.155,-.045,.053,.055,.295,PI/2,0,0,'metal');
-    m.lathe(0xc4975c,0,.155,0,[[.072,-.251],[.080,-.23],[.067,-.208],[.055,-.175],
-      [.056,.084],[.068,.105],[.079,.14],[.081,.171]],'metal');
-    m.ring(IRON,0,.155,.176,.072,.013);
-    m.cyl(0x3d6f89,0,.155,.174,.061,.061,.014,PI/2);
-    m.ball(0x83c2c5,0,.155,.180,.050,.050,.012,0,0,0,'metal');
-    m.ball(0xc7e9e1,-.018,.177,.189,.010,.016,.004);
-    m.rod(0x395963,[-.037,.155,.192],[.037,.155,.192],.002);
-    m.rod(0x395963,[0,.118,.192],[0,.192,.192],.002);
-    m.ring(GOLD,0,.155,-.252,.072,.011,0,0,0,'metal');
-    m.cyl(0x6797a2,0,.155,-.248,.064,.064,.015,PI/2,0,0,'metal');
-    m.cyl(BRASS,-.071,.154,-.061,.032,.032,.046,0,0,PI/2,'metal');
-    m.cyl(PATINA,0,.221,-.061,.033,.033,.036,0,0,0,'metal');
+    // Fixed shoulder, rotating focus sleeve and its retaining washer.
+    shell(0x896337,[[.055,.057],[.060,.060],[.065,.071],[.065,.082],[.068,.085]]);
+    shell(INK,[[.065,.073],[.069,.076],[.069,.082],[.067,.084],[.067,.114]]);
+    if(m.world)shell(BRASS,[[.067,.082],[.074,.085],[.074,.109],[.067,.112]]);
+    shell(0x967849,[[.067,.111],[.073,.114],[.073,.117],[.070,.120],[.069,.121]]);
+    // Recessed convex glass. Keep all graduations below the lip of the
+    // rubber eyecup. Reflections move with the camera and the level light.
+    shell(0xa4743e,[[.069,.119],[.078,.122],[.079,.125],[.079,.144],[.076,.147]]);
+    shell(0x293643,[[.074,.145],[.081,.149],[.081,.155],[.078,.157],
+      [.078,.163],[.082,.165],[.082,.171],[.078,.173],[.078,.180],[.083,.182]],'normal');
+    shell(0x394851,[[.082,.181],[.086,.185],[.086,.197],[.083,.201],
+      [.065,.201],[.060,.196],[.060,.169]],'normal');
+    shell(0xeab563,[[.060,.184],[.064,.188],[.064,.192],[.059,.192],[.057,.189],[.057,.176]]);
+    shell(0x3d6f89,[[.060,.168],[.055,.174],[.041,.180],[.023,.183],[0,.184]]);
+    // The long index at twelve o'clock is aligned with the depth scale.
+    m.poly(GOLD,0,.228,.202,[[-.008,.005],[.008,.005],[0,-.008]],.002,0,0,0,0,'metal');
+    if(!m.world)for(let i=0;i<12;i++){
+      const a=i*PI/6, x=Math.cos(a), y=Math.sin(a);
+      if(i%3===0){
+        m.rod(INK,[x*.007,.155+y*.007,.185],[x*.044,.155+y*.044,.185],.0012,.0022,'metal',5);
+      }
+      const r=i%3===0?.039:.047;
+      m.rod(0xe5c58c,[x*r,.155+y*r,.185],[x*.054,.155+y*.054,.185],.0015,.0015,'metal',5);
+    }
+    m.cyl(0x435864,-.071,.154,-.061,.032,.032,.046,0,0,PI/2,'metal',20);
+    m.cyl(IRON,-.094,.154,-.061,.027,.027,.014,0,0,PI/2,'metal',16);
+    m.cyl(BRASS,-.103,.154,-.061,.026,.023,.007,0,0,PI/2,'metal',20);
+    m.cyl(INK,-.107,.154,-.061,.021,.021,.003,0,0,PI/2,'metal',20);
+    // Split compass needle set into the port-side dial.
+    for(const side of [-1,1]){
+      m.poly(side>0?GOLD:STEEL,-.109,.154,-.061,[[0,side*.019],[-.006,0],[.006,0]],
+        .002,0,0,-PI/2,.46,'metal');
+    }
+    m.cyl(0x3e525d,0,.221,-.061,.033,.033,.036,0,0,0,'metal',20);
+    m.cyl(BRASS,0,.239,-.061,.028,.036,.009,0,0,0,'metal',20);
+    m.cyl(INK,0,.244,-.061,.019,.019,.004,0,0,0,'metal',16);
+    m.box(STEEL,0,.246,-.061,.005,.003,.030,0,.33,0,'metal');
     for(let i=0;i<7;i++){
       const a=i*2*PI/7;
       m.rod(GOLD,[Math.cos(a)*.034,.205,-.061+Math.sin(a)*.034],
         [Math.cos(a)*.034,.231,-.061+Math.sin(a)*.034],.003,.003,'metal');
     }
-    grip(m,0,-.062,.104,0x455a63);triggerGuard(m,.049);
-    triggerHand(m,p,{x:.026,y:-.108,z:.115});
+    // This stock is deeper than the other rifles. Seat the guard and lever
+    // beneath the timber so the gloved index can reach the trigger.
+    m.rod(0x455a63,[0,-.084,.104],[0,-.257,.164],.052,.043);
+    m.rod(BRASS,[0,-.247,.161],[0,-.260,.165],.045,.044,'metal');
+    m.tube(BRASS,[[0,-.077,-.038],[0,-.142,-.034],[0,-.181,-.012],
+      [0,-.183,.041],[0,-.158,.076],[0,-.122,.091]],.008,'metal',16);
+    m.tube(IRON,[[0,-.099,.028],[0,-.127,.033],[0,-.144,.044],
+      [0,-.161,.034]],.008,'metal',9);
+    triggerHand(m,p,{x:.026,y:-.166,z:.154});
   });
-  b.add('support',m=>supportHand(m,p,{x:-.044,y:-.050,z:-.318,round:.037}),[-.044,-.050,-.318]);
+  b.add('support',m=>supportHand(m,p,{x:-.038,y:-.089,z:-.454,round:.052}),[-.038,-.089,-.454]);
   b.add('harpoon',m=>{
     m.rod(STEEL,[0,.094,.049],[0,.094,-.682],.013,.011,'metal');
     m.rod(BRASS,[0,.094,.056],[0,.094,-.052],.020,.018,'metal');
@@ -522,8 +576,7 @@ function bomba(b,p){
     m.poly(0x684842,0,.195,-.143,[[-.038,-.067],[.036,-.067],[.036,.067],[-.038,.067]],.007,.004,-PI/2);
     m.poly(0xffd67f,0,.202,-.143,[[-.015,.049],[.023,.049],[.004,.005],
       [.028,.005],[-.023,-.050],[-.004,-.009],[-.027,-.009]],.007,.003,-PI/2);
-    grip(m,0,-.080,.114,0x654644);triggerGuard(m,.067);
-    triggerHand(m,p,{x:.029,y:-.120,z:.118});
+    pistolGrip(m,p,-.080,.114,0x654644,.067);
   });
   b.add('support',m=>supportHand(m,p,{x:-.068,y:-.103,z:-.267,round:.068}),[-.068,-.103,-.267]);
   b.add('cartridge',m=>{
@@ -633,8 +686,8 @@ export function makeUndeadWeapon(id){
       const harpoon=parts.harpoon;
       harpoon.position.z=-kick*.075+reloadBend*.20;
       harpoon.scale.z=1-.09*reloadBend;
-      support.position.z+=.13*reloadBend;
-      support.position.y-=.01*reloadBend;
+      support.position.set(...source.parts.support.origin);
+      support.rotation.set(0,0,0);
     }else if(name==='geada'){
       spin+=delta*(.65+skill*5+kick*2.6);
       parts.crystal.rotation.z=spin*.43;

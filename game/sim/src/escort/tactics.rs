@@ -7,6 +7,33 @@ fn bearing(angle: f32) -> Vec3 {
 }
 
 impl Cart {
+    /// Estimate where a returning guard can meet the moving cart. Follow
+    /// the public rail around bends, never a hidden player's trajectory.
+    fn interception(&self, z: &Enemy, screen: bool) -> Option<(Vec3, Vec3)> {
+        let gap = dist(z.pos, self.pos);
+        if gap <= 14. || !self.moving() {
+            return None;
+        }
+        let pace = (z.hero?.speed * z.travel_pace()).max(1.);
+        let finish = self
+            .first
+            .filter(|d| !d.complete)
+            .map_or(self.total, |d| d.meters);
+        let ahead = ((gap - 6.) * self.push_speed() / pace).min(18.);
+        // A free gunner covers the exit from the bend. The lead and the
+        // second guard still take the direct approach. Converge near it.
+        let extra = if screen {
+            ((gap - 14.) * 0.4).min(z.d.range * 0.5).min(10.)
+        } else {
+            0.
+        };
+        let m = (self.travel + ahead + extra).min(finish - 2.);
+        let spot = self.at(m);
+        let forward = (self.at(m + 1.) - self.at(m - 1.)).try_normalize()?;
+        // Use the defender's right, matching the near-cart formation.
+        Some((spot, Vec3::new(-forward.z, 0., forward.x)))
+    }
+
     fn axis(&self) -> Vec3 {
         let ahead = self.at(self.travel + 5.);
         let behind = self.at(self.travel - 5.);
@@ -53,7 +80,7 @@ impl Game {
         let mates = if z.ally { &self.allies } else { &self.enemies };
         if mates.iter().any(|a| {
             a.id != z.id && a.valid() && matches!(a.tactic, Tactic::Capture | Tactic::Defend)
-                && a.plan.is_some_and(|p| p.y > 2.)
+                && a.plan.is_some_and(|p| p.y > 1.)
         }) {
             return None;
         }
@@ -69,16 +96,13 @@ impl Game {
         let samples = [(-4., 2.), (0., 5.), (5., 3.), (10., 2.), (16., 1.)]
             .map(|(ahead, weight)| (c.at(c.travel + ahead), weight));
         let lane = |p: Vec3, target: Vec3| {
-            dist(p, target) <= reach
-                && visible_segment(
-                    &self.world.obstacles,
-                    p + Vec3::Y * (z.d.height * 0.65 + 0.12),
-                    target + Vec3::Y * 1.25,
-                    0.015,
-                )
+            let aim = target + Vec3::Y * 1.25;
+            dist(p, target) <= reach && self.team_lane_clear(z, p, aim)
         };
         let score = |p: Vec3| {
-            if !self.world.can_stand_height(p, z.d.radius + 0.05, z.d.height)
+            if !self
+                .world
+                .can_stand_height(p, z.d.radius + 0.05, z.d.height)
                 || self.hazard_at(p, z.d.radius, z.ally)
             {
                 return None;
@@ -102,10 +126,10 @@ impl Game {
         // bot at the foot of the stairs. No route search is performed here.
         if matches!(z.tactic, Tactic::Capture | Tactic::Defend) {
             if let Some(p) = z.plan.filter(|&p| {
-                p.y > 2. && dist(z.pos, p) <= max_travel + 4.
+                p.y > 1. && dist(z.pos, p) <= max_travel + 4.
                     && self.world.walkable.iter().any(|&i| {
                         self.world.obstacles.get(i).is_some_and(|o| {
-                            o.w.min(o.d) >= 4. && o.h == p.y && overlaps_horizontal(o, p, 0.)
+                            o.firing_platform() && o.h == p.y && overlaps_horizontal(o, p, 0.)
                         })
                     })
                     && score(p).is_some()
@@ -116,17 +140,19 @@ impl Game {
         let mut best = None;
         for &i in &self.world.walkable {
             let Some(o) = self.world.obstacles.get(i) else { continue };
-            if o.h < 2.5 || o.w.min(o.d) < 4. {
+            if !o.firing_platform() {
                 continue;
             }
             let center = Vec3::new(o.x, o.h, o.z);
             if dist(center, z.pos) > max_travel || dist(center, c.pos) > reach + 8. {
                 continue;
             }
-            // Try the landing centre first and then a point toward the
-            // approaching rail, clear of the edge and its breastworks.
-            let offset = flat(samples[2].0 - center).normalize_or_zero() * 1.5;
-            for p in [center, center + offset] {
+            // Check both shoulders of the parapet as well. A tall pier
+            // or a low angle down to the cart can block the central shot.
+            let inset = (o.w.min(o.d) * 0.5 - z.d.radius - 0.1).clamp(0., 1.5);
+            let offset = flat(samples[2].0 - center).normalize_or_zero() * inset;
+            let sideways = Vec3::new(offset.z, 0., -offset.x);
+            for p in [center, center + offset, center + sideways, center - sideways] {
                 if let Some(value) = score(p) {
                     let value = value - dist(p, z.pos) * 0.15;
                     if value > 0. && best.is_none_or(|(old, _)| value > old) {
@@ -294,7 +320,7 @@ impl Game {
         let player_present = z.ally && self.player_at_cart();
         let urgent = self.mission.remaining < 12.
             || c.total - c.travel < 5.
-            || self.rival_level(z.ally) > 0 && c.countdown <= 0. && !self.cart_allows_regroup();
+            || c.countdown <= 0. && !self.cart_allows_regroup();
         let backup = self.rival_level(z.ally) == 2
             && !attack
             && c.attackers > 0
@@ -310,7 +336,11 @@ impl Game {
             || (attack && c.defenders > 1)
             || backup;
         let reserve = rank == 1 && !player_present && (need_help || urgent);
-        let escort = rank == 0 && (!player_present || attack || urgent) || reserve;
+        // A replacement can win the next assignment before arriving.
+        // Keep the last occupant on the cart until the handoff is real.
+        let escort = rank == 0 && (!player_present || attack || urgent)
+            || reserve
+            || self.last_on_objective(z);
         if rank > 0 && !escort && !urgent && dist(leading.pos, c.pos) <= 18. {
             if let Some(p) = self.escort_vantage(z, observed) {
                 return Some((if attack { Tactic::Capture } else { Tactic::Defend }, p));
@@ -326,8 +356,8 @@ impl Game {
             } else {
                 c.defenders > 1
             };
-            // Let a brawler close a short gap to an exposed foe. If it is
-            // the last body in overtime it must still defend the cart.
+            // A swing still works under a cart order. Leave the formation
+            // to chase only if that won't surrender the last occupied spot.
             if contact
                 && (within_reach
                     || !escort && dist(foe, c.pos) < 9.
@@ -335,6 +365,7 @@ impl Game {
                         && gap <= 6.8
                         && dist(foe, c.pos) < 6.3
                         && z.hp > z.hp_max * 0.42)
+                && !self.abandons_objective(z, Some(foe))
                 || !escort
                     && !contact
                     && gap < z.d.range
@@ -406,7 +437,7 @@ impl Game {
         } else {
             Tactic::Defend
         };
-        let fits = |p: Vec3| {
+        let open = |p: Vec3| {
             self.world
                 .can_stand_height(p, z.d.radius + 0.05, z.d.height)
                 && self
@@ -415,6 +446,68 @@ impl Game {
                     .as_ref()
                     .is_none_or(|rooms| rooms.iter().all(|r| !r.inside(p)))
                 && !self.hazard_at(p, z.d.radius, z.ally)
+        };
+        if !attack
+            && self.cart_allows_regroup()
+            && observed.is_none_or(|p| dist(z.pos, p) > z.d.range)
+        {
+            let screen = !escort && !contact && level > 0;
+            if let Some((at, normal)) = c.interception(z, screen) {
+                // Leave one shoulder free for the other guard. Once the cart
+                // stops or comes close, resume the normal contest formation.
+                let offset = wish.dot(across).signum() * if escort { 1.55 } else { 4.2 };
+                let usable = |p: &Vec3| {
+                    open(*p)
+                        && visible_segment(
+                            &self.world.obstacles,
+                            *p + Vec3::Y * 1.3,
+                            at + Vec3::Y * 1.28,
+                            0.01,
+                        )
+                };
+                // The lower squad slot keeps its lane, so both gunners
+                // don't swap sides on the same decision. In a narrow cut
+                // an occupied post is still better than abandoning the rail.
+                let reserved = |p: Vec3| {
+                    screen
+                        && mates.iter().filter(eligible).any(|a| {
+                            a.squad < z.squad
+                                && a.tactic == Tactic::Defend
+                                && a.plan.is_some_and(|post| dist(p, post) < 2.5)
+                        })
+                };
+                let mut spots = [offset, -offset, 0., offset * 0.65, -offset * 0.65]
+                    .into_iter()
+                    .take(if screen { 5 } else { 3 })
+                    .map(|d| at + normal * d)
+                    .filter(usable);
+                if let Some(first) = spots.next() {
+                    let chosen = if reserved(first) {
+                        spots.find(|&p| !reserved(p)).unwrap_or(first)
+                    } else {
+                        first
+                    };
+                    // Track smooth motion along the rail. When a corner
+                    // would flip the gunner to a new lane, keep a safe
+                    // post that still covers this section of the track.
+                    if screen && z.tactic == Tactic::Defend && z.stuck_time < 0.6 {
+                        if let Some(p) = z.plan.filter(|&p| {
+                            p.y == 0.
+                                && (p - chosen).dot(normal).abs() >= 2.5
+                                && dist(p, at) < 5.
+                                && (p - at).cross(normal).y.abs() < 1.6
+                                && !reserved(p)
+                                && usable(&p)
+                        }) {
+                            return Some((desired, p));
+                        }
+                    }
+                    return Some((desired, chosen));
+                }
+            }
+        }
+        let fits = |p: Vec3| {
+            open(p)
                 && if escort {
                     self.at_cart(p, z.d.height)
                 } else {
@@ -426,6 +519,28 @@ impl Game {
                     )
                 }
         };
+        // Step into reach from inside the ring. Keep the direct approach
+        // on our side of the chassis, never path around it to chase bait.
+        if let Some(foe) = observed.filter(|_| contact && self.last_escort(z)) {
+            let gap = dist(z.pos, foe);
+            let reach = z.d.range;
+            if gap <= reach + 2. * ESCORT_RADIUS {
+                let step = (gap - reach + 0.25).max(0.);
+                let p = flat(z.pos) + flat(foe - z.pos).normalize_or_zero() * step;
+                if self.at_cart(p, z.d.height)
+                    && open(p)
+                    && self.world.walk_segment(z.pos, p, z.d.radius, z.d.height)
+                    && visible_segment(
+                        &self.world.obstacles,
+                        p + Vec3::Y * z.d.height * 0.7,
+                        foe + Vec3::Y,
+                        0.03,
+                    )
+                {
+                    return Some((desired, p));
+                }
+            }
+        }
         // The last guard can change shoulders on the cart without leaving
         // its capture radius or running directly into a distant gun.
         if let Some(source) = z.awareness.incoming(self.time).filter(|_| {
@@ -555,6 +670,262 @@ mod tests {
     }
 
     #[test]
+    fn last_cart_fighter_keeps_swinging_without_chasing_outside_in_overtime() {
+        let mut g = farol_terrace();
+        g.mission.overtime = true;
+        g.mission.cart.countdown = 0.;
+        let cart = g.mission.cart.pos;
+        let hero = data().fighters.iter().find(|h| h.id == "marujo").unwrap();
+        let mut guard = g.squad_member(hero, true, 0);
+        guard.hp = guard.hp_max;
+        guard.pos = cart + Vec3::Z * (ESCORT_RADIUS - 0.25);
+        guard.spawn_protection = 0.;
+        let bait = guard.pos + Vec3::Z * (guard.d.range + 0.35);
+        g.allies = vec![guard];
+        let guard = &g.allies[0];
+        assert!(g.last_escort(guard));
+        let (order, pos) = g.escort_order(guard, Some(bait)).expect("hold the cart");
+        assert_eq!(order, Tactic::Capture);
+        assert!(g.at_cart(pos, guard.d.height));
+        // The player steps in before the next HUD count.
+        g.player.down = 0.;
+        g.player.hp = 100.;
+        g.player.spawn_protection = 0.;
+        g.player.pos = cart + Vec3::X * 2.;
+        assert!(!g.last_escort(guard));
+        assert!(g.escort_order(guard, Some(bait)).is_none());
+    }
+
+    #[test]
+    fn injured_guard_hands_off_only_to_an_actual_occupant() {
+        let mut g = farol_terrace();
+        let cart = g.mission.cart.pos;
+        g.mission.cart.countdown = 0.;
+        g.mission.cart.attackers = 1;
+        let hero = data().fighters.iter().find(|h| h.id == "marujo").unwrap();
+        let mut guard = g.squad_member(hero, true, 0);
+        guard.pos = cart + Vec3::Z * 2.6;
+        guard.hp = guard.hp_max * 0.3;
+        guard.capture = true;
+        guard.tactic = Tactic::Capture;
+        guard.spawn_protection = 0.;
+        let mut partner = guard.clone();
+        partner.id = g.id();
+        partner.squad = 1;
+        partner.pos = cart - Vec3::Z * 5.;
+        partner.hp = partner.hp_max;
+        g.allies = vec![guard, partner];
+        let assignment = |g: &Game| g.escort_order(&g.allies[0], None);
+        assert!(g.last_escort(&g.allies[0]));
+        let (_, handoff) = assignment(&g).unwrap();
+        assert!(
+            g.at_cart(handoff, g.allies[0].d.height),
+            "partner is still on the way"
+        );
+        g.allies[1].pos = cart - Vec3::Z * 2.6;
+        assert!(!g.last_escort(&g.allies[0]));
+        assert!(assignment(&g).is_none_or(|(_, p)| !g.at_cart(p, g.allies[0].d.height)));
+    }
+
+    #[test]
+    fn guard_closes_the_gap_within_the_cart_radius() {
+        let mut g = farol_terrace();
+        g.mission.overtime = true;
+        g.mission.cart.countdown = 0.;
+        let cart = g.mission.cart.pos;
+        let hero = data().fighters.iter().find(|h| h.id == "ferreiro").unwrap();
+        let mut guard = g.squad_member(hero, true, 0);
+        guard.pos = cart + Vec3::Z * 2.2;
+        guard.spawn_protection = 0.;
+        guard.hp = guard.hp_max;
+        g.allies = vec![guard];
+        let guard = &g.allies[0];
+        let foe = guard.pos + Vec3::Z * (guard.d.range + 0.65);
+        assert!(g.last_escort(guard));
+        let (_, p) = g.escort_order(guard, Some(foe)).expect("stay on the cart");
+        assert!(g.at_cart(p, guard.d.height));
+        assert!(dist(p, foe) <= guard.d.range, "move into striking range");
+        assert!(g
+            .world
+            .walk_segment(guard.pos, p, guard.d.radius, guard.d.height));
+    }
+
+    #[test]
+    fn escort_intercept_keeps_the_two_guards_on_opposite_shoulders() {
+        let mut g = farol_terrace();
+        g.party_bots = true;
+        g.config.difficulty = 2;
+        g.allies.remove(1); // both remaining squad indices are even
+        let c = &mut g.mission.cart;
+        c.attacking = false;
+        c.countdown = 0.;
+        c.attackers = 2;
+        c.travel = 1.;
+        c.pos = c.at(c.travel);
+        *g.world.obstacles.last_mut().unwrap() = c.body();
+        for z in &mut g.allies {
+            z.pos = c.at(23.);
+            z.spawn_protection = 0.;
+            z.tactic = Tactic::Capture;
+        }
+        // The first stretch runs east. Keep the guard and their backup on
+        // separate sides of this straight even as the payload stops.
+        let sides = |g: &Game| {
+            [0, 1].map(|i| {
+                let (order, p) = g.escort_order(&g.allies[i], None).unwrap();
+                assert_eq!(order, Tactic::Capture);
+                (p.z - g.mission.cart.pos.z).signum()
+            })
+        };
+        let moving = sides(&g);
+        assert_ne!(moving[0], moving[1]);
+        g.mission.cart.defenders = 1;
+        assert_eq!(sides(&g), moving);
+    }
+
+    #[test]
+    fn escort_intercept_splits_free_gunners_but_releases_a_vacated_post() {
+        let mut g = farol_terrace();
+        g.party_bots = true;
+        g.config.difficulty = 2;
+        let c = &mut g.mission.cart;
+        c.attacking = false;
+        c.countdown = 0.;
+        c.attackers = 1;
+        c.travel = 1.;
+        c.pos = c.at(c.travel);
+        *g.world.obstacles.last_mut().unwrap() = c.body();
+        for (i, z) in g.allies.iter_mut().enumerate() {
+            z.pos = c.at(if i == 0 { 23. } else { 63. });
+            z.spawn_protection = 0.;
+            z.tactic = if i == 0 {
+                Tactic::Capture
+            } else {
+                Tactic::Defend
+            };
+        }
+        let goal = |g: &Game| {
+            let (tactic, p) = g.escort_order(&g.allies[2], None).unwrap();
+            assert_eq!(tactic, Tactic::Defend);
+            p
+        };
+        let first = goal(&g);
+        g.allies[1].plan = Some(first);
+        let other = goal(&g);
+        assert!(dist(first, other) >= 2.5, "both gunners chose {first:?}");
+        g.allies[1].tactic = Tactic::Retreat;
+        assert_eq!(goal(&g), first);
+        g.allies[1].tactic = Tactic::Defend;
+        g.allies[1].hp = 0.;
+        assert_eq!(goal(&g), first);
+
+        // A small shift along an open lane should follow the cart.
+        // Keep the post only if picking a new one would switch sides.
+        let (_, normal) = g.mission.cart.interception(&g.allies[2], true).unwrap();
+        let along = Vec3::new(normal.z, 0., -normal.x);
+        g.allies[2].plan = Some(first - along * 0.25);
+        assert_eq!(goal(&g), first);
+
+        // Returning to the preferred side every time a reservation lapses
+        // makes a gunner zigzag when the predicted spot brushes a corner.
+        g.allies[2].plan = Some(other);
+        assert_eq!(goal(&g), other);
+        g.allies[2].plan = Some(other + Vec3::X * 25.);
+        assert_eq!(goal(&g), first);
+    }
+
+    #[test]
+    fn escort_intercept_limits_the_extra_lead_to_a_gunners_reach_and_delivery() {
+        let mut g = farol_terrace();
+        let c = &mut g.mission.cart;
+        c.attacking = false;
+        c.countdown = 0.;
+        c.attackers = 2;
+        c.travel = 5.;
+        c.pos = c.at(c.travel);
+        let gunner = &mut g.allies[1];
+        gunner.pos = c.at(c.travel + 60.);
+        let guard = c.interception(gunner, false).unwrap().0;
+        let screen = c.interception(gunner, true).unwrap().0;
+        let lead = dist(guard, screen);
+        assert!(lead > 1. && lead <= (gunner.d.range * 0.5).min(10.) + 0.01);
+
+        c.first = Some(Delivery {
+            meters: c.travel + 9.,
+            ..Default::default()
+        });
+        assert!(dist(c.interception(gunner, true).unwrap().0, c.at(c.travel + 7.)) < 0.01);
+    }
+
+    #[test]
+    fn escort_intercept_aims_along_the_rail_only_while_returning_to_a_moving_cart() {
+        let mut g = farol_terrace();
+        g.allies.truncate(1);
+        let c = &mut g.mission.cart;
+        c.attacking = false;
+        c.countdown = 0.;
+        c.attackers = 2;
+        c.travel = 5.;
+        c.pos = c.at(c.travel);
+        let cart = c.pos;
+        let approach = c.at(c.travel + 60.);
+        *g.world.obstacles.last_mut().unwrap() = c.body();
+        g.allies[0].pos = approach;
+        let goal = |g: &Game| {
+            let (order, p) = g.escort_order(&g.allies[0], None).unwrap();
+            assert_eq!(order, Tactic::Capture);
+            p
+        };
+        let p = goal(&g);
+        assert!(dist(p, cart) > ESCORT_RADIUS, "still chasing {p:?}");
+        assert!((5..=24).any(|m| dist(p, g.mission.cart.at(m as f32)) < ESCORT_RADIUS));
+        assert!(g
+            .world
+            .can_stand_height(p, g.allies[0].d.radius, g.allies[0].d.height));
+
+        g.mission.cart.defenders = 1;
+        assert!(dist(goal(&g), cart) < ESCORT_RADIUS);
+        g.mission.cart.defenders = 0;
+        g.mission.overtime = true;
+        assert!(dist(goal(&g), cart) < ESCORT_RADIUS);
+        g.mission.overtime = false;
+        g.mission.cart.first = Some(Delivery {
+            meters: 11.,
+            ..Default::default()
+        });
+        assert!(dist(goal(&g), cart) < ESCORT_RADIUS);
+        g.mission.cart.first = None;
+        g.allies[0].pos = cart + Vec3::X * 7.;
+        assert!(dist(goal(&g), cart) < ESCORT_RADIUS);
+        g.allies[0].pos = approach;
+        g.mission.cart.attacking = true;
+        assert!(dist(goal(&g), cart) < ESCORT_RADIUS);
+    }
+
+    #[test]
+    fn escort_terrace_uses_a_lower_ridge_that_covers_the_active_track() {
+        let mut g = farol_terrace();
+        g.mission.cart.travel = 1.;
+        g.mission.cart.pos = g.mission.cart.at(1.);
+        *g.world.obstacles.last_mut().unwrap() = g.mission.cart.body();
+        g.allies[0].pos = g.mission.cart.pos + Vec3::Y * 1.06;
+        g.allies[1].pos = Vec3::new(-54., 0., -8.);
+        let (order, p) = g.escort_order(&g.allies[1], None).unwrap();
+        assert_eq!(order, Tactic::Capture);
+        assert!(p.y > 1. && p.y < 2., "{p:?}");
+        let z = &g.allies[1];
+        assert!(g.world.walk_segment(z.pos, p, z.d.radius, z.d.height));
+        g.allies[1].plan = Some(p);
+        g.allies[1].tactic = order;
+        assert_eq!(g.escort_vantage(&g.allies[2], None), None);
+        assert_eq!(g.escort_order(&g.allies[1], None), Some((order, p)));
+        g.mission.remaining = 5.;
+        assert!(g
+            .escort_order(&g.allies[1], None)
+            .is_none_or(|(_, q)| q.y <= 1.));
+    }
+
+    #[test]
     fn escort_terrace_keeps_the_ascent_and_one_gunner_per_team() {
         let mut g = farol_terrace();
         let (order, p) = g.escort_order(&g.allies[1], None).unwrap();
@@ -568,14 +939,48 @@ mod tests {
         g.allies[1].plan = Some(p);
         g.allies[1].tactic = order;
         // A sighting around the public objective should not cancel the climb.
-        assert_eq!(g.escort_order(&g.allies[1], Some(g.mission.cart.pos)), Some((order, p)));
-        assert!(g.escort_order(&g.allies[0], None).is_some_and(|(_, q)| q.y < 2.));
-        assert!(g.escort_order(&g.allies[2], None).is_none_or(|(_, q)| q.y < 2.));
+        assert_eq!(
+            g.escort_order(&g.allies[1], Some(g.mission.cart.pos)),
+            Some((order, p))
+        );
+        assert!(g
+            .escort_order(&g.allies[0], None)
+            .is_some_and(|(_, q)| q.y < 2.));
+        assert!(g
+            .escort_order(&g.allies[2], None)
+            .is_none_or(|(_, q)| q.y < 2.));
 
         // The support member can cover the same route with its own shorter
         // weapon whenever the first gunner is unavailable.
         g.allies[1].hp = 0.;
-        assert!(g.escort_order(&g.allies[2], None).is_some_and(|(_, q)| q.y > 2.));
+        assert!(g
+            .escort_order(&g.allies[2], None)
+            .is_some_and(|(_, q)| q.y > 2.));
+    }
+
+    #[test]
+    fn escort_terrace_yields_to_a_partial_delivery_or_a_faster_return() {
+        let mut g = farol_terrace();
+        g.party_bots = false;
+        assert_eq!(g.rival_level(true), 0);
+        g.mission.cart.attacking = false;
+        g.mission.cart.countdown = 0.;
+        let high = |g: &Game| {
+            g.escort_order(&g.allies[1], None)
+                .is_some_and(|(_, p)| p.y > 1.)
+        };
+        assert!(high(&g));
+        g.mission.cart.first = Some(Delivery {
+            meters: g.mission.cart.travel + 6.,
+            ..Default::default()
+        });
+        assert!(!high(&g), "six metres to beat the first delivery");
+        g.mission.cart.first = Some(Delivery {
+            complete: true,
+            seconds: g.mission.cart.elapsed + 7.,
+            ..Default::default()
+        });
+        assert!(!high(&g), "seven seconds to beat the first delivery");
     }
 
     #[test]

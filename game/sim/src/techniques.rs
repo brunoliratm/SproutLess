@@ -612,8 +612,8 @@ impl Game {
             }
             if mobile {
                 let healed = self.restore_by(Some(caster), t, 18.);
-                if healed > 0. && caster != t {
-                    self.beam(origin, self.target_body(t), "spark", "#7effb9", false);
+                if healed > 0. && caster != t && self.exposed_target(t) {
+                    self.support_pulse(caster, t, "medico");
                 }
             } else {
                 let shield = if t == Target::Player { self.player.shield } else { self.bot(t).shield };

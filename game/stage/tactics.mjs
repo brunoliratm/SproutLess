@@ -5,8 +5,10 @@
 import * as T from 'three';
 import { Kit, face, pictogram, miniFlower } from './details.mjs';
 import { gardenDesign, lanePath } from './guardians.mjs';
-import { placeHeights } from './relevo.mjs';
+import { placeHeights, lookout } from './relevo.mjs';
 import { stationFloor } from './bases.mjs';
+import { apronRadius, laneHalf, gateRadius, bedRadius } from './canteiros.mjs';
+import { varandas } from './varandas.mjs';
 import { routes } from './escolta.mjs';
 import { caminhosDaFazenda, direcao, leira, muda, samambaia, soloDoMapa, tufo } from './folhagem.mjs';
 
@@ -1363,6 +1365,7 @@ function planArena(id,runtime,design) {
         plan.garden=garden;
         plan.walkable=terrain.walkable;
         plan.heights=terrain.heights;
+        for(const bank of plan.heights.banks)lookout(plan,bank);
         plan.pickups=[];
         for(const [x,z] of runtime.pickups)plan.pickups.push(gardenPickup([x*1.27,z],plan));
     }else plan.pickups=runtime.pickups.map(point=>pickupNear(point,plan));
@@ -3997,7 +4000,8 @@ function fern(k,x,z,y,size,tone){
     k.part(samambaia,[x,y,z],[size,size,size],tone,[0,direcao(x,z),0]);
 }
 function smallMushroom(k,x,z,size,p){
-    k.part(cylinder,[x,size*.48,z],[size*.16,size*.80,size*.16],p.trim);
+    if(!k.canPlant(x,z,size*.53))return;
+    k.part(cylinder,[x,size*.44-.04,z],[size*.16,size*.88+.08,size*.16],p.trim);
     k.ball([x,size*.92,z],[size*.53,size*.27,size*.53],p.roof);
     k.ball([x+size*.12,size*1.12,z+.03],[size*.105,size*.055,size*.10],p.glow,[0,0,0],'light');
 }
@@ -4026,9 +4030,9 @@ function gardenGround(k,plan,p){
         const height=.062+lane*.021;
         const tone=cold?(plan.id==='neve'?'#a8bccc':'#726588'):p.floor[0];
         const reach=length-2.35;
-        strip(k,0,reach,-1.66,1.66,height,p.shade,true);
+        strip(k,0,reach,-laneHalf,laneHalf,height,p.shade,true);
         strip(k,0,reach,-1.515,1.515,height+.004,tone);
-        k.disc(gx,gz,1.71,1.71,p.shade,height+.006);
+        k.disc(gx,gz,gateRadius,gateRadius,p.shade,height+.006);
         k.disc(gx,gz,1.50,1.50,tone,height+.012,'trail');
         for(let t=2.38,n=0;t<reach-.65;t+=1.35,n++){
             const {dx,dz}=sample(t);
@@ -4063,7 +4067,7 @@ function gardenGround(k,plan,p){
     }
     // The central paved apron has room to circle the broto, with smaller
     // prepared planting beds along the different approaches.
-    k.disc(...core,3.65,3.65,p.shade,.148);
+    k.disc(...core,apronRadius,apronRadius,p.shade,.148);
     k.disc(...core,3.52,3.52,p.floor[0],.151);
     k.disc(...core,2.12,2.12,p.accent,.155);
     k.disc(...core,1.98,1.98,p.floor[1],.158);
@@ -4077,7 +4081,7 @@ function gardenGround(k,plan,p){
         k.ground(core[0]+3.18*Math.sin(a),core[1]+3.18*Math.cos(a),.35,.14,p.trim,a,.154);
     }
     for(const [x,z] of [gardenPoints(plan.garden)[2],...beds]){
-        k.disc(x,z,.86,.86,p.shade,.163);
+        k.disc(x,z,bedRadius,bedRadius,p.shade,.163);
         k.disc(x,z,.76,.76,p.floor[1],.166);
         for(let i=0;i<6;i++){
             const a=i*TAU/6;
@@ -4085,6 +4089,46 @@ function gardenGround(k,plan,p){
         }
     }
 }
+// Plant clustered borders in the gaps between lanes. Test the full patch,
+// including the outer leaves, against every junction and respawn approach.
+function gardenBorders(k,plan,p){
+    const rng=new Kit(3803),{core,lanes,beds,gates}=plan.garden;
+    const clear=[...beds,...gates,...plan.pickups];
+    const cold=plan.id==='neve',urban=plan.id==='neon',cave=plan.id==='fungos';
+    const tones=urban?['#568d88','#69ab94']:['#669645','#92ad41','#a7bb5a'];
+    function clump(x,z){
+        if(!k.canPlant(x,z,.77)||!freeDecoration(plan,x,z,.8)
+            ||clear.some(([a,b])=>Math.hypot(x-a,z-b)<1.68))return;
+        clear.push([x,z]);
+        const phase=direcao(x,z),tone=rng.choose(tones);
+        if(cave)smallMushroom(k,x,z,.49,p);
+        else if(cold||urban||phase%4>1){
+            k.part(chip,[x,.057,z],[.42,.28,.28],cold?'#dce7ee':p.shade,[.28,phase,.13],'ground');
+        }else fern(k,x,z,.026,.76,tone);
+        for(let i=0;i<7;i++){
+            const a=phase+2.4*i, d=rng.rand(.21,.53);
+            const u=x+Math.sin(a)*d,v=z+Math.cos(a)*d;
+            const size=rng.rand(.52,1.03);
+            if(i===1||i===3){
+                if(cave)smallMushroom(k,u,v,.23+size*.1,p);
+                else if(cold||urban)k.part(chip,[u,.03,v],[.19,.14,.18],cold?'#acc2d4':p.beam,[.05,a,.2],'ground');
+                else miniFlower(k,u,v,.028,rng.choose(['#ffeea6','#ff9874','#fff4da']),.26+.11*size);
+            }else k.part(tufo,[u,-.04,v],[size,size*.82,size],
+                cold?'#729ba0':cave?'#8b77a4':rng.choose(tones),[0,a,0],'ground');
+        }
+    }
+    for(let i=0;i<22;i++){
+        const a=TAU*i/22,d=rng.rand(4.49,5.28);
+        clump(core[0]+d*Math.sin(a),core[1]+d*Math.cos(a));
+    }
+    for(const points of lanes){
+        const {length,at}=lanePath(points);
+        for(const side of [-1,1])for(let t=5;t<length-2;t+=rng.rand(3.1,6.2)){
+            clump(...at(length-t,side*rng.rand(2.53,3.21)));
+        }
+    }
+}
+
 // Small details on the two strips behind the broto. Leave the retreat and
 // respawn area walkable, with a clear view over the low verge.
 function gardenVerge(k,plan,p){
@@ -4092,7 +4136,7 @@ function gardenVerge(k,plan,p){
     const clear=[...gardenPoints(plan.garden),...plan.pickups];
     for(const across of [true,false])for(let i=0;i<8;i++){
         const along=5.1+i*2.39+k.rand(-.4,.4),edge=k.rand(21.68,22.96);
-        const x=side*(across?along:edge),z=across?edge:along;
+        const x=side*(across?along:edge+plan.half[0]-24),z=across?edge:along;
         if(!freeDecoration(plan,x,z,.91)||clear.some(([a,b])=>Math.hypot(a-x,b-z)<1.95))continue;
         const turn=across?0:PI/2;
         if(['porto','neon','vulcao'].includes(plan.id)){
@@ -4110,6 +4154,7 @@ function gardenVerge(k,plan,p){
                 [.46,k.rand(.16,.39),.31],tone,[.06,k.rand(0,TAU),0],'ground');
             if(plan.id!=='neve')fern(k,x-.46,z+.17,.06,.64,'#7a984c');
         }else{
+            if(!k.canPlant(x,z,.91))continue;
             fern(k,x,z,.03,.97,plan.id==='outono'?'#ac763a':'#608046');
             fern(k,x+.4,z-.21,.03,.71,'#8ca951');
             if(i%3!==0)miniFlower(k,x-.1,z,.08,plan.id==='fazenda'?'#ffbe45':p.glow,.43);
@@ -4204,7 +4249,7 @@ function streetDecor(k,plan,p){
         if(Math.abs(x)<2.4||!freeDecoration(plan,x,z,.31))continue;
         switch(id){
             case 'vila':
-                if(i%2===0){k.disc(x,z,.30,.23,'#99b761',.011);fern(k,x,z,.03,.28,'#7aa34d');}
+                if(i%2===0&&k.canPlant(x,z,.30)){k.disc(x,z,.30,.23,'#99b761',.011);fern(k,x,z,.03,.28,'#7aa34d');}
                 break;
             case 'deserto':
                 if(i%3===0){
@@ -4375,7 +4420,7 @@ function animatedTacticalDetail(asset,plan){
 }
 
 export function buildTacticalMeshes(asset,plan,saveCover=null) {
-    const k=new Kit(Array.from(plan.id).reduce((n,c)=>n*37+c.charCodeAt(0),17191));
+    const k=new Kit(Array.from(plan.id).reduce((n,c)=>n*37+c.charCodeAt(0),17191),null,plan.canPlant);
     // Read exactly the triangles submitted by each prop, including its
     // rotated parts, without running the seeded decoration code twice.
     const cover=(o,p,kind,roomKind)=>{
@@ -4404,6 +4449,7 @@ export function buildTacticalMeshes(asset,plan,saveCover=null) {
         fixtures(k,room,p,lights);
         themedWalls(k,room,p);
         exteriorFacade(k,room,p);
+        if(plan.id==='vila'&&!room.base&&!room.gallery)varandas(k,room,p);
         thresholdAccents(k,room,p);
         for(const o of room.furniture){
             coverFloorAccent(k,o,p,room.kind);
@@ -4425,7 +4471,10 @@ export function buildTacticalMeshes(asset,plan,saveCover=null) {
         }
     }
     if(!asset)return;
-    if(plan.garden)gardenVerge(k,plan,p);
+    if(plan.garden){
+        gardenVerge(k,plan,p);
+        gardenBorders(k,plan,p);
+    }
     k.flush(asset,soloDoMapa(plan.id));
     if(!plan.long)animatedTacticalDetail(asset,plan);
     return lights;

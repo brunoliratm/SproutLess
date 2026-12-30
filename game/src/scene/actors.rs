@@ -21,6 +21,7 @@ pub(super) struct Stride {
     anim_time: f32,
     landing_impact: f32,
     feet: [PlantedFoot; 2],
+    untracked: ObservedGait,
     winding: bool,
     last_attack: f32,
     bite: BiteMotion,
@@ -61,6 +62,152 @@ impl PlantedFoot {
         goal
     }
 }
+// A guest receives positions but no GroundGait. The local player's first
+// person bob and audio also have their own clock. Derive a body phase from
+// distance in both cases, counting repeated frames only once.
+#[derive(Clone, Copy, Default)]
+struct ObservedGait {
+    phase: f32,
+    step: f32,
+    grounded: bool,
+    elapsed: f32,
+}
+
+impl ObservedGait {
+    fn advance(
+        &mut self,
+        delta: f32,
+        dt: f32,
+        grounded: bool,
+        height: f32,
+        speed: f32,
+        state: &mut State,
+    ) {
+        if dt > 0. {
+            if grounded && self.grounded {
+                self.elapsed += dt;
+                if delta > 0.00005 {
+                    // Prefer the simulation's velocity. A snapshot can cover
+                    // two frames now, three frames next, at constant speed.
+                    let speed = if speed > 0.01 {
+                        speed
+                    } else {
+                        delta / self.elapsed.min(0.09).max(dt)
+                    };
+                    let direction = Vec3::new(state.strafe, 0., state.forward);
+                    self.step =
+                        broto_sim::ground_step_length(height, state.running, direction, speed);
+                    self.phase = (self.phase + PI * delta / self.step).rem_euclid(2. * PI);
+                    self.elapsed = 0.;
+                }
+            } else {
+                self.elapsed = 0.;
+            }
+            self.grounded = grounded;
+        }
+        state.gait = self.phase;
+        state.step_length = self.step.max(0.20);
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+pub(super) struct LocalStride {
+    last: Option<Vec3>,
+    direction: Vec3,
+    movement: f32,
+    phase: ObservedGait,
+    feet: [PlantedFoot; 2],
+}
+
+fn plant_feet(
+    feet: &mut [PlantedFoot; 2],
+    model: &Model,
+    state: &mut State,
+    frame: (Vec3, Quat),
+    height: f32,
+    time: f32,
+) {
+    let Some(contacts) = model.ground_feet(time, state) else {
+        *feet = Default::default();
+        state.ankles = [None; 2];
+        return;
+    };
+    let (pos, orientation) = frame;
+    let center = space::flat(pos);
+    for ((foot, contact), goal) in feet.iter_mut().zip(contacts).zip(&mut state.ankles) {
+        let nominal = center + orientation * contact.position;
+        let target = foot.target(
+            nominal,
+            contact.swing,
+            0.14 * height,
+            state.movement < 0.035,
+        );
+        *goal = Some(orientation.inverse() * (target - center));
+    }
+}
+
+impl LocalStride {
+    fn sample(
+        &mut self,
+        p: &broto_sim::Player,
+        model: &Model,
+        state: &mut State,
+        time: f32,
+        dt: f32,
+    ) {
+        let rotation = Quat::from_rotation_y(PI - p.yaw);
+        let mut delta = space::flat(p.pos - self.last.replace(p.pos).unwrap_or(p.pos));
+        let teleported = delta.length() >= 1.8 && delta.length() > 18. * dt;
+        if teleported {
+            *self = Self {
+                last: Some(p.pos),
+                ..Self::default()
+            };
+            delta = Vec3::ZERO;
+        }
+        let forced = p.dash > 0. || p.tow_left > 0. || p.impulse.moving();
+        let grounded = p.grounded && !forced && !p.stance.active();
+        // The host sends the velocity after collision resolution. It
+        // remains valid on render frames between position snapshots.
+        let velocity = if teleported || forced {
+            Vec3::ZERO
+        } else {
+            space::flat(p.velocity)
+        };
+        if dt > 0. {
+            let drive = rotation.inverse() * velocity / velocity.length().max(0.75);
+            // Pass through a neutral stance when A/D reverses. Normalising
+            // after the blend would flip the whole pose in a single frame.
+            self.direction = self.direction.lerp(drive, 1. - (-dt * 12.).exp());
+            self.movement += (drive.length() - self.movement) * (1. - (-dt * 16.).exp());
+        }
+        state.strafe = self.direction.x;
+        state.forward = self.direction.z;
+        state.movement = self.movement;
+        self.phase.advance(
+            delta.length(),
+            dt,
+            grounded,
+            model.size.y,
+            velocity.length(),
+            state,
+        );
+        if grounded {
+            plant_feet(
+                &mut self.feet,
+                model,
+                state,
+                (p.pos, rotation),
+                model.size.y,
+                time,
+            );
+        } else {
+            self.feet = Default::default();
+            state.ankles = [None; 2];
+        }
+    }
+}
+
 impl Stride {
     fn new(z: &Enemy, time: f32) -> Self {
         let (phase, step_length, running) = z.gait().unwrap_or_else(|| {
@@ -79,6 +226,11 @@ impl Stride {
             anim_time: time,
             landing_impact: 0.,
             feet: [PlantedFoot::default(); 2],
+            untracked: ObservedGait {
+                phase,
+                step: step_length,
+                ..Default::default()
+            },
             winding: false,
             last_attack: 0.,
             bite: BiteMotion::default(),
@@ -201,6 +353,7 @@ impl Stride {
         } else {
             (s.windup - dt * 8.).max(0.)
         };
+        s.aim = f32::from(z.scope.unwrap_or_default()) / 255.;
         let (pitch, yaw) = z.aim_angles();
         let amount = 1. - (-dt * 22.).exp();
         s.aim_pitch += (pitch - s.aim_pitch) * amount;
@@ -246,10 +399,12 @@ impl Stride {
         // Stunned bodies still follow arcs under gravity, but cancel attack
         // preparation and keep voluntary locomotion frozen.
         if z.frozen > 0. {
+            self.untracked.grounded = false;
+            self.velocity = Vec3::ZERO;
+            self.lag_velocity = Vec3::ZERO;
             return;
         }
         self.anim_time += dt;
-        s.special = z.special;
         // Measure the distance actually covered, including steering and
         // collision resolution. Do not animate a blocked NPC from its wish.
         let weight = 1. - (-dt * 16.).exp();
@@ -264,6 +419,8 @@ impl Stride {
         if teleported {
             self.velocity = Vec3::ZERO;
             self.lag_velocity = Vec3::ZERO;
+            s.forward = 0.;
+            s.strafe = 0.;
             s.movement = 0.;
             if gait.is_none() {
                 s.running = 0.;
@@ -274,11 +431,19 @@ impl Stride {
         self.lag_velocity = self.lag_velocity.lerp(velocity, 1. - (-dt * 4.5).exp());
         let lag = (self.velocity - self.lag_velocity) / 2.5;
         s.motion_lag = Vec3::new(lateral.dot(lag), 0., view.dot(lag)).clamp_length_max(1.);
-        let speed = velocity.length();
-        let motion = self.velocity.normalize_or_zero();
-        let direction = (self.velocity.length() / 0.45).min(1.);
-        s.forward = view.dot(motion) * direction;
-        s.strafe = lateral.dot(motion) * direction;
+        // A position snapshot can be followed by several identical frames.
+        // Average the velocity before normalizing so those frames do not
+        // turn a steady sideways stride into a weak forward shuffle.
+        let observed = if gait.is_none() {
+            self.velocity
+        } else {
+            velocity
+        };
+        let speed = observed.length();
+        let drive = observed / speed.max(0.75);
+        let lean = 1. - (-dt * 12.).exp();
+        s.forward += (view.dot(drive) - s.forward) * lean;
+        s.strafe += (lateral.dot(drive) - s.strafe) * lean;
         let turn = if teleported {
             0.
         } else {
@@ -296,6 +461,15 @@ impl Stride {
                 * s.forward.max(0.)
                 * (speed / 3.).min(1.);
             s.running += (run - s.running) * weight;
+            let grounded = !airborne && !teleported && !z.impulse.moving() && !z.d.fly;
+            self.untracked.advance(
+                distance,
+                dt,
+                grounded,
+                z.d.height,
+                space::flat(z.velocity).length(),
+                s,
+            );
         }
     }
     fn ground_feet(&mut self, z: &Enemy, model: &Model) {
@@ -304,23 +478,14 @@ impl Stride {
             self.s.ankles = [None; 2];
             return;
         }
-        let Some(feet) = model.ground_feet(self.anim_time, &self.s) else {
-            self.feet = [PlantedFoot::default(); 2];
-            self.s.ankles = [None; 2];
-            return;
-        };
-        let orientation = Quat::from_rotation_y(z.angle);
-        let center = space::flat(z.pos);
-        for ((foot, contact), goal) in self.feet.iter_mut().zip(feet).zip(&mut self.s.ankles) {
-            let nominal = center + orientation * contact.position;
-            let target = foot.target(
-                nominal,
-                contact.swing,
-                0.14 * z.d.height,
-                self.s.movement < 0.035,
-            );
-            *goal = Some(orientation.inverse() * (target - center));
-        }
+        plant_feet(
+            &mut self.feet,
+            model,
+            &mut self.s,
+            (z.pos, Quat::from_rotation_y(z.angle)),
+            z.d.height,
+            self.anim_time,
+        );
     }
 }
 pub(super) struct LocalBody {
@@ -460,8 +625,7 @@ impl Scene {
     ) -> LocalBody {
         let p = &game.player;
         let rotation = Quat::from_rotation_y(PI - p.yaw);
-        let travel = (rotation.inverse() * space::flat(p.velocity)).normalize_or_zero();
-        let actor = &self.cast[&game.hero.id];
+        let actor = &self.cast[&game.hero.id][&game.config.skin];
         let slip = if husks_only || reduced {
             0.
         } else {
@@ -475,9 +639,6 @@ impl Scene {
             attack: p.kick,
             hurt: (p.hurt / 0.48).clamp(0., 1.),
             running: p.sprint,
-            movement: p.move_amount,
-            forward: travel.z,
-            strafe: travel.x,
             aim_pitch: p.pitch,
             aim_yaw: 0.,
             grounded_pose: p.stance.amount(),
@@ -487,6 +648,9 @@ impl Scene {
             tow_yaw: -weapon_state.tow_yaw,
             ..*weapon_state
         };
+        self.motion
+            .walk
+            .sample(p, &actor.model, &mut state, game.scene_time(), dt);
         if game.hero.id == "ninja" {
             // The camera and the remote rig must agree on the active hand and
             // the instant the blade reaches its target, even at Surge speed.
@@ -555,8 +719,8 @@ impl Scene {
         reduced: bool,
         events: &[Event],
     ) -> Vec<Body<'a>> {
-        if !game.artifacts.ghosts.is_empty() {
-            self.require("pitaya");
+        for ghost in &game.artifacts.ghosts {
+            self.require("pitaya", ghost.skin(game));
         }
         self.effects.props.begin_poses();
         let mut bodies = Vec::with_capacity(game.allies.len() + game.enemies.len());
@@ -573,6 +737,10 @@ impl Scene {
                 .entry(z.id)
                 .or_insert_with(|| Stride::new(z, game.scene_time() - dt));
             track.sample(z, dt);
+            let human = game.is_human_id(z.id);
+            if z.frozen <= 0. {
+                track.s.special = if human { z.special } else { z.bot_skill_pose() };
+            }
             // A hidden interval can contain the end of one swing and the
             // start of the next. Update contact before camera culling.
             if z.kind == "dioneia" {
@@ -611,8 +779,8 @@ impl Scene {
                 track.feet = [PlantedFoot::default(); 2];
                 continue;
             }
-            self.require(&z.kind);
-            let actor = &self.cast[&z.kind];
+            self.require(&z.kind, z.skin);
+            let actor = &self.cast[&z.kind][&z.skin];
             let spear =
                 z.kind == "mergulhador" && (z.tow_target.is_some() || self.spear_out(z.id, events));
             let track = self.strides.get_mut(&z.id).unwrap();
@@ -627,7 +795,7 @@ impl Scene {
             }
             track.ground_feet(z, &actor.model);
             let mut state = track.s;
-            if game.is_human_id(z.id) {
+            if human {
                 state.attack_side = if z.melee_side { 1. } else { -1. };
             }
             state.reduced_motion = reduced;
@@ -717,7 +885,13 @@ impl Scene {
         }
         bodies
     }
-    pub(super) fn characters(&mut self, game: &Game, bodies: &[Body], local: Option<&LocalBody>) {
+    pub(super) fn characters(
+        &mut self,
+        game: &Game,
+        bodies: &[Body],
+        local: Option<&LocalBody>,
+        reduced: bool,
+    ) {
         let shadows = self.quality > 0 && self.budget.scale() >= 0.75;
         if shadows {
             self.moving_shadows(bodies, game, local);
@@ -730,7 +904,7 @@ impl Scene {
         // Keep its pose out of muzzle and hit registration.
         for ghost in &game.artifacts.ghosts {
             let a = ghost.pose;
-            let rig = &self.cast["pitaya"];
+            let rig = &self.cast["pitaya"][&ghost.skin(game)];
             let stride = game.scene_time() * 10.;
             let pose = rig.model.pose(
                 game.scene_time(),
@@ -740,6 +914,7 @@ impl Scene {
                     gait: stride,
                     phase: stride,
                     ranged: true,
+                    reduced_motion: reduced,
                     ..Default::default()
                 },
             );
@@ -768,7 +943,7 @@ impl Scene {
             let (tint, status) = body.palette(game.time);
             self.solid
                 .float("hitLight", (body.z.hit / 0.145).clamp(0., 1.).powi(2));
-            self.cast[&body.z.kind].draw_palette(
+            self.cast[&body.z.kind][&body.z.skin].draw_palette(
                 &self.solid,
                 body.transform,
                 &body.pose,
@@ -791,7 +966,7 @@ impl Scene {
             };
             self.solid
                 .float("hitLight", (p.hurt / 0.48).clamp(0., 1.).powi(4));
-            self.cast[&game.hero.id].draw_palette(
+            self.cast[&game.hero.id][&game.config.skin].draw_palette(
                 &self.solid,
                 body.transform,
                 &body.pose,
@@ -808,7 +983,7 @@ impl Scene {
         for b in bodies.iter().filter(|b| b.visible) {
             let distance = self.camera.vp.row(3).dot(b.z.center().extend(1.));
             if b.z.d.height * focal >= 100. * distance {
-                self.cast[&b.z.kind].draw_depth(depth, "model", b.transform, &b.pose);
+                self.cast[&b.z.kind][&b.z.skin].draw_depth(depth, "model", b.transform, &b.pose);
             }
         }
     }
@@ -817,11 +992,16 @@ impl Scene {
             self.sentry.draw(&self.depth, game, Some(light));
             for b in bodies {
                 let transform = light * b.transform;
-                self.cast[&b.z.kind].draw_depth(&self.depth, "mvp", transform, &b.pose);
+                self.cast[&b.z.kind][&b.z.skin].draw_depth(&self.depth, "mvp", transform, &b.pose);
             }
             if let Some(body) = local {
                 let transform = light * body.transform;
-                self.cast[&game.hero.id].draw_depth(&self.depth, "mvp", transform, &body.pose);
+                self.cast[&game.hero.id][&game.config.skin].draw_depth(
+                    &self.depth,
+                    "mvp",
+                    transform,
+                    &body.pose,
+                );
             }
         });
     }
@@ -953,6 +1133,144 @@ mod tests {
     }
 
     #[test]
+    fn apoio_lateral_local_acompanha_o_piso_a_30_60_e_120_hz() {
+        let model = broto_cast::actor("marujo");
+        for hz in [30, 60, 120] {
+            let mut p = Game::new(Default::default(), 11).player;
+            p.yaw = 0.;
+            let dt = 1. / hz as f32;
+            let mut walk = LocalStride::default();
+            let mut state = State::default();
+            let rotation = Quat::from_rotation_y(PI);
+            let mut previous = [None; 2];
+            let mut contacts = 0;
+            let mut distance = 0.;
+            let mut peak = 0_f32;
+            walk.sample(&p, &model, &mut state, 0., dt);
+            for n in 1..=hz * 2 {
+                let old = state.gait;
+                p.velocity = Vec3::X * 6.06;
+                p.pos += p.velocity * dt;
+                let now = n as f32 * dt;
+                walk.sample(&p, &model, &mut state, now, dt);
+                distance += (state.gait - old).rem_euclid(2. * PI) / PI;
+                let feet = model.ground_feet(now, &state).unwrap();
+                for i in 0..2 {
+                    if feet[i].swing > 0. {
+                        previous[i] = None;
+                        continue;
+                    }
+                    let world = p.pos + rotation * state.ankles[i].unwrap();
+                    if let Some(first) = previous[i] {
+                        peak = peak.max(world.distance(first));
+                    } else {
+                        contacts += 1;
+                        previous[i] = Some(world);
+                    }
+                }
+            }
+            assert!(
+                contacts >= 6 && peak < 0.005,
+                "{hz} Hz, {contacts} steps, drift {peak}"
+            );
+            assert!((distance - 7.26).abs() < 0.1, "{hz} Hz, {distance}");
+            assert!(state.strafe < -0.99 && state.forward.abs() < 0.001);
+            let before = state.strafe;
+            p.velocity = -Vec3::X * 6.06;
+            p.pos += p.velocity * dt;
+            walk.sample(&p, &model, &mut state, 2. + dt, dt);
+            assert!(state.strafe > before && state.strafe < 0.);
+            assert!(state.forward.abs() < 0.001);
+            let still = state.gait;
+            p.velocity = Vec3::ZERO;
+            for _ in 0..hz {
+                walk.sample(&p, &model, &mut state, 3., dt);
+            }
+            assert_eq!(still, state.gait);
+            assert!(state.movement < 0.001);
+            p.grounded = false;
+            state.airborne = 1.;
+            p.pos.x += 0.1;
+            walk.sample(&p, &model, &mut state, 4., dt);
+            assert_eq!(state.ankles, [None; 2]);
+            assert_eq!(still, state.gait);
+            p.grounded = true;
+            state.airborne = 0.;
+            p.pos.x -= 15.;
+            p.velocity = -Vec3::X * 6.06;
+            walk.sample(&p, &model, &mut state, 5., dt);
+            assert_eq!((state.strafe, state.forward, state.movement), (0., 0., 0.));
+        }
+    }
+
+    #[test]
+    fn convidado_mantem_a_passada_entre_pacotes_da_lan() {
+        let model = broto_cast::actor("marujo");
+        for hz in [60, 120] {
+            let mut p = Game::new(Default::default(), 11).player;
+            p.yaw = 0.;
+            let mut walk = LocalStride::default();
+            let mut state = State::default();
+            let dt = 1. / hz as f32;
+            let mut last = 0;
+            let mut steps = 0.;
+            walk.sample(&p, &model, &mut state, 0., dt);
+            for n in 1..=hz * 2 {
+                let packet = n * 45 / hz;
+                let before = state.gait;
+                if packet > last {
+                    p.velocity = Vec3::X * 6.;
+                    p.pos += p.velocity / 45.;
+                }
+                walk.sample(&p, &model, &mut state, n as f32 * dt, dt);
+                if packet == last {
+                    assert_eq!(state.gait, before);
+                }
+                if n > hz / 2 {
+                    assert!(
+                        state.strafe < -0.95 && state.movement > 0.95,
+                        "{hz} Hz at {n}, lean {}, weight {}",
+                        state.strafe,
+                        state.movement
+                    );
+                }
+                steps += (state.gait - before).rem_euclid(2. * PI) / PI;
+                last = packet;
+            }
+            assert!((steps - 7.24).abs() < 0.05, "{hz} Hz, {steps}");
+        }
+    }
+
+    #[test]
+    fn passos_remotos_so_avancam_com_posicoes_novas() {
+        let mut z = Enemy::default();
+        z.d.height = 1.95;
+        let mut track = Stride::new(&z, 0.);
+        let dt = 1. / 60.;
+        track.sample(&z, dt);
+        let mut intervals = 0.;
+        for i in 1..=120 {
+            let before = track.s.gait;
+            if i % 3 == 0 {
+                z.pos.x += 0.30;
+            }
+            track.sample(&z, dt);
+            let phase = (track.s.gait - before).rem_euclid(2. * PI);
+            if i % 3 != 0 {
+                assert_eq!(phase, 0.);
+            }
+            intervals += phase / PI;
+        }
+        assert!((7.0..7.5).contains(&intervals), "{intervals}");
+        assert!(
+            track.s.strafe > 0.9 && track.s.movement > 0.9,
+            "strafe {} weight {}",
+            track.s.strafe,
+            track.s.movement
+        );
+    }
+
+    #[test]
     fn movimento_observado_e_congelamento() {
         let mut z = Enemy::default();
         z.d.speed = 4.;
@@ -977,7 +1295,12 @@ mod tests {
             z.pos.x += 0.09;
             stride.sample(&z, 1. / 60.);
         }
-        assert!(stride.s.running < 0.30 && stride.s.strafe > 0.8);
+        assert!(
+            stride.s.running < 0.30 && stride.s.strafe > 0.8,
+            "run {} strafe {}",
+            stride.s.running,
+            stride.s.strafe
+        );
         for _ in 0..24 {
             z.pos.z += 0.09;
             stride.sample(&z, 1. / 60.);

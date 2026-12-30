@@ -358,7 +358,7 @@ fn shields(a: &mut App, gl: &Device, mode: &str) -> io::Result<()> {
     reel.finish()
 }
 
-fn stance_game(id: &str) -> Game {
+pub(super) fn stance_game(id: &str) -> Game {
     let plant = data().plants.iter().any(|h| h.id == id);
     let mut game = Game::new(Config {
         mode: "treino".into(),

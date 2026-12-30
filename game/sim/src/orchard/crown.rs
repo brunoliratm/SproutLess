@@ -376,7 +376,17 @@ impl Game {
                 continue;
             }
             if let Some(actor) = self.orchard_actor(c.owner, c.friendly) {
-                if actor != Target::Player && !self.is_partner(actor) && c.ready() {
+                if c.returning {
+                    // Keep the original flight time and trace each new segment
+                    // against cover even when the owner strafes during recall.
+                    if let Some(eye) = self.partner_eye(actor).or_else(|| self.target_eye(actor)) {
+                        for s in &mut c.pins {
+                            if !s.gone {
+                                s.goal = eye;
+                            }
+                        }
+                    }
+                } else if actor != Target::Player && !self.is_partner(actor) && c.ready() {
                     let moved = dist(c.origin, self.target_pos(actor));
                     if c.age > 1.25 && moved > 1.1 || c.age > 2.9 {
                         c.recall(Self::observer_eye(self.bot(actor)));
@@ -588,6 +598,42 @@ mod tests {
         assert_eq!(g.orchard.acid.len(), 1);
         g.tick_orchard(3.);
         assert_eq!(g.bot(foe).hp, after - 4. - 64. - 24.);
+    }
+
+    #[test]
+    fn recall_follows_a_strafing_owner_but_cannot_cut_through_new_cover() {
+        let mut g = arena("abacaxi");
+        g.orchard_cast(&g.orchard_preview());
+        for _ in 0..85 {
+            g.tick_orchard(1. / 60.);
+        }
+        g.repeat_orchard();
+        let launch = g.orchard.crowns[0].pins[3].from;
+        for i in 1..=20 {
+            g.player.pos.x = i as f32 * 0.09;
+            g.tick_orchard(1. / 60.);
+            let s = &g.orchard.crowns[0].pins[3];
+            assert_eq!(s.from, launch);
+            assert!(s.goal.distance(g.eye()) < 0.001);
+            assert!(s.pos.x > s.previous.x);
+        }
+        g.world.obstacles.push(Obstacle {
+            x: 0.,
+            z: -3.,
+            w: 20.,
+            d: 0.2,
+            h: 5.,
+            base: 0.,
+            shape: 0,
+        });
+        let foe = hostile(&mut g, "bruto", Vec3::new(2.5, 0., -1.5));
+        let hp = g.bot(foe).hp;
+        for _ in 0..40 {
+            g.player.pos.x += 0.04;
+            g.tick_orchard(1. / 60.);
+        }
+        assert_eq!(hp, g.bot(foe).hp);
+        assert!(g.orchard.crowns.is_empty());
     }
 
     #[test]

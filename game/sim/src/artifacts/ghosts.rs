@@ -3,6 +3,19 @@ use super::*;
 const HISTORY_STEP: f32 = 0.1;
 const HISTORY_LEN: usize = 21;
 
+impl Ghost {
+    // The owner changes sides and IDs in a guest's view. Use the same
+    // remapped identity as the replay, even when two players chose Pitaya.
+    pub fn skin(&self, game: &Game) -> Skin {
+        match game.source_actor(self.owner, self.friendly) {
+            Some(Target::Player) => game.config.skin,
+            Some(actor) => game.bot(actor).skin,
+            None => Skin::Original,
+        }
+        .for_hero("pitaya")
+    }
+}
+
 impl Game {
     pub(super) fn cast_ghost(&mut self, actor: Target) {
         let (owner, friendly, pose) = self.artifact_actor(actor);
@@ -225,6 +238,27 @@ impl Game {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn each_decoy_keeps_its_own_players_outfit() {
+        let host = Config {
+            mode: "equipes".into(),
+            plant: "pitaya".into(),
+            skin: Skin::Nectarine,
+            ..Default::default()
+        };
+        let guest = Config { skin: Skin::Original, ..host.clone() };
+        let mut game = Game::new_lan(host, guest, 19).unwrap();
+        let id = game.partner_id().unwrap();
+        let ally = game.source_actor(id, true).unwrap();
+        game.cast_ghost(Target::Player);
+        game.cast_ghost(ally);
+        let looks = |g: &Game| g.artifacts.ghosts.iter().map(|ghost| ghost.skin(g)).collect::<Vec<_>>();
+        assert_eq!(looks(&game), [Skin::Nectarine, Skin::Original]);
+        game.bot_mut(ally).skin = Skin::Nectarine;
+        game.config.skin = Skin::Original;
+        assert_eq!(looks(&game), [Skin::Original, Skin::Nectarine]);
+    }
 
     #[test]
     fn ghost_replays_history_and_attack_reveals_the_real_actor() {

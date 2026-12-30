@@ -13,6 +13,7 @@ use std::{
 const W: i32 = 1280;
 const H: i32 = 720;
 const DT: f32 = 1. / 30.;
+mod abilities;
 mod arsenal;
 mod camera;
 mod chefes;
@@ -26,6 +27,7 @@ mod impactos;
 mod modos;
 mod placar;
 mod site;
+mod skins;
 mod tecidos;
 
 fn tap(a: &mut App, k: Key) {
@@ -38,13 +40,21 @@ fn third_wave(a: &mut App, id: &str) {
     // third-wave spawn sequence. No extra enemies in the video.
     let config = Config {
         plant: "milho".into(),
-        mode: "defesa".into(),
+        // Both variants enter night on wave three. Requesting a missing
+        // garden would silently photograph the default village instead.
+        mode: if data().supports("defesa", id) {
+            "defesa"
+        } else {
+            "infinito"
+        }
+        .into(),
         map: id.into(),
         ..Default::default()
     };
     a.profile.config = config.clone();
     a.act(Act::Start);
     a.game = Some(Game::new(config, 19));
+    assert_eq!(a.game.as_ref().unwrap().config.map, id);
     for wave in 1..=2 {
         prepare_until(a.game.as_mut().unwrap(), 0.012);
         a.frame(W, H, DT);
@@ -59,13 +69,31 @@ fn third_wave(a: &mut App, id: &str) {
 }
 
 fn compare(a: &mut App, gl: &Device, path: &Path) -> io::Result<()> {
+    let record = std::env::args().nth(3).as_deref() == Some("gravar");
+    let out = std::env::var_os("BROTO_TAKES")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| path.into())
+        .join("clima");
+    if record {
+        std::fs::create_dir_all(&out)?;
+    }
     for m in &data().maps {
         third_wave(a, &m.id);
         let game = a.game.as_mut().unwrap();
         // Isolate lighting: match distance, character, camera and pose.
         let forward = (game.core.pos - game.player.pos).normalize();
-        let p = game.core.pos + forward * 3.2 + Vec3::new(-forward.z, 0., forward.x) * 1.75;
-        assert!(game.world.can_stand(p, 0.44));
+        let lateral = Vec3::new(-forward.z, 0., forward.x);
+        let p = [3.2, 1.5, 0., -1.5]
+            .into_iter()
+            .flat_map(|distance| {
+                [1.75, -1.75, 0.]
+                    .map(|offset| game.core.pos + forward * distance + lateral * offset)
+            })
+            .find(|p| {
+                game.world.can_stand(*p, 0.44)
+                    && space::clear_path(&game.world.obstacles, game.player.pos, *p, 0.1, 1.2)
+            })
+            .unwrap_or_else(|| panic!("No room for the lighting target on {}", m.id));
         for phase in ["dia", "noite"] {
             if phase == "noite" {
                 game.enemies.clear();
@@ -86,11 +114,118 @@ fn compare(a: &mut App, gl: &Device, path: &Path) -> io::Result<()> {
             a.scene
                 .game(game, 0., &[], &a.profile.settings, false, None);
             capture::save(gl, W, H, path.join(format!("{phase}-{}.png", m.id)))?;
+            if record && phase == "dia" {
+                // Keep the simulation still so the ambient motion is easy to inspect.
+                let mut rgb = BufWriter::new(File::create(out.join(format!("{}.rgb", m.id)))?);
+                let start = game.time;
+                let eye = game.eye();
+                a.scene.reset_action();
+                for frame in 0..90 {
+                    let t = frame as f32 * DT;
+                    game.time = start + t;
+                    let target = eye + forward * 8. + lateral * (t - 1.5);
+                    a.scene.action_view(game, eye, target, 59., DT);
+                    rgb.write_all(&capture::rgb(gl, W, H))?;
+                }
+                rgb.flush()?;
+                game.time = start;
+            }
         }
         assert_eq!(unsafe { gl.get_error() }, glow::NO_ERROR);
         println!("{} OK", m.name);
         a.act(Act::Leave);
         a.act(Act::Accept);
+    }
+    Ok(())
+}
+
+// Compare the two approaches and the sight line from every ridge, using
+// the actual collision steps instead of a second list of map coordinates.
+fn overlooks(a: &mut App, gl: &Device, path: &Path) -> io::Result<()> {
+    let out = std::env::var_os("BROTO_TAKES")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| path.into())
+        .join("mirantes");
+    std::fs::create_dir_all(&out)?;
+    a.scene.resize(W, H, 2, DT, false);
+    for (mode, map) in data()
+        .gardens
+        .keys()
+        .map(|id| ("defesa", id))
+        .chain(data().escorts.keys().map(|id| ("escolta", id)))
+    {
+        let g = Game::new(
+            Config {
+                mode: mode.into(),
+                map: map.clone(),
+                ..Default::default()
+            },
+            19,
+        );
+        a.scene.start(&g);
+        if mode == "defesa" && map == "vila" {
+            let centre = Vec3::new(1.2, 0., 12.);
+            for (name, offset) in [
+                ("estrada", Vec3::new(4., 5., -5.8)),
+                ("montante", Vec3::new(0.4, 0.93, -4.1)),
+                ("jusante", Vec3::new(1.45, 0.66, 3.02)),
+            ] {
+                a.scene.reset_action();
+                a.scene.action_view(&g, centre + offset, centre, 53., DT);
+                capture::save(gl, W, H, out.join(format!("vila-{name}.png")))?;
+            }
+        }
+        let steps: Vec<_> = g
+            .world
+            .walkable
+            .iter()
+            .map(|&i| &g.world.obstacles[i])
+            .collect();
+        let mut count = 0;
+        for trio in steps.windows(3) {
+            let (prev, top, next) = (trio[0], trio[1], trio[2]);
+            if top.w.min(top.d) < 2. || prev.h >= top.h || next.h >= top.h {
+                continue;
+            }
+            let axis = if prev.w < prev.d { Vec3::X } else { Vec3::Z };
+            let side = axis.cross(Vec3::Y);
+            let p = Vec3::new(top.x, top.h, top.z);
+            // Some approaches end at a door. Keep the lens on the hill's
+            // side of it. In Escort the terraces run between tall roofs.
+            let approach =
+                space::wall_distance(&g.world.obstacles, p + Vec3::Y, axis, 9.2, 0.) - 0.8;
+            let (above, overview) = if mode == "escolta" {
+                (
+                    axis * 1.65 - side * 2.2 + Vec3::Y * 11.,
+                    -axis * 1.8 + side * 2.8 + Vec3::Y * 18.,
+                )
+            } else {
+                (
+                    axis * 4.0 - side * 5.4 + Vec3::Y * 7.5,
+                    axis * 4.5 - side * 10.5 + Vec3::Y * 12.0,
+                )
+            };
+            for (view, offset) in [
+                ("frente", axis * approach + Vec3::Y),
+                ("volta", -axis * 7.0 + Vec3::Y * 2.0),
+                ("alto", above),
+                ("contexto", overview),
+                ("rotas", -axis * 3.5 - side * 7. + Vec3::Y * if mode == "escolta" { 32. } else { 22. }),
+            ] {
+                a.scene.reset_action();
+                a.scene
+                    .action_view(&g, p + offset, p - Vec3::Y * 0.4, 52., DT);
+                capture::save(
+                    gl,
+                    W,
+                    H,
+                    out.join(format!("{mode}-{map}-{count}-{view}.png")),
+                )?;
+            }
+            count += 1;
+        }
+        assert_eq!(count, if mode == "defesa" { 1 } else { 2 }, "{mode}/{map}");
+        assert_eq!(unsafe { gl.get_error() }, glow::NO_ERROR);
     }
     Ok(())
 }
@@ -106,8 +241,10 @@ pub fn run(a: &mut App, gl: &Device) -> io::Result<()> {
     let frames = match clip.as_str() {
         "site" => return site::run(a, gl, path),
         "modos" => return modos::run(a, gl, path),
+        "habilidades" => return abilities::run(a, gl, path),
         "arsenal" => return arsenal::run(a,gl,path),
         "tecidos" => return tecidos::run(a, gl, path),
+        "visuais" => return skins::run(a, gl, path),
         "disparos" => return disparos::run(a,gl,path),
         "efeitos" => return efeitos::run(a,gl,path),
         "partidas" => return partidas::run(a, gl, path),
@@ -126,6 +263,7 @@ pub fn run(a: &mut App, gl: &Device) -> io::Result<()> {
         "impactos" => return impactos::run(a, gl, path),
         "escolta" => return escolta::run(a, gl, path),
         "mapas" => return compare(a, gl, path),
+        "mirantes" => return overlooks(a, gl, path),
         "livro" => 300,
         "formas" => CAST.len() * HOLD,
         "surto" => 273,
@@ -134,7 +272,7 @@ pub fn run(a: &mut App, gl: &Device) -> io::Result<()> {
         "trilhos" => 540,
         _ => {
             return Err(io::Error::other(
-                "Use filme site, modos, arsenal, chefes, combos, empunhaduras, posturas, mapas, placar, tecidos, disparos, cameras, livro, formas, surto, dioneia, impactos, impulsos, aliados, barras, municao, escolta, trilhos, resultado, desfechos ou ondas",
+                "Use filme site, modos, habilidades, arsenal, chefes, combos, empunhaduras, posturas, mapas, mirantes, placar, tecidos, visuais, disparos, cameras, livro, formas, surto, dioneia, impactos, impulsos, aliados, barras, municao, escolta, trilhos, resultado, desfechos ou ondas",
             ))
         }
     };

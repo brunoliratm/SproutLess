@@ -402,7 +402,7 @@ pub(super) struct Fabric {
 
 impl Model {
     pub fn flexible(&self) -> bool {
-        self.cape.is_some() || !self.leaves.is_empty()
+        self.loose_clothing || self.cape.is_some() || !self.leaves.is_empty()
     }
     pub fn keeps_vertices(&self, index: usize) -> bool {
         self.cape

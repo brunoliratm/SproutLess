@@ -530,6 +530,11 @@ mod tests {
     #[test]
     fn mint_blades_clear_stalks_and_keep_their_petioles() {
         check_blades("hortela", 0..66, false);
+        // The nurse's stalks curve around the apron. The tips must still
+        // meet the same flexible leaves through gusts and Surge transitions.
+        let mut nurse = actor("hortela");
+        nurse.apply_costume();
+        audit_blades(nurse, 0..66, false, false);
     }
 
     #[test]
@@ -607,15 +612,27 @@ mod tests {
     #[test]
     fn rooted_heads_clear_their_collars_during_retraction_and_aiming() {
         for id in ["dioneia", "milho"] {
-            audit_blades(id, 0..49, false, true);
+            audit_blades(actor(id), 0..50, false, true);
         }
+        // The trap's crown settles as Surge wears off, even while buried.
+        audit_blades(
+            actor("dioneia"),
+            (50..125).filter(|frame| frame % 25 >= 20),
+            false,
+            true,
+        );
     }
 
     fn check_blades(id: &str, frames: impl IntoIterator<Item = usize>, crown: bool) {
-        audit_blades(id, frames, crown, false)
+        audit_blades(actor(id), frames, crown, false)
     }
 
-    fn audit_blades(id: &str, frames: impl IntoIterator<Item = usize>, crown: bool, rooted: bool) {
+    fn audit_blades(
+        model: Model,
+        frames: impl IntoIterator<Item = usize>,
+        crown: bool,
+        rooted: bool,
+    ) {
         use std::collections::HashMap;
         type Triangle = [Vec3; 3];
         fn cells(triangle: Triangle) -> impl Iterator<Item = (i32, i32, i32)> {
@@ -645,7 +662,7 @@ mod tests {
                 .find(|distance| *distance > seam)
         }
 
-        let model = actor(id);
+        let id = model.id.as_str();
         let protected = |leaf: &Leaf| {
             if crown {
                 leaf.kind == Blade::Crown
@@ -672,7 +689,7 @@ mod tests {
                     base_turn: time.sin() * 2.7,
                     turn: direction.x,
                     aim_pitch: direction.z * 0.7,
-                    surge: if frame > 24 { 1. } else { 0. },
+                    surge: [0., 1., 0.25, 0.50, 0.75][frame / 25],
                     ..Default::default()
                 }
             } else if frame < 8 {

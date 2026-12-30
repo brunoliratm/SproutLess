@@ -5,6 +5,7 @@ pub const TUNNEL_SECONDS: f32 = 4.;
 pub const TUNNEL_EXIT_SECONDS: f32 = 0.23;
 pub const TUNNEL_RETURN_WINDOW: f32 = 3.;
 pub(crate) const TUNNEL_SPEED: f32 = 1.8;
+const TUNNEL_EXIT_REACH: f32 = 1.2;
 pub(crate) const SHELL_SPEED: f32 = 0.7;
 pub(crate) const SHELL_DAMAGE: f32 = 0.65;
 
@@ -205,7 +206,88 @@ impl Game {
         self.tunnel_dirt(self.player.pos);
     }
 
+    fn tunnel_occupied(&self, pos: Vec3) -> bool {
+        let overlaps = |z: &Enemy| {
+            z.valid()
+                && z.pos.y < pos.y + 1.8
+                && pos.y < z.pos.y + z.hit_height()
+                && space::dist(pos, z.pos) < PLAYER_RADIUS + z.d.radius
+        };
+        self.allies.iter().any(overlaps)
+            || self.enemies.iter().enumerate().any(|(i, z)| {
+                !z.hidden()
+                    && overlaps(z)
+                    && !self.sheltered(z.pos, false)
+                    && self.body_in_sight(self.eye(), Target::Enemy(i))
+            })
+    }
+
+    fn clear_tunnel_exit(&mut self) {
+        let p = &self.player;
+        let from = p.pos;
+        if !p.grounded || !self.tunnel_occupied(from) {
+            return;
+        }
+        let safe = |to: Vec3| {
+            let mut end = from;
+            self.world
+                .move_player(&mut end, to - from, self.base_index(false));
+            end.distance_squared(to) < 0.00001
+                && (to.y - self.world.support_below(to, PLAYER_RADIUS, to.y)).abs() < 0.003
+                && self.world.can_stand(to, PLAYER_RADIUS)
+                && space::clear_path_body(
+                    &self.world.obstacles,
+                    from,
+                    to,
+                    PLAYER_RADIUS,
+                    from.y,
+                    1.8,
+                )
+                && !self.tunnel_occupied(to)
+        };
+
+        // Back up along the actual approach. Remove the occupied tail so a
+        // second press doesn't first send the player back under that body.
+        if p.trace.recording {
+            let mut previous = from;
+            let mut walked = 0.;
+            for (i, &to) in p.trace.route.iter().enumerate().rev() {
+                walked += previous.distance(to);
+                if walked > TUNNEL_EXIT_REACH || (to.y - from.y).abs() > 0.003 {
+                    break;
+                }
+                if safe(to) {
+                    self.player.pos = to;
+                    self.player.trace.route.truncate(i + 1);
+                    return;
+                }
+                previous = to;
+            }
+        }
+
+        // A stationary dig or a completed return may have no samples left.
+        // Try the closest ring first, starting opposite the last movement.
+        let back = -space::flat(p.velocity);
+        let yaw = if back.length_squared() > 0.0001 {
+            back.x.atan2(-back.z)
+        } else {
+            p.yaw + std::f32::consts::PI
+        };
+        for step in 1..=10 {
+            let radius = TUNNEL_EXIT_REACH * step as f32 / 10.;
+            for i in 0..12 {
+                let angle = yaw + i as f32 * std::f32::consts::TAU / 12.;
+                let to = from + space::direction(angle, 0.) * radius;
+                if safe(to) {
+                    self.player.pos = to;
+                    return;
+                }
+            }
+        }
+    }
+
     pub(crate) fn leave_tunnel(&mut self) {
+        self.clear_tunnel_exit();
         let p = &mut self.player;
         if p.trace.recording && !p.trace.returning {
             p.trace.record(p.pos);
@@ -300,6 +382,7 @@ impl Game {
         let enemy_base = self.base_index(false);
         let p = &mut self.player;
         let from = p.pos;
+        let entrance = p.trace.route.first().copied();
         let mut budget = dt * p.speed * TUNNEL_SPEED;
         let mut blocked = false;
         while let Some(&target) = p.trace.route.last() {
@@ -336,6 +419,20 @@ impl Game {
                 break;
             }
         }
+        // Stop at the last clear step before an occupied entrance. Bodies
+        // elsewhere on the route still let the buried player pass through.
+        if !blocked
+            && entrance.is_some_and(|to| {
+                from.distance(to) <= TUNNEL_EXIT_REACH
+                    && self.tunnel_occupied(to)
+                    && self.tunnel_occupied(self.player.pos)
+                    && !self.tunnel_occupied(from)
+            })
+        {
+            self.player.pos = from;
+            blocked = true;
+        }
+        let p = &mut self.player;
         p.grounded = p.pos.y <= self.world.support_below(p.pos, PLAYER_RADIUS, p.pos.y) + 0.003;
         if p.grounded {
             p.vy = 0.;
@@ -379,6 +476,80 @@ mod tests {
         g.player.pos = Vec3::ZERO;
         g.player.grounded = true;
         g
+    }
+
+    #[test]
+    fn occupied_exit_retraces_only_the_last_steps_and_keeps_the_return() {
+        let mut g = tunnel();
+        g.enter_tunnel();
+        for i in 1..=20 {
+            g.player.pos = Vec3::NEG_Z * (i as f32 * 0.15);
+            g.tick_trace(1. / 60., false);
+        }
+        let end = g.player.pos;
+        let index = g.add_enemy("marujo", end);
+        let gap = PLAYER_RADIUS + g.enemies[index].d.radius;
+        g.leave_tunnel();
+        assert!((gap..gap + 0.16).contains(&(g.player.pos.z - end.z)));
+        assert_eq!(g.player.pos.x, 0.);
+        assert_eq!(g.enemies[index].pos, end);
+        assert_eq!(g.return_window(), TUNNEL_RETURN_WINDOW);
+        assert_eq!(g.player.next_shot, TUNNEL_EXIT_SECONDS);
+
+        let mut mate = g.enemies.remove(index);
+        mate.ally = true;
+        mate.pos = Vec3::ZERO;
+        g.allies.push(mate);
+        g.start_return();
+        for _ in 0..60 {
+            let from = g.player.pos;
+            g.advance_return(1. / 60.);
+            assert!(g.player.pos.z >= from.z);
+            if !g.returning() {
+                break;
+            }
+        }
+        assert!(!g.buried());
+        assert!((gap..gap + 0.16).contains(&-g.player.pos.z));
+        assert_eq!(g.allies[0].pos, Vec3::ZERO);
+        assert_eq!(g.return_window(), 0.);
+    }
+
+    #[test]
+    fn tunnel_exit_ignores_hidden_buried_and_dead_bodies() {
+        let mut g = tunnel();
+        g.enter_tunnel();
+        g.player.pos = Vec3::X;
+        let i = g.add_enemy("marujo", g.player.pos);
+        g.enemies[i].kind = "pitaya".into();
+        g.enemies[i].bonus_time = 1.;
+        let j = g.add_enemy("marujo", g.player.pos);
+        g.enemies[j].kind = "dioneia".into();
+        g.enemies[j].bonus_time = 1.;
+        let k = g.add_enemy("marujo", g.player.pos);
+        g.enemies[k].hp = 0.;
+        g.leave_tunnel();
+        assert_eq!(g.player.pos, Vec3::X);
+    }
+
+    #[test]
+    fn stationary_tunnel_exit_uses_free_space_on_this_side_of_a_wall() {
+        let mut g = tunnel();
+        g.enter_tunnel();
+        g.add_enemy("marujo", Vec3::ZERO);
+        g.world.obstacles.push(Obstacle {
+            x: 0.,
+            z: 0.4,
+            w: 4.,
+            d: 0.1,
+            h: 2.,
+            base: 0.,
+            shape: 0,
+        });
+        g.leave_tunnel();
+        assert!(g.player.pos.z < 0.1);
+        assert!(g.world.can_stand(g.player.pos, PLAYER_RADIUS));
+        assert!(g.player.pos.length() >= PLAYER_RADIUS + g.enemies[0].d.radius);
     }
 
     #[test]

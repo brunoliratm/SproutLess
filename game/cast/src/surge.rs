@@ -15,6 +15,96 @@ pub fn surge_blend(remaining: f32, duration: f32) -> f32 {
     smoothstep(0., 0.32, duration - remaining) * smoothstep(0., 0.38, remaining)
 }
 
+/// Whole assemblies unfold around their modelled attachment, including
+/// the return stroke. At rest and at full extension the design is unchanged.
+pub(super) fn deployment(kind: Kind, id: &str, socket: &str, root: Vec3, t: f32) -> Mat4 {
+    let growth = t.max(0.0001);
+    let ease_out = t * (1. - t);
+    let hinge = 4. * ease_out;
+    let mut scale = Vec3::splat(growth);
+    let mut rotation = Quat::IDENTITY;
+    // Do not scale each leaf or bolt independently. The whole group
+    // shares this matrix, with enough clearance to pass behind the rig.
+    match kind {
+        Kind::Plant => match id {
+            "cacau" => scale.z += ease_out,
+            "abacaxi" | "pimenta" | "bambu" | "milho" | "lavanda" => {
+                scale.y += 0.83 * ease_out;
+                scale.x -= 0.41 * ease_out;
+                rotation = Quat::from_rotation_y(0.33 * hinge);
+            }
+            "vitoria" => {
+                // Clear the bottom row of petals on both sides of the face
+                // before the five water shields lift off the pad.
+                scale.x += 0.55 * ease_out;
+                scale.z += 0.55 * ease_out;
+                scale.y -= 0.25 * ease_out;
+            }
+            "lirio" | "orquidea" | "pitaya" | "cebola" => {
+                scale.z += 0.65 * ease_out;
+                rotation = Quat::from_rotation_z(0.55 * hinge);
+            }
+            "coco" | "melancia" | "bananeira" | "dioneia" => {
+                scale.x += 0.63 * ease_out;
+                rotation = Quat::from_rotation_x(-0.27 * hinge);
+            }
+            _ => {}
+        },
+        Kind::Zombie if id != "mergulhador" => {
+            if socket == "head" {
+                // The hood and visor rise out of the head before opening.
+                scale.y += 0.74 * ease_out;
+            } else if socket == "body" && root.z < 0. {
+                scale.z += 0.82 * ease_out;
+                rotation = match id {
+                    "ninja" => Quat::from_rotation_z(-1.2 * hinge),
+                    "roqueiro" | "cartografo" | "marujo" => Quat::from_rotation_z(0.31 * hinge),
+                    _ => Quat::from_rotation_x(0.33 * hinge),
+                };
+            } else {
+                // Open pauldrons outwards, with a gentler stroke for the
+                // clasp and chest plate visible next to the weapon.
+                scale.x += if socket == "body" { 0.32 } else { 0.72 } * ease_out;
+            }
+        }
+        Kind::Weapon | Kind::Undead if !matches!(id, "maracuja" | "mergulhador") => {
+            // The sight and projectile exit remain fixed. Only the Surge
+            // attachments deploy along the barrel and then widen.
+            scale.z += 0.52 * ease_out;
+            scale.x -= 0.25 * ease_out;
+        }
+        _ => {}
+    }
+    Mat4::from_scale_rotation_translation(scale, rotation, root - rotation * (scale * root))
+}
+
+#[test]
+fn surge_attachments_turn_around_their_socket_throughout_the_stroke() {
+    let root = Vec3::new(0.21, 1.1, -0.35);
+    for (kind, id, socket) in [
+        (Kind::Plant, "abacaxi", "plant-body"),
+        (Kind::Plant, "lirio", "plant-body"),
+        (Kind::Plant, "melancia", "plant-body"),
+        (Kind::Zombie, "ninja", "body"),
+        (Kind::Zombie, "medico", "body"),
+        (Kind::Zombie, "marujo", "head"),
+        (Kind::Undead, "arqueiro", "weapon-body"),
+    ] {
+        for i in 0..=24 {
+            let t = i as f32 / 24.;
+            let m = deployment(kind, id, socket, root, t);
+            assert!(m.determinant() > 0., "{id} {t}");
+            assert!(m.transform_point3(root).distance(root) < 1e-5, "{id} {t}");
+            if i == 24 {
+                assert_eq!(m, Mat4::IDENTITY, "{id}");
+            }
+            if i == 12 {
+                assert!((m.transform_vector3(Vec3::ONE) - Vec3::splat(t)).length() > 0.1);
+            }
+        }
+    }
+}
+
 pub(super) fn palette(id: &str) -> Option<(Vec3, Vec3)> {
     let (tint, glow) = match id {
         "abacaxi" => ([1.22, 1.32, 0.72], [0.030, 0.050, 0.006]),

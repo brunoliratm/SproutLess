@@ -235,6 +235,7 @@ impl Network {
                     }
                     l.config.plant = preferred.plant.clone();
                     l.config.fighter = preferred.fighter.clone();
+                    l.config.skin = preferred.skin.for_hero(l.config.hero_id());
                     l.friend = Some(host);
                     l.view = LanView::Pick;
                 }
@@ -360,7 +361,7 @@ impl Network {
     }
 }
 fn same_character(a: &Config, b: &Config) -> bool {
-    a.side == b.side && a.plant == b.plant && a.fighter == b.fighter
+    a.side == b.side && a.plant == b.plant && a.fighter == b.fighter && a.skin == b.skin
 }
 
 fn valid_seats(host: &Config, guests: &[Option<Config>], seats: &[(usize, usize)]) -> bool {

@@ -8,6 +8,10 @@ pub const SLIP_TIME: f32 = 0.76;
 pub struct Conditions {
     pub pollen_until: f32,
     pub ice_until: f32,
+    // Only the host resolves Nival's second hit. Other ice effects can
+    // extend the movement cue without extending this mark.
+    #[serde(skip)]
+    pub(super) frost_until: f32,
     pub peel_until: f32,
     pub slip_until: f32,
     pub burn_until: f32,
@@ -33,6 +37,7 @@ impl Conditions {
     pub(super) fn clear_movement(&mut self) {
         self.pollen_until = 0.;
         self.ice_until = 0.;
+        self.frost_until = 0.;
         self.peel_until = 0.;
         self.slip_until = 0.;
     }
@@ -75,10 +80,12 @@ impl Game {
     pub(super) fn clear_slow(&mut self, t: Target) {
         if t == Target::Player {
             self.player.slow = 0.;
+            self.player.frost = 0;
             self.player.conditions.clear_movement();
         } else {
             let z = self.bot_mut(t);
             z.slow = 0.;
+            z.frost = 0;
             z.conditions.clear_movement();
         }
     }

@@ -179,6 +179,11 @@ impl Snapshot {
         for (friendly, actors) in [(true, &mut self.allies), (false, &mut self.enemies)] {
             for z in actors {
                 if z.ally != friendly
+                    || (z.scope.is_some()
+                        && (z.kind != "mergulhador" || !self.humans.contains(&Some(z.id))))
+                    || (z.skin != Skin::Original
+                        && (!self.humans.contains(&Some(z.id))
+                            || z.skin != z.skin.for_hero(&z.kind)))
                     || z.d.id != z.kind
                     || z.scale <= 0.
                     || z.scale > 5.
@@ -669,6 +674,34 @@ mod tests {
                 .iter()
                 .any(|e| e.name == "gun" && e.actor == Some(0)));
         }
+    }
+
+    #[test]
+    fn rejects_bot_skins_and_incompatible_human_skins() {
+        let c = Config {
+            mode: "equipes".into(),
+            plant: "maracuja".into(),
+            ..Default::default()
+        };
+        let mut host = Game::new_lan(c.clone(), c.clone(), 7).unwrap();
+        host.set_party_bots(&["maracuja".into()], &[]).unwrap();
+        let id = host.guest_id(0).unwrap();
+        let mut replica = Game::new_replica(c, 7, id).unwrap();
+        let mut frame = Snapshot::capture(&host);
+        let guest = frame.allies.iter().position(|z| z.id == id).unwrap();
+        frame.allies[guest].scope = Some(255);
+        assert!(replica.apply_snapshot(&encode(&frame).unwrap()).is_err());
+        frame.allies[guest].scope = None;
+        frame.allies[guest].skin = Skin::Abyss;
+        assert!(replica.apply_snapshot(&encode(&frame).unwrap()).is_err());
+        frame.allies[guest].skin = Skin::Original;
+        let bot = frame
+            .allies
+            .iter_mut()
+            .find(|z| z.id != id && z.kind == "maracuja")
+            .unwrap();
+        bot.skin = Skin::Aurora;
+        assert!(replica.apply_snapshot(&encode(&frame).unwrap()).is_err());
     }
 
     #[test]

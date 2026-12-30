@@ -10,26 +10,70 @@ Object.assign(palettes, {
   bananeira:  {body:'#f1ca48',leaf:'#438c45',light:'#a2c950',dark:'#756336',trim:'#f5e5a5',eye:'#56432b',base:{leaf:'#509448',light:'#9bc764',dark:'#3c673f'}},
 });
 
+// SphereGeometry duplicates the UV cut and poles. Share their normals
+// after the rind has been sculpted to avoid a bright line down the side.
+function rindNormals(g){
+  g.computeVertexNormals();
+  const {widthSegments:width,heightSegments:height}=g.parameters;
+  const normals=g.attributes.normal;
+  for(let i=0;i<=height;i++){
+    const first=i*(width+1),last=first+width;
+    if(i===0||i===height){
+      for(let j=first;j<=last;j++)normals.setXYZ(j,0,i===0?1:-1,0);
+    }else{
+      const n=V().fromBufferAttribute(normals,first).add(V().fromBufferAttribute(normals,last)).normalize();
+      normals.setXYZ(first,n.x,n.y,n.z);
+      normals.setXYZ(last,n.x,n.y,n.z);
+    }
+  }
+}
+
+// Radial folds converge inside the calyx. The front has a quiet disc
+// for the expression, while the reverse of the flower carries the full fan.
+function flowerCentre(m,x,y,z,sx,sy,sz,base,light,dark,lobes){
+  const g=new THREE.SphereGeometry(1,lobes*6,20),pos=g.attributes.position,rgb=[];
+  const paint=color(base),sun=color(light),shade=color(dark);
+  for(let i=0;i<pos.count;i++){
+    const vx=pos.getX(i),vy=pos.getY(i),vz=pos.getZ(i);
+    const phase=lobes*Math.atan2(vx,vy)+.32*vz;
+    const span=1-vz*vz, fold=(.5+.5*Math.cos(phase))**3;
+    const relief=span*(1-THREE.MathUtils.smoothstep(vz,.12,.72));
+    const r=1+.023*(fold-.4)*relief;
+    pos.setXYZ(i,vx*r,vy*r,vz);
+    const dye=paint.clone().lerp(shade,.23*(1-vy)+.29*relief*(1-fold))
+      .lerp(sun,.31*Math.max(0,vy)+.25*relief*fold);
+    rgb.push(...dye.toArray());
+  }
+  g.setAttribute('color',new THREE.Float32BufferAttribute(rgb,3));
+  rindNormals(g);g.userData.surface=2;
+  m.add(g,'#ffffff',V(x,y,z),V(sx,sy,sz),quat(),'skin');g.dispose();
+}
+
 // Continuous fruit skins with a darker blossom scar and gentle variation.
 // The shape, the highlights and the longitudinal fibres share one surface.
 function botanicalBerry(m,x,y,z,sx,sy,sz,base,light,dark,rib=0,q=quat(),scar=.23){
   const small=Math.max(sx,sy,sz)<.13;
-  const g=new THREE.SphereGeometry(1,small?16:32,small?11:22),pos=g.attributes.position,rgb=[];
+  const g=new THREE.SphereGeometry(1,small?16:48,small?11:28),pos=g.attributes.position,rgb=[];
   const paint=color(base),sun=color(light),shade=color(dark);
   for(let i=0;i<pos.count;i++){
     const x=pos.getX(i),y=pos.getY(i),z=pos.getZ(i),a=Math.atan2(z,x);
     const grain=Math.cos(a*8+.42*y);
     const fibre=Math.pow(Math.max(0,grain),5);
     const polar=Math.pow(Math.max(0,y),18);
+    const meridian=(.5-.5*Math.cos(8*a+.42*y))**4*(1-y*y);
+    const cheek=THREE.MathUtils.smoothstep(z,.60,.91);
+    const stemEnd=Math.max(0,-y)**6;
     const mottling=Math.sin(a*9+4*y)*Math.sin(7*y-a*2);
-    const r=1+rib*grain*(1-y*y)-.045*polar;
+    const r=1+rib*(grain*(1-y*y)-.68*meridian*(1-cheek))-.045*polar;
     pos.setXYZ(i,x*r,y*(1-.027*polar),z*r);
     const c=paint.clone().lerp(sun,.12+.19*Math.max(0,y)+.045*mottling+rib*.9*fibre)
       .lerp(shade,scar*polar+.035*(1+Math.sin(a*16-y*5))+.23*rib*(1-grain));
+    c.lerp(shade,(.22*meridian+.26*stemEnd)*(1-.87*cheek))
+      .lerp(sun,.12*fibre*(1-y*y)*(1-cheek));
     rgb.push(...c.toArray());
   }
   g.setAttribute('color',new THREE.Float32BufferAttribute(rgb,3));
-  g.computeVertexNormals();g.userData.surface=2;
+  rindNormals(g);g.userData.surface=2;
   m.add(g,'#ffffff',V(x,y,z),V(sx,sy,sz),q,'skin');g.dispose();
 }
 // Parametric shells for the held fruits. Each closed cross-section shares
@@ -194,7 +238,10 @@ function maracujaActor(m,p) {
   for(const side of [-1,1]){
     const joint=[-.11,.41,-.04];
     const fork=[side*.44,.525,.132],bud=[side*.63,.73,.278];
-    growth(m,[joint,[side*.26,.461,-.008],fork,[side*.614,.655,.246]],[.059,.052,.043,.033],p.leaf,'skin',0,true);
+    // A paired bract grows across the fork and tucks under each pedicel.
+    leaf(m,[-.094,.345,.018],[-.102+side*.174,.495,.074],.050,
+      p.light,.09,.22,[0,0,1],'skin',true);
+    growth(m,[joint,[side*.26,.461,-.008],fork,[side*.614,.655,.246]],[.074,.052,.043,.033],p.leaf,'skin',.048,true);
     ball(m,...bud,.175,.203,.16,side>0?'#aa74bf':'#f1bb43','skin');
     const calyx=V(side*.53,.59,.194);
     const axis=V(side*.614,.655,.246).sub(V(...fork)).normalize();
@@ -325,7 +372,16 @@ function cocoActor(m,p){
     [.801,-.092,.247,.052,.063],[.823,-.094,.246,.159,.158],[.898,-.114,.247,.287,.254],
     [1.004,cx,cz,.38,.336],[1.153,cx,cz,.438,.386],[1.307,cx,cz,.444,.398],
     [1.455,cx,cz,.398,.372],[1.589,cx,cz,.304,.286],[1.672,cx,cz,.181,.182],[1.70,cx,cz,.08,.088]
-  ],'#99562e',.019);
+  ],'#99562e',.019,(a,t)=>{
+    // Dense coir follows the husk ribs. Long dark fibres break up towards
+    // both ends, where the shell meets the flower scar and the stem.
+    const strand=(.5+.5*Math.cos(14*a+.75*Math.sin(5*t+a)))**3;
+    const seam=(.5-.5*Math.cos(3*a+.23*Math.sin(t*3)))**8;
+    const cheek=THREE.MathUtils.smoothstep(Math.cos(a),.47,.84);
+    const grain=(1-.86*cheek)*Math.sin(PI*t);
+    return color('#99562e').lerp(color('#572913'),.44*(1-grain)*Math.abs(2*t-1)+.63*seam*grain)
+      .lerp(color('#e19755'),.43*strand*grain+.11*t);
+  });
   const fit=plantSurface(m,.58);
   const eyes={...p,light:'#d19357',eye:'#3c221e',dark:'#49241d',body:'#98522e'};
   organicFace(m,eyes,1.31,.6,.327,.104,.117,'gruff',cx,0,true,fit);
@@ -468,7 +524,7 @@ function lavandaActor(m,p){
     },.041,1.94+j*.105);
   }
   stem(m,[[0,.16,0],[-.045,.58,.025],[0,1.18,.07]],[.087,.068,.11],p);
-  ball(m,0,1.26,.09,.29,.35,.248,'#b19cda','skin');
+  flowerCentre(m,0,1.26,.09,.29,.35,.248,'#b19cda','#ead6ff','#604393',6);
   const fit=plantSurface(m,.335);
   organicFace(m,p,1.32,.338,.231,.064,.088,'serene',0,0,false,fit);
   mouth(m,p,0,1.16,.353,.065,'calm',fit);
@@ -610,7 +666,8 @@ function waterPetal(m,a,ring) {
       // Leave lateral clearance for independent twist and bending.
       const across=Math.min(width*profile,r*slope)*w;
       pos.push(Math.sin(ang)*r+Math.cos(ang)*across,foot+h*(.28*t+.72*t*t)+fold*reach+.034*Math.sin(PI*t),Math.cos(ang)*r-Math.sin(ang)*across);
-      const shade=THREE.MathUtils.clamp(.12+.75*t+.12*w*w+.06*s+.022*Math.cos(w*17),0,1);
+      const vein=Math.cos(6*PI*w+.46*Math.sin(PI*t));
+      const shade=THREE.MathUtils.clamp(.06+.83*t+.18*w*w+.07*s+.084*vein*profile,0,1);
       const rgb=dark.clone().lerp(light,shade**1.58);
       colors.push(rgb.r,rgb.g,rgb.b);uv.push(t,j/vCount);
       if(i<uCount){
@@ -647,7 +704,7 @@ function vitoriaActor(m,p){
   const skin='#ffe4bb', eyes={...p,body:skin,light:'#e58b76',eye:'#512b49'};
   // Face and cheek details share the convex flower centre.
   const surface=(x,y)=>.097+.335*Math.sqrt(Math.max(0,1-(x/.396)**2-((y-1.15)/.375)**2));
-  ball(m,0,1.15,.097,.396,.375,.335,skin,'skin');
+  flowerCentre(m,0,1.15,.097,.396,.375,.335,skin,'#fff7cb','#e87968',10);
   organicFace(m,eyes,1.195,surface(.156,1.195)-.008,.312,.086,.111,'serene',0,0,false,plantSurface(m,.39));
   mouth(m,eyes,0,1.052,0,.102,'smile',plantSurface(m,.39));
   for(const sign of [-1,1]){
@@ -704,6 +761,7 @@ function ripeBanana(m,points,radii,yellow){
   const path=new THREE.CatmullRomCurve3(points.map(p=>V(...p)));
   const positions=[],colors=[],indices=[],uv=[],slices=30,bands=48;
   const edge=color('#cb762c'), sun=color('#fff1a1'), flesh=color(yellow);
+  const stem=color('#7cac39'),scarPaint=color('#874421');
   for(let i=0;i<=bands;i++){
     const t=i/bands, at=path.getPoint(t), tangent=path.getTangent(t);
     const n=V(-tangent.y,tangent.x,0).normalize(),binormal=tangent.clone().cross(n).normalize();
@@ -715,7 +773,9 @@ function ripeBanana(m,points,radii,yellow){
       const pt=at.clone().addScaledVector(n,r*Math.cos(a)).addScaledVector(binormal,r*.86*Math.sin(a));
       positions.push(...pt.toArray());uv.push(l/slices,t);
       const c=flesh.clone().lerp(edge,.14*(1-Math.cos(a))+.26*Math.pow(Math.max(0,-rib),7))
-        .lerp(sun,.22*Math.pow(Math.max(0,rib),5));
+        .lerp(sun,.29*Math.pow(Math.max(0,rib),5))
+        .lerp(stem,.65*(1-THREE.MathUtils.smoothstep(t,.01,.17)))
+        .lerp(scarPaint,.49*THREE.MathUtils.smoothstep(t,.87+.035*rib,1));
       colors.push(c.r,c.g,c.b);
       if(i<bands){
         const a=i*slices+l,b=i*slices+(l+1)%slices;

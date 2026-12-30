@@ -23,6 +23,7 @@ impl Game {
         }
         let mut guest = config.clone();
         guest.plant = plant.into();
+        guest.skin = Skin::Original;
         let mut game = Self::new_lan(config, guest, seed)?;
         game.drop_guest(0);
         Ok(game)
@@ -125,11 +126,13 @@ impl Game {
             proxy.id = self.bot(slot).id;
         }
         let id = proxy.id;
+        proxy.skin = guest.skin;
         proxy.write_player(&player);
         *self.bot_mut(slot) = proxy;
         if self.host_proxy.is_none() {
             let mut body = self.squad_member(self.hero, true, squad);
             body.id = id;
+            body.skin = self.config.skin;
             body.ally = ally;
             body.write_player(&self.player);
             self.host_proxy = Some(Box::new(body));
@@ -193,6 +196,9 @@ impl Game {
                 p.input = Input::default();
                 p.events.clear();
                 p.defender = Some(Box::default());
+                p.config.skin = Skin::Original;
+                let slot = p.slot;
+                self.bot_mut(slot).skin = Skin::Original;
                 self.choose_defender_perk();
             }
             return;
@@ -338,6 +344,7 @@ impl Game {
         **proxy = Enemy {
             id: proxy.id,
             kind: proxy.kind.clone(),
+            skin: proxy.skin,
             hero: proxy.hero,
             d: proxy.d.clone(),
             hp_max: proxy.hp_max,

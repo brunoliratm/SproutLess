@@ -434,6 +434,182 @@ fn open_shot_responds_to_a_visible_healing_beam_without_hunting_idle_medics() {
 }
 
 #[test]
+fn an_exposed_target_beats_a_finisher_behind_a_hand_shield() {
+    for (gunner, guard, flank, plants) in [
+        ("bambu", "ferreiro", "marujo", true),
+        ("mergulhador", "vitoria", "abacaxi", false),
+    ] {
+        let mut g = team_arena();
+        let gun = add_bot(&mut g, gunner, plants, Vec3::ZERO);
+        let cover = add_bot(&mut g, guard, !plants, Vec3::Z * 8.);
+        let enemy = add_bot(&mut g, flank, !plants, Vec3::new(4., 0., 7.5));
+        let watch = |g: &Game, foes: &[Target]| g.perceive(g.bot(gun), foes, 26.).contact;
+        g.bot_mut(cover).angle = std::f32::consts::PI;
+        g.bot_mut(cover).hp = 5.;
+        let foes = [cover, enemy];
+        assert_eq!(watch(&g, &foes), Some(cover));
+        g.set_shield(cover, true);
+        assert_eq!(watch(&g, &foes), Some(enemy), "{guard}");
+        assert_eq!(watch(&g, &[cover]), Some(cover), "can still break a shield");
+        g.set_shield(cover, false);
+        assert_eq!(watch(&g, &foes), Some(cover));
+    }
+}
+
+#[test]
+fn split_fire_reaches_an_exposed_healer_only_while_a_partner_has_the_cart() {
+    let mut g = team_arena();
+    g.mode = "escolta".into();
+    g.mission.cart.pos = Vec3::new(-1.5, 0., 8.);
+    let gun = add_bot(&mut g, "mergulhador", false, Vec3::ZERO);
+    let front = add_bot(&mut g, "coco", true, Vec3::new(-1.5, 0., 8.));
+    let buddy = add_bot(&mut g, "marujo", false, Vec3::new(-4., 0., 5.));
+    let medic = add_bot(&mut g, "hortela", true, Vec3::new(2.5, 0., 15.));
+    let watch = |g: &Game| g.perceive(g.bot(gun), &[front, medic], 26.).contact;
+    g.bot_mut(gun).focus = Focus::Hold;
+    g.bot_mut(gun).awareness.contact = Some(front);
+    g.bot_mut(front).hp -= 40.;
+    for _ in 0..32 {
+        g.time += 1. / 45.;
+        g.tick_orchard(1. / 45.);
+    }
+    assert!(g.bot(front).hp > g.bot(front).hp_max - 40.);
+    assert_eq!(watch(&g), Some(front), "alone");
+    g.bot_mut(buddy).target = Some(front);
+    g.bot_mut(buddy).awareness = Awareness {
+        contact: Some(front),
+        last_seen: Some(g.bot(front).pos),
+        seen_at: g.time,
+        has_visual: true,
+        ..Default::default()
+    };
+    assert_eq!(watch(&g), Some(medic), "two independent shooting lanes");
+    // On arrival a teammate already covers the patient. The gunner
+    // can see both ends without first aiming at the guard.
+    g.bot_mut(gun).awareness.contact = None;
+    assert_eq!(watch(&g), Some(medic), "first sight of both ends");
+    let facing = g.bot(buddy).angle;
+    g.bot_mut(buddy).angle = std::f32::consts::PI;
+    assert_eq!(watch(&g), Some(front), "the partner has turned away");
+    g.bot_mut(buddy).angle = facing;
+    g.bot_mut(gun).awareness.contact = Some(front);
+    // A garden planted before the root is represented by the same caster
+    // with no recipient. It must not obscure the visible root.
+    let mut garden = g.orchard.mint[0].clone();
+    garden.target = None;
+    g.orchard.mint.insert(0, garden);
+    assert_eq!(watch(&g), Some(medic), "root and garden coexist");
+    g.bot_mut(gun).awareness.contact = Some(medic);
+    assert_eq!(watch(&g), Some(medic), "stay on the exposed healer");
+    g.bot_mut(gun).awareness.contact = Some(front);
+    g.bot_mut(buddy).frozen = 0.5;
+    assert_eq!(watch(&g), Some(front), "partner cannot shoot");
+    g.bot_mut(buddy).frozen = 0.;
+    g.bot_mut(buddy).awareness.seen_at -= 0.5;
+    assert_eq!(watch(&g), Some(front), "stale sighting");
+    g.bot_mut(buddy).awareness.seen_at = g.time;
+    g.bot_mut(front).hp = 4.;
+    assert_eq!(watch(&g), Some(front), "finish a duel in one hit");
+}
+
+#[test]
+fn flanker_can_break_a_visible_healing_link_while_a_teammate_holds_the_cart() {
+    let mut g = team_arena();
+    g.mode = "escolta".into();
+    g.mission.cart.pos = Vec3::new(-2., 0., 8.);
+    let gun = add_bot(&mut g, "mergulhador", false, Vec3::ZERO);
+    g.bot_mut(gun).focus = Focus::Flank;
+    let front = add_bot(&mut g, "coco", true, Vec3::new(-2., 0., 8.));
+    let buddy = add_bot(&mut g, "marujo", false, Vec3::new(-3., 0., 7.));
+    let medic = add_bot(&mut g, "hortela", true, Vec3::new(3., 0., 10.));
+    let watch = |g: &Game| g.perceive(g.bot(gun), &[front, medic], 26.).contact;
+    g.bot_mut(front).hp -= 40.;
+    g.bot_mut(gun).awareness.contact = Some(front);
+    assert_eq!(watch(&g), Some(front));
+    for _ in 0..32 {
+        g.time += 1. / 45.;
+        g.tick_orchard(1. / 45.);
+    }
+    assert!(g.bot(front).hp > g.bot(front).hp_max - 40.);
+    assert_eq!(watch(&g), Some(medic));
+    // The shooter can trace a root from the current target, regardless of role.
+    g.bot_mut(gun).focus = Focus::Hold;
+    assert_eq!(watch(&g), Some(medic));
+    g.bot_mut(front).pos = Vec3::new(2.4, 0., 8.);
+    assert_eq!(watch(&g), Some(front), "the tank blocks the shot");
+    g.bot_mut(front).pos = g.mission.cart.pos;
+    let cue = Awareness {
+        contact: Some(medic),
+        last_seen: Some(g.bot(medic).pos),
+        seen_at: g.time,
+        has_visual: true,
+        ..Default::default()
+    };
+    g.bot_mut(buddy).target = Some(medic);
+    g.bot_mut(buddy).awareness = cue;
+    assert_eq!(watch(&g), Some(front));
+    g.bot_mut(buddy).target = None;
+    assert_eq!(watch(&g), Some(medic));
+    g.bot_mut(front).hp = 4.;
+    assert_eq!(watch(&g), Some(front));
+    g.bot_mut(front).hp = g.bot(front).hp_max;
+    g.world.obstacles.push(Obstacle {
+        x: 1.5,
+        z: 5.,
+        w: 1.,
+        d: 0.6,
+        h: 3.,
+        base: 0.,
+        shape: 0,
+    });
+    assert_eq!(watch(&g), Some(front));
+    g.world.obstacles.clear();
+    g.time += 1.;
+    assert_eq!(watch(&g), Some(front));
+}
+
+fn watch_healing_link_with_pitaya(clone_in_lane: bool) {
+    let mut g = team_arena();
+    g.mode = "escolta".into();
+    g.mission.cart.pos = Vec3::new(-2., 0., 8.);
+    let gun = add_bot(&mut g, "mergulhador", false, Vec3::ZERO);
+    let front = add_bot(&mut g, "coco", true, Vec3::new(-2., 0., 8.));
+    add_bot(&mut g, "marujo", false, Vec3::new(-3., 0., 7.));
+    let medic = add_bot(&mut g, "hortela", true, Vec3::new(3., 0., 10.));
+    g.bot_mut(front).hp -= 40.;
+    g.bot_mut(gun).focus = Focus::Hold;
+    g.bot_mut(gun).awareness.contact = Some(front);
+    for _ in 0..32 {
+        g.time += 1. / 45.;
+        g.tick_orchard(1. / 45.);
+    }
+    let watch = |g: &Game| g.perceive(g.bot(gun), &[front, medic], 26.).contact;
+    assert_eq!(watch(&g), Some(medic));
+    let lane = Vec3::new(1.5, 0., 5.);
+    let away = Vec3::new(3., 0., 4.);
+    let pitaya = add_bot(
+        &mut g,
+        "pitaya",
+        true,
+        if clone_in_lane { lane } else { away },
+    );
+    assert!(g.artifacts_bot(pitaya));
+    g.bot_mut(pitaya).pos = if clone_in_lane { away } else { lane };
+    assert!(g.bot(pitaya).hidden());
+    assert_eq!(watch(&g), Some(if clone_in_lane { front } else { medic }));
+}
+
+#[test]
+fn healing_link_ignores_the_hidden_pitaya() {
+    watch_healing_link_with_pitaya(false);
+}
+
+#[test]
+fn healing_link_is_screened_by_a_hostile_clone() {
+    watch_healing_link_with_pitaya(true);
+}
+
+#[test]
 fn a_lone_gunner_regroups_with_a_visible_partner_under_fire_before_patrolling() {
     let mut g = team_arena();
     let gun = add_bot(&mut g, "abacaxi", true, Vec3::ZERO);

@@ -1,5 +1,4 @@
-// Naná's first-person fruit. Both surfaces are baked into the existing bud
-// batches, in local coordinates with the flower pointing towards -Z.
+// Naná's skin and first-person fruit, baked into the existing batches.
 import { BufferGeometry, Color, Float32BufferAttribute, MathUtils } from 'three';
 
 const tau=2*Math.PI;
@@ -15,6 +14,56 @@ function skin(xyz,rgb,triangles,surface){
   g.computeVertexNormals();
   g.userData.surface=surface;
   return g;
+}
+
+// The face and both buds grow on ellipsoids. Lay each eye directly on
+// the rind, returning its outer edge below the skin. Unlike a flat plaque,
+// the tip follows the shoulder all the way around the fruit.
+export function pineappleScutes(sx,sy,sz,rows,cols,maskFace){
+  const xyz=[],rgb=[],triangles=[];
+  const corners=[[0,-.72],[.5,-.245],[.5,.245],[0,.72],[-.5,.245],[-.5,-.245]];
+  const amber=new Color('#df831c'),gold=new Color('#ffb62e'),sun=new Color('#ffe886');
+  const bark=new Color('#91461b'),olive=new Color('#94902d');
+  const rings=[[.16,.023,bark],[.25,.037,amber],[.42,.048,gold],
+    [.69,.036,gold],[.90,.018,amber],[1,-.014,amber]];
+  for(let row=0;row<rows;row++)for(let col=0;col<cols;col++){
+    const t=(row+.5)/rows,offset=col+.5*(row%2),phase=col*2.37+row*4.09;
+    if(maskFace&&cos(tau*offset/cols)>.74&&t>.35&&t<.80)continue;
+    const green=.67*smoothstep(t,.62,1)+.28*smoothstep(.32-t,0,.32);
+    const point=(u,v,r,lift,c)=>{
+      const a=tau*(offset+u+.036*(1-r)*sin(phase))/cols;
+      // The lower edge of the forehead stops above the moving brows.
+      const brow=maskFace&&row===6?smoothstep(cos(a),.63,.91):0;
+      const y=(t-.5+(v-.105*(1-r)-.52*brow*Math.min(0,v))/rows)*1.75;
+      const radius=Math.sqrt(1-y*y)*(1+lift);
+      const i=xyz.push(sx*sin(a)*radius,sy*y*(1+lift*.72),sz*cos(a)*radius)/3-1;
+      rgb.push(...c.lerp(olive,green*(.25+.70*r*r))
+        .multiplyScalar(.96+.11*sin(phase)+.055*cos(phase+u*9+v*4)).toArray());
+      return i;
+    };
+    const center=point(0,0,0,.021,bark.clone());
+    let prev=[];
+    for(const [r,height,paint] of rings){
+      const loop=[];
+      for(let i=0;i<6;i++){
+        const [x,y]=corners[i],[a,b]=corners[(i+1)%6];
+        for(const f of [0,.5]){
+          const u=x+f*(a-x),v=y+f*(b-y);
+          const curvature=1+.086*f+.042*sin(phase+2*u-v);
+          const crest=smoothstep(v,0,.36)*Math.exp(-(((r-.43)/.25)**2));
+          const tint=paint.clone().lerp(sun,.62*crest+.15*(1-r)*f);
+          loop.push(point(.963*r*u*curvature,.96*r*v*curvature,r,.84*height+.021*crest,tint));
+        }
+      }
+      for(let i=0;i<loop.length;i++){
+        const j=(i+1)%loop.length;
+        if(prev.length)triangles.push(prev[i],loop[i],loop[j],prev[i],loop[j],prev[j]);
+        else triangles.push(center,loop[i],loop[j]);
+      }
+      prev=loop;
+    }
+  }
+  return skin(xyz,rgb,triangles,2);
 }
 
 // Lay out the eyes in staggered rows on an unwrapped cylinder. The rim is

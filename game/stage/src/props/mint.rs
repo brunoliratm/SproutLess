@@ -263,6 +263,8 @@ impl DrawList {
         }
     }
 
+    // Return a planting socket only once the root reaches its destination.
+    // A short root cut by a step or a wall must never flower on the far side.
     pub(super) fn mint_root(
         &mut self,
         g: &Game,
@@ -271,7 +273,7 @@ impl DrawList {
         age: f32,
         life: f32,
         reduced: bool,
-    ) {
+    ) -> Option<Vec3> {
         if life <= 0.
             || age < 0.
             || !from.is_finite()
@@ -279,13 +281,13 @@ impl DrawList {
             || !age.is_finite()
             || !life.is_finite()
         {
-            return;
+            return None;
         }
         let length = flat(to - from).length();
         let growth = smooth(age / (0.24 + 0.07 * length.min(7.)));
         let release = smooth(life / 0.35);
         if release < 0.005 {
-            return;
+            return None;
         }
         let points = trace(g, from, to, growth, reduced);
         let spacing = if reduced { 2.7 } else { 1.45 };
@@ -338,6 +340,8 @@ impl DrawList {
                 }
             }
         }
+        let tip = points.last()?;
+        (points.len() > 1 && tip.u >= 1.).then(|| root_center(tip.feet, release))
     }
 }
 
@@ -356,7 +360,7 @@ mod tests {
 
     fn draw(g: &Game, age: f32, reduced: bool) -> DrawList {
         let mut list = DrawList(Vec::new());
-        list.mint_root(g, -Vec3::X * 3., Vec3::X * 3., age, 2., reduced);
+        let _ = list.mint_root(g, -Vec3::X * 3., Vec3::X * 3., age, 2., reduced);
         list
     }
 
@@ -376,6 +380,31 @@ mod tests {
                 && i.opacity == 1.
         }));
         assert!(mature.0.iter().any(|i| i.emissive.length() > 0.04));
+    }
+
+    #[test]
+    fn flower_socket_requires_a_fully_grown_unobstructed_root() {
+        let mut g = arena();
+        let from = -Vec3::X;
+        let to = Vec3::X;
+        let tip = |g: &Game, age, reduced| {
+            DrawList(Vec::new()).mint_root(g, from, to, age, 1., reduced)
+        };
+        for reduced in [true, false] {
+            assert!(tip(&g, 0.12, reduced).is_none());
+            assert!(flat(tip(&g, 0.9, reduced).unwrap() - to).length() < 0.01);
+        }
+        g.world.obstacles.push(Obstacle {
+            x: 0.,
+            z: 0.,
+            w: 0.2,
+            d: 5.,
+            h: 3.,
+            base: 0.,
+            shape: 0,
+        });
+        assert!(tip(&g, 0.9, false).is_none());
+        assert!(tip(&g, 0.9, true).is_none());
     }
 
     #[test]

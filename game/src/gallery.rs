@@ -3,7 +3,7 @@ use crate::{
     gpu::Device,
     scene::{PortraitForm, Scene},
 };
-use broto_sim::data;
+use broto_sim::{data, Skin};
 use glam::{vec3, Vec3};
 use glow::HasContext;
 mod action;
@@ -253,7 +253,8 @@ fn light_samples(scene: &mut Scene, g: &Device, dir: &str) {
 #[derive(Clone, Copy, PartialEq)]
 pub enum Portrait {
     Icon,
-    Active(PortraitForm, bool),
+    Active(PortraitForm, bool, Skin, i32),
+    Turntable(Skin, f32),
     Angles,
     Forms,
     Surge,
@@ -264,11 +265,24 @@ pub enum Portrait {
 pub fn cast(scene: &mut Scene) {
     let ids: Vec<_> = std::env::args().skip(2).collect();
     if ids.first().is_some_and(|s| s == "desempenho") {
-        return scene.benchmark();
+        return scene.benchmark(1280, 720, "/tmp/broto-bravo-verificacao".as_ref());
     }
-    if ids.first().is_some_and(|s| s == "retratos-ativos") {
-        let path = "/tmp/broto-bravo-verificacao/retratos";
-        std::fs::create_dir_all(path).unwrap();
+    // The UI atlas only needs new icons. The comparison gallery needs
+    // both finishes with the same camera, scale and larger source pixels.
+    let turntable = match ids.first().map(String::as_str) {
+        Some("prova") => 4,
+        Some("giro") => 48,
+        _ => 0,
+    };
+    let costumes = turntable > 0 || ids.first().is_some_and(|s| s == "figurinos");
+    let catalog = costumes || ids.first().is_some_and(|s| s == "catalogo");
+    if catalog || ids.first().is_some_and(|s| s == "retratos-ativos") {
+        let size = if catalog { 1024 } else { 384 };
+        let path = std::env::var_os("BROTO_TAKES")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| "/tmp/broto-bravo-verificacao".into())
+            .join("retratos");
+        std::fs::create_dir_all(&path).unwrap();
         for (hero, zombie) in data()
             .plants
             .iter()
@@ -278,18 +292,38 @@ pub fn cast(scene: &mut Scene) {
             if ids.len() > 1 && !ids[1..].contains(&hero.id) {
                 continue;
             }
-            for &form in PortraitForm::variants(&hero.id) {
-                for surge in [false, true] {
-                    let suffix = form.suffix(surge);
-                    if suffix.is_empty() {
-                        continue;
-                    }
+            if turntable > 0 {
+                let skin = Skin::costume(&hero.id).expect("figurino");
+                for frame in 0..turntable {
+                    let yaw = std::f32::consts::TAU * frame as f32 / turntable as f32;
+                    let name = format!("{}-{frame:02}.png", skin.portrait(&hero.id));
                     scene.portrait(
                         &hero.id,
                         zombie,
-                        &format!("{path}/{}{suffix}.png", hero.id),
-                        Portrait::Active(form, surge),
+                        path.join(name).to_str().unwrap(),
+                        Portrait::Turntable(skin, yaw),
                     );
+                }
+                continue;
+            }
+            for &form in PortraitForm::variants(&hero.id) {
+                for surge in [false, true] {
+                    let suffix = form.suffix(surge);
+                    for skin in Skin::choices(&hero.id).expect("visuais do elenco") {
+                        if costumes && skin != Skin::costume(&hero.id).unwrap() {
+                            continue;
+                        }
+                        if !catalog && suffix.is_empty() && skin == Skin::Original {
+                            continue;
+                        }
+                        let key = skin.portrait(&hero.id);
+                        scene.portrait(
+                            &hero.id,
+                            zombie,
+                            &format!("{}/{key}{suffix}.png", path.display()),
+                            Portrait::Active(form, surge, skin, size),
+                        );
+                    }
                 }
             }
         }

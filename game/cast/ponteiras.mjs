@@ -19,7 +19,29 @@ export function finishBuds(code, patch) {
     if (start < 0 || end < 0) throw new Error(`Missing bud generator: ${name}`);
     code = patch(code, code.slice(start, end), source + '\n');
   }
-  return code;
+  // The twin pods are authored in the later roster, after the original
+  // single weapons. Both cameras use the same rind and sepal construction.
+  const fruit = code.indexOf('    ball(m,...bud,.175,.203,.16,');
+  const arm = code.indexOf('    const leafJoint=', fruit);
+  if (fruit < 0 || arm < 0) throw new Error('Missing passionfruit sockets');
+  code = patch(code, code.slice(fruit, arm), '    passionPedicel(m);\n    passionPod(m,side,bud);\n');
+  code = patch(code, "  const fit=plantSurface(m,.424);",
+    "  passionRind(m.batches.skin.at(-1));\n  const fit=plantSurface(m,.424);");
+  // The corolla's alternating pigments give it both fixed and wind-bent
+  // petals. Colour the blade on the same side of the socket as its geometry.
+  const blade = code.indexOf('    leaf(m,[cx+x*.11*r,cy+y*.11*r,cz]');
+  const end = code.indexOf(';',blade);
+  if (blade < 0 || end < 0) throw new Error('Missing passionflower blade');
+  code = patch(code,code.slice(blade,end+1),`    const before=m.root.children.length;
+${code.slice(blade,end+1)}
+    const sheet=m.root.children.length>before
+      ?m.root.children.at(-1).getObjectByProperty('isMesh',true).geometry
+      :m.batches.skin.at(-1);
+    passionPetal(sheet);`);
+  const pod = code.indexOf('function maracujaBud(');
+  const palm = code.indexOf('function palmFrond(', pod);
+  if (pod < 0 || palm < 0) throw new Error('Missing passionfruit generator');
+  return patch(code, code.slice(pod,palm), passion + '\n');
 }
 
 const tooling = String.raw`
@@ -164,22 +186,27 @@ function budBlade(m,a,cy,rows,style){
 const pepper = String.raw`
 function chilliBud(m,p){
   fpsStem(m,{...p,leaf:'#5e8548',light:'#91bf5b'},.078);
-  const s=budSection,warm=color('#fbc054'),deep=color('#8d3029');
-  // Swept chilli fruit: full shoulders, bent lower neck and silky valleys
-  // where the locules meet. The rear shoulder turns from amber into red.
-  budLoft(m,[s(.175,.030,.027,.012,'#d37b34'),s(.135,.079,.072,.015,'#e88a34'),
-    s(.075,.127,.113,.019,'#e6502d',-.009),s(-.008,.137,.119,.027,'#f34831',-.008),
-    s(-.125,.108,.099,.026,'#e63529',.004),s(-.218,.080,.077,.010,'#d73125',.014),
-    s(-.304,.055,.049,.018,'#d94a29',.013),s(-.361,.044,.038,.040,'#ef8137',.005),
+  const s=budSection,warm=color('#ffab34'),deep=color('#82182c');
+  // The five chambers taper into the five folds of the hot muzzle. Sink
+  // the creases between them and carry the amber flame up each broad face.
+  // Centre the first three rings on the green cup. The bend starts after
+  // its rolled edge, leaving the side sepals intact when aiming down the fruit.
+  budLoft(m,[s(.175,.042,.042,.017,'#923923'),s(.135,.086,.083,.017,'#c64722'),
+    s(.075,.126,.119,.018,'#da2d20'),s(-.008,.14,.123,.027,'#fa4323',-.008),
+    s(-.125,.108,.099,.026,'#e72c23',.004),s(-.218,.080,.077,.010,'#bc1e27',.014),
+    s(-.304,.055,.049,.018,'#d74120',.013),s(-.361,.044,.038,.040,'#ef8137',.005),
     s(-.425,.039,.034,.051,'#e4a148')],(a,t,z,paint)=>{
-      const angle=a+.30*Math.sin(7*t)+.13*Math.sin(21*t),
-        ridge=(.5+.5*Math.cos(angle*4))**2;
-      const lobe=1+.057*Math.cos(angle*3)+.037*ridge;
-      const blush=budEase(Math.cos(a-.73),-.1,.95)*budBell(t-.28,.33);
-      paint.lerp(warm,.29*blush+.07*ridge).lerp(deep,.20*(1-ridge)*budBell(t-.54,.48));
-      paint.multiplyScalar(1+.018*Math.cos(a*31+z*63)*Math.sin(z*51+a*11));
-      return {radius:lobe};
-    },76,8);
+      const phase=a+.33*Math.sin(t*PI*2)+.16*Math.sin(t*PI*4);
+      const fold=budBell(Math.sin(phase*2.5),.37);
+      const width=.08+.52*budEase(t,.26,.74);
+      const flame=budBell(Math.cos(phase*2.5),width);
+      const base=.29+.12*Math.sin(a*2+.51);
+      const tongue=flame*budEase(t,base,base+.26)*(1-budEase(t,.73,.93));
+      const shoulder=budBell(t-.37,.28);
+      paint.lerp(deep,.52*fold+.22*shoulder)
+        .lerp(warm,.77*tongue+.09*shoulder*(1-fold));
+      return {radius:1+.046*Math.cos(phase*3)*shoulder-.091*fold+.032*tongue};
+    },80,7);
   // The flaring tip keeps its own articulated folds, rising straight out of
   // the neck and curling back from the hot centre.
   for(let i=0;i<5;i++){
@@ -194,10 +221,188 @@ function chilliBud(m,p){
 }
 `;
 
+const passion = String.raw`
+// Follow the original growth rings of the branch. The pedicel changes from
+// a shaded stem to a collar of five vascular bundles below the sepal bases.
+function passionPedicel(m){
+  const g=m.batches.skin.at(-1),{position,uv,color:paint}=g.attributes;
+  const pale=color('#c4dc76'),dark=color('#123c36'),plant=color('#39743b');
+  for(let i=0;i<position.count-2;i++){
+    const t=uv.getY(i),a=uv.getX(i)*2*PI;
+    const strand=(.5+.5*Math.cos(5*a-.8*t))**3;
+    const node=budBell(t-.82,.047);
+    const base=plant.clone().lerp(pale,.36*strand+.42*node)
+      .lerp(dark,.35*(1-strand)+.43*budBell(t-.77,.028));
+    paint.setXYZ(i,base.r,base.g,base.b);
+  }
+}
+
+// A few long, tapering lines on the cheeks. Leave the eyes, brow,
+// mouth and the fitted face surface exactly where they were sampled.
+function passionRind(g){
+  const {position,color:paint}=g.attributes;
+  const ripe=color('#ffde72'),plum=color('#944536');
+  for(let i=0;i<position.count;i++){
+    const x=position.getX(i)/.44,y=(position.getY(i)-1.17)/.52,z=(position.getZ(i)-.04)/.40;
+    const angle=Math.atan2(x,z),profile=Math.max(0,1-y*y);
+    const cheek=budEase(Math.abs(angle),.42,.91)*profile;
+    const line=2.5*angle+.48*y;
+    const seam=budBell(Math.sin(line),.26);
+    const shoulder=budBell(Math.abs(Math.sin(line))-.52,.18);
+    const c=new THREE.Color().fromBufferAttribute(paint,i);
+    c.lerp(plum,.42*seam*cheek).lerp(ripe,.45*shoulder*cheek);
+    paint.setXYZ(i,c.r,c.g,c.b);
+  }
+}
+
+function passionPetal(g){
+  const {uv,color:paint}=g.attributes;
+  const ink=color('#65497c'),silk=color('#fff7cf');
+  for(let i=0;i<uv.count;i++){
+    // The leaf generator supplies a 13-column vascular face, running
+    // clockwise into the back. Use its own centre line and curved ribs.
+    const u=uv.getX(i),t=uv.getY(i);
+    const v=Math.abs(3*u-1),fan=Math.sin(PI*t);
+    const fold=budBell(v-.17,.12),midrib=budBell(v,.078);
+    const branch=budBell(Math.sin(PI*4*(t-.14*v)),.34)*(1-v);
+    const c=new THREE.Color().fromBufferAttribute(paint,i);
+    if(u<=.67){
+      c.lerp(ink,.36*fan*fold+.58*(1-budEase(t,.1,.66)))
+        .lerp(silk,fan*(.64*midrib+.29*branch));
+    }
+    paint.setXYZ(i,c.r,c.g,c.b);
+  }
+}
+
+// Same 36 sections and 60 meridians as the twin-bud grip. Concentrate the
+// short sections at the pedicel, where the five bundles fan into the calyx.
+function passionStem(m,side){
+  const s=budSection,shade=color('#123d31'),gold=color('#d5db79');
+  const cord=color('#619e44'),bud=color('#abd855');
+  budLoft(m,[s(.432,.053,.064,-.446,'#205341',-side*.111),
+    s(.345,.058,.074,-.205,'#328153',-side*.066),
+    s(.248,.054,.062,-.064,'#508b37',-side*.023),
+    s(.207,.049,.054,-.029,'#446e39',-side*.007),
+    s(.190,.046,.049,-.020,'#3b702c',-side*.003),
+    s(.179,.049,.05,-.015,'#254e31'),
+    s(.168,.053,.054,-.011,'#8eba43'),
+    s(.161,.051,.052,-.008,'#69943e'),
+    s(.151,.049,.051,-.004,'#265934'),
+    s(.090,.044,.048,.006,'#205a42')],(a,t,z,paint)=>{
+      const socket=budEase(t,.37,.61);
+      const phase=a-.24+.24*(1-t);
+      const rib=(.5+.5*Math.cos(phase*5))**5;
+      const fibre=(.5+.5*Math.cos(phase*15+.63*Math.sin(PI*t*3)))**3;
+      const scar=z-.177+.003*Math.sin(phase*5);
+      const lip=budBell(scar+.006,.0036),seam=budBell(scar-.002,.0039);
+      const heart=budBell(scar+.024,.016);
+      paint.lerp(cord,.26*socket).lerp(bud,.38*rib+.085*fibre)
+        .lerp(shade,.56*seam+.28*heart+.16*(1-rib))
+        .lerp(gold,.66*lip+.18*rib*fibre);
+      return {radius:1+.062*lip-.043*seam+.042*socket*rib+.011*fibre};
+    },60,4,1);
+}
+
+// A fruit and its five living sepals share the same polar surface. The
+// actor's stalk enters below the equator, the FPS stalk comes from +Z.
+function passionPod(m,side,bud){
+  const actor=!!bud,violet=side>0;
+  const center=actor?V(...bud):V(0,.025,-.049);
+  const size=actor?V(.175,.203,.16):V(.14,.154,.192);
+  const stem=actor?V(-side*.10,-.14,-.084).divide(size).normalize():V(0,0,1);
+  const right=V(0,1,0).cross(stem).normalize(), up=stem.clone().cross(right);
+  const dark=color(violet?'#592362':'#ae4318'),fruit=color(violet?'#a758b4':'#ffac24');
+  const ripe=color(violet?'#e4a0cc':'#ffe979'),root=color('#426c35');
+  // Five sutures taper into the blossom scar. Leave a pale shoulder on
+  // either side of the sunken seam, carrying the same twist as the pigment.
+  const groove=(a,z)=>budBell(Math.sin(2.5*a+.48*z),.32)*(1-z*z);
+  const point=(d,height=0)=>{
+    const channel=groove(Math.atan2(d.x,d.y),d.z);
+    const p=d.clone().multiplyScalar(1-.063*channel+height).multiply(size);
+    if(!actor)p.y-=.019*d.z;
+    return p.add(center).toArray();
+  };
+  const direction=(t,a)=>{
+    // Place a ring on the scalloped pigment boundary. The two views face
+    // opposite ends of the fruit and sample the same five shoulders.
+    const band=.36+.095*Math.cos(5*a+.96*.36);
+    const equator=Math.acos(actor?band:1-2*band);
+    const angle=.035+t*(PI-.07)+(equator-PI/2)*Math.sin(PI*t)**2,r=Math.sin(angle);
+    return V(r*Math.sin(a),r*Math.cos(a),Math.cos(angle));
+  };
+  weaponSurface(m,actor?20:42,actor?40:80,
+    (t,a)=>point(direction(t,a)),
+    (t,a)=>{
+      const d=direction(t,a),channel=groove(a,d.z);
+      const shoulder=budBell(Math.abs(Math.sin(2.5*a+.48*d.z))-.47,.19)*(1-d.z*d.z);
+      const grain=a*5+.96*d.z;
+      const sap=budBell(Math.sin(1.5*grain+.47*Math.sin(PI*t)),.31)
+        *budEase(t,.15,.54)*(1-budEase(t,.70,.92));
+      const pigment=fruit.clone().lerp(ripe,.075+.19*t+.42*shoulder+.12*sap)
+        .lerp(dark,.72*channel+.34*(1-t)**3+.095*(1-sap)*(1-d.z*d.z));
+      return pigment.lerp(root,.84*budEase(stem.dot(d),.79,.99));
+    },false,2);
+
+  const darkLeaf=color('#214d37'),blade=color('#588d38'),rib=color('#b6d967');
+  for(let i=0;i<5;i++){
+    const a=i*PI*.4+.24;
+    const sepal=(b)=>{
+      // A closed lanceolate shell. Midrib and paired veins run through
+      // the folded surface itself, so there are no floating tubes.
+      const section=(t,u)=>{
+        const edge=-Math.cos(u),front=Math.sin(u);
+        const across=edge*(.28+.72*Math.abs(edge)),v=Math.abs(across);
+        // Bow the mesh rows themselves. Four pairs of side veins start on
+        // the midrib and curve toward the margin, even on the actor's LOD.
+        const row=t-.022*Math.sin(PI*t*10);
+        const run=row+.17*v*Math.sin(PI*row);
+        const span=Math.sin(PI*run)**.7;
+        const angle=a+across*(.034+.37*span)+.095*run;
+        const length=.10+run*(1.52+.11*Math.cos(i*2.5));
+        const ridge=budBell(across,.084),fold=budBell(v-.18,.084);
+        const branch=budBell(Math.sin(row*PI*5),.32)*budEase(v,0,.21)*(1-budEase(v,.58,.97));
+        const rim=budEase(v,.74,.99);
+        return {angle,length,span,front,ridge,branch,fold,rim};
+      };
+      weaponSurface(b,actor?20:40,actor?12:24,(t,u)=>{
+        const {angle,length,span,front,ridge,branch,fold,rim}=section(t,u);
+        const row=right.clone().multiplyScalar(Math.sin(angle)).addScaledVector(up,Math.cos(angle));
+        const d=row.multiplyScalar(Math.sin(length)).addScaledVector(stem,Math.cos(length));
+        // Keep a small, rounded edge even at the two caps. Finer tissue
+        // collapses when packed into the game's 1/8192 m coordinate grid.
+        // The underside follows the peel. Cut the channel only into the
+        // upper tissue to retain clearance outside the buried root.
+        const relief=.014*front+span*(.031*ridge+.015*branch+.013*rim+.005*front-.009*fold*Math.max(0,front));
+        return point(d,.025+.031*t**5-.068*(1-budEase(t,0,.24))+relief);
+      },(t,u)=>{
+        const {front,span,ridge,branch,fold,rim}=section(t,u);
+        const paint=darkLeaf.clone().lerp(blade,.10+.84*budEase(t,.10,.73));
+        const tip=.31*budEase(t,.79,1);
+        const highlight=tip+(.81*ridge+.51*branch+.28*rim)*span;
+        paint.lerp(rib,Math.min(.94,highlight)).multiplyScalar(1-.46*fold*span);
+        return paint.multiplyScalar(front<0?.56:1);
+      },false,1);
+    };
+    if(actor)sepal(m);
+    else{
+      const socket=(r,z)=>[Math.sin(a)*r,.02+Math.cos(a)*r,z];
+      anchored(m,'weapon-petal',socket(.032,.154),socket(.174,-.036),sepal);
+    }
+  }
+}
+
+function maracujaBud(m,p,side){
+  passionStem(m,side);
+  passionPod(m,side);
+  budThroat(m,0,.042,-.273,.053,'#618c4b','#e8dc92','#614033',6);
+  return [0,.042,-.273];
+}
+`;
+
 const bamboo = String.raw`
 function bambooBud(m,p){
   fpsStem(m,p,.062);
-  const s=budSection,light=color('#d9df83'),groove=color('#596d32');
+  const s=budSection,light=color('#d9df83'),groove=color('#40592a');
   const nodes=[.145,.033,-.090,-.216,-.339,-.420];
   budLoft(m,[s(.174,.048,.048,.031,'#829946'),s(.145,.066,.064,.031,'#b0bf61'),
     s(.035,.064,.062,.031,'#92b25b'),s(-.090,.058,.057,.031,'#9aba61'),
@@ -206,12 +411,17 @@ function bambooBud(m,p){
     (a,t,z,paint)=>{
       const node=nodes.reduce((near,v)=>Math.abs(v-z)<Math.abs(near-z)?v:near,nodes[0]);
       const seam=z-node-.003*Math.sin(a*3+.5);
-      const lip=budBell(seam+.003,.007),scar=budBell(seam-.010,.0045);
-      const fine=(.5+.5*Math.cos(a*21+.12*Math.sin(z*9)))**5;
-      const strand=(.5+.5*Math.cos(a*9+.35*Math.cos(z*18)))**3;
-      const wax=budEase(Math.cos(a-.3),-.3,.88);
-      paint.lerp(light,.17*strand+.21*lip+.22*wax).lerp(groove,.52*scar+.09*fine);
-      return {radius:.987+.105*lip-.018*scar+.009*fine+.012*strand};
+      const lip=budBell(seam+.003,.0057),scar=budBell(seam-.009,.0042);
+      const wax=budBell(seam+.013,.007);
+      // The pale cuticle gives way to an interrupted old sheath scar;
+      // the narrow fibres continue along the internode between them.
+      const fibre=(.5+.5*Math.cos(a*19+.23*Math.sin(z*13)))**5;
+      const strand=(.5+.5*Math.cos(a*7+.28*Math.cos(z*15)))**4;
+      const ring=budBell(seam-.006,.0039)*(.76+.24*Math.cos(a*12));
+      const crown=budEase(Math.cos(a-.3),-.3,.88);
+      paint.lerp(light,.25*strand+.46*lip+.17*crown+.15*fibre)
+        .lerp(groove,.60*ring+.28*scar+.16*wax+.13*(1-strand));
+      return {radius:.984+.109*lip-.024*scar+.011*fibre+.014*strand};
     },68,24,1);
   // Young culms fork immediately above a raised node; the slimmer one is
   // darker and carries its own two miniature nodes and a pale cut face.
@@ -219,8 +429,10 @@ function bambooBud(m,p){
     s(.006,.031,.031,.135,'#77a04d',-.013),s(-.073,.028,.028,.136,'#a3bb63',-.012),
     s(-.153,.025,.026,.121,'#81aa4d',-.006),s(-.191,.029,.029,.108,'#c3d985')],
     (a,t,z,paint)=>{
-      const ridge=budBell(z+.073,.005)+budBell(z-.065,.006);
-      paint.lerp(light,ridge*.33+.08*Math.cos(17*a)**2).lerp(groove,.20*budBell(z+.081,.004));
+      const joint=Math.abs(z+.073)<Math.abs(z-.065)?z+.073:z-.065;
+      const ridge=budBell(joint,.005);
+      const stripe=(.5+.5*Math.cos(a*11-.14*Math.sin(8*z)))**4;
+      paint.lerp(light,.56*ridge+.21*stripe).lerp(groove,.51*budBell(joint+.008,.004));
       return {radius:1+.16*ridge+.02*Math.cos(a*8)};
     },40,12,1);
   budThroat(m,0,.108,-.220,.027,'#93a75b','#e2d793','#46532e',4);
@@ -420,10 +632,12 @@ function cacaoBud(m,p,rotating){
       const major=(.5+.5*Math.cos(w*5))**2;
       const minor=(.5+.5*Math.cos(w*10-PI))**3;
       const crease=(.5-.5*Math.cos(w*10))**6;
-      const grain=.5+.5*Math.sin(a*29+z*128)*Math.sin(a*37-z*162);
+      const lip=budBell(Math.sin(5*w+.47),.19);
+      const grain=(.5+.5*Math.cos(w*30+.8*Math.sin(PI*6*t)))**3;
       const bark=1-budEase(-z,.202,.224);
-      paint.lerp(ochre,(.33*major+.16*minor)*bark).lerp(umber,(.52*crease+.11*grain)*bark);
-      return {radius:1+bark*(.13*major+.085*minor-.045*crease+.011*(grain-.5))};
+      paint.lerp(ochre,(.35*major+.13*minor+.28*lip)*bark)
+        .lerp(umber,(.70*crease+.18*grain+.09*(1-major))*bark);
+      return {radius:1+bark*(.13*major+.085*minor-.065*crease+.008*lip-.012*grain)};
     },100,8,7);
   // Each rotating chamber is modelled as a real cocoa bean with a fine
   // longitudinal cleft and a broad middle. All seven nozzles remain

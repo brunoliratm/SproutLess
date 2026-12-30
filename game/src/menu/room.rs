@@ -154,6 +154,7 @@ impl Lobby {
 struct Spot {
     area: Rect,
     actor: Option<&'static Hero>,
+    skin: Skin,
     role: &'static str,
     color: Color,
     action: Option<Act>,
@@ -189,10 +190,11 @@ impl Menu {
         let mut spots = Vec::with_capacity(cap);
         for n in 0..cap {
             let area = Self::slot_area(cap, n);
-            let (actor, role, accent, action) = if side == 0 && n == 0 {
+            let (actor, skin, role, accent, action) = if side == 0 && n == 0 {
                 let own = self.lan.guest_index.is_none();
                 (
                     Some(hero(host)),
+                    host.skin,
                     if own { "Você" } else { "Anfitrião" },
                     if own { GOLD } else { SKY },
                     (!linked).then_some(Act::Tab(Tab::Character)),
@@ -211,6 +213,9 @@ impl Menu {
                     let me = self.lan.guest_index == Some(j);
                     (
                         actor,
+                        self.lan.guests[j]
+                            .as_ref()
+                            .map_or(Skin::Original, |guest| guest.skin),
                         if actor.is_none() {
                             "Escolhendo…"
                         } else if me {
@@ -226,6 +231,7 @@ impl Menu {
                     let edit = !linked || self.lan.view != LanView::Waiting;
                     (
                         bot,
+                        Skin::Original,
                         if bot.is_some() {
                             "Bot"
                         } else if !teams {
@@ -243,6 +249,7 @@ impl Menu {
             spots.push(Spot {
                 area,
                 actor,
+                skin,
                 role,
                 color: accent,
                 action,
@@ -266,6 +273,7 @@ impl Menu {
                 d.h,
                 turn + if d.cx() < 760. { 0.21 } else { -0.19 },
             );
+            f.skin = spot.skin.for_hero(&actor.id);
             f.state.phase = slot as f32 * 1.84;
             f.state.ranged = matches!(actor.id.as_str(), "medico" | "cartografo");
             if !self.reduced && spot.action.is_some() && spot.action == self.focus {
@@ -791,6 +799,7 @@ impl Menu {
         let selected = self.lan.bot(side, i).map_or("", |h| h.id.as_str());
         self.roster(
             p,
+            None,
             roster.iter().map(|h| (h.id.as_str(), h.name.as_str())),
             selected,
             116.,
@@ -800,7 +809,7 @@ impl Menu {
             .iter()
             .find(|h| Some(h.id.as_str()) == self.bot_preview())
             .unwrap_or(&roster[0]);
-        self.room_hero(p, preview, s);
+        self.room_hero(p, preview, s, None);
         if !selected.is_empty() {
             self.button(
                 p,

@@ -286,13 +286,6 @@ impl Game {
             }
             active = true;
             let point = self.target_body(t);
-            self.beam(
-                d.center() + Vec3::Y * 0.32,
-                point,
-                "spark",
-                d.kind.color(),
-                false,
-            );
             self.burst(point, 5, d.kind.color());
         }
         if active {
@@ -444,7 +437,6 @@ impl Game {
             let plant = &mut self.defenses[i];
             plant.hp = (plant.hp + 9.).min(plant.max_hp);
             let point = plant.center();
-            self.beam(d.center(), point, "spark", d.kind.color(), false);
             self.burst(point, 5, d.kind.color());
         }
         self.garden_pulse_sound(d, "heal", 8.);

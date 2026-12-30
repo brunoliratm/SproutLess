@@ -715,6 +715,51 @@ fn a_room_update_cannot_replace_an_acknowledged_guest() {
 }
 
 #[test]
+fn lobby_skins_belong_to_individual_players_even_on_the_same_hero() {
+    use broto_sim::Skin;
+
+    let (mut net, mut host) = room("equipes");
+    host.config.plant = "maracuja".into();
+    host.config.skin = Skin::Aurora;
+    host.invitation_ally = true;
+    let mut visitors = [Visitor::join(&host)];
+    wait_room(&mut net, &mut host, &mut visitors, |_, v| {
+        v[0].lobby.view == LanView::Pick
+    });
+    let visitor = &mut visitors[0];
+    assert_eq!(visitor.lobby.friend.as_ref().unwrap().skin, Skin::Aurora);
+    assert_eq!(visitor.lobby.config.skin, Skin::Original);
+    visitor.lobby.config.plant = "maracuja".into();
+    visitor
+        .lobby
+        .config
+        .fighter
+        .clone_from(&host.config.fighter);
+    assert!(!same_character(&host.config, &visitor.lobby.config));
+    visitor.ready(true);
+    wait_room(&mut net, &mut host, &mut visitors, |h, v| {
+        h.view == LanView::Ready && v[0].lobby.guests.first().is_some_and(Option::is_some)
+    });
+    let game = net.command(LanCmd::Start, &mut host, 19).unwrap().unwrap();
+    let limit = Instant::now() + Duration::from_secs(5);
+    let client = loop {
+        if let Some(game) = visitors[0].poll().unwrap() {
+            break game;
+        }
+        assert!(Instant::now() < limit);
+        thread::yield_now();
+    };
+    let id = game.guest_id(0).unwrap();
+    assert_eq!(game.config.skin, Skin::Aurora);
+    assert_eq!(client.config.skin, Skin::Original);
+    for (view, skin) in [(&game, Skin::Original), (&client, Skin::Aurora)] {
+        let ally = view.allies.iter().find(|z| z.id == id).unwrap();
+        assert_eq!(ally.kind, "maracuja");
+        assert_eq!(ally.skin, skin);
+    }
+}
+
+#[test]
 fn a_roster_cannot_reuse_a_guest_seat_or_occupy_the_wrong_team() {
     let mut host = Config {
         mode: "equipes".into(),

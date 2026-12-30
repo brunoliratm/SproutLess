@@ -196,13 +196,15 @@ impl Cart {
         }
         self.at(meters)
     }
-    fn advance(&mut self, dt: f32) -> Option<usize> {
-        let speed = if self.pushers() == Self::PUSH_LIMIT {
+    fn push_speed(&self) -> f32 {
+        if self.pushers() == Self::PUSH_LIMIT {
             1.60
         } else {
             1.42
-        };
-        self.travel = (self.travel + speed * dt).min(self.total);
+        }
+    }
+    fn advance(&mut self, dt: f32) -> Option<usize> {
+        self.travel = (self.travel + self.push_speed() * dt).min(self.total);
         let mut reached = None;
         while let Some(way) = self.path.get(self.index) {
             if way.meters > self.travel {
@@ -296,6 +298,7 @@ impl Game {
             *bot = Enemy {
                 id: bot.id,
                 kind: bot.kind.clone(),
+                skin: bot.skin,
                 hero: bot.hero,
                 d: bot.d.clone(),
                 hp_max: bot.hp_max,

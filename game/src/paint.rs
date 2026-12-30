@@ -172,6 +172,27 @@ fn add_font(
     }
 }
 
+// The lower rows of this same texture are reserved for both UI fonts.
+fn rasterize_fonts(pixels: &mut [u8], image_height: usize) -> HashMap<(bool, char), Glyph> {
+    let mut glyphs = HashMap::new();
+    let mut line = [6, image_height + 6, 0];
+    add_font(
+        &mut glyphs,
+        pixels,
+        &mut line,
+        true,
+        include_bytes!("../assets/lilita-one.ttf"),
+    );
+    add_font(
+        &mut glyphs,
+        pixels,
+        &mut line,
+        false,
+        include_bytes!("../assets/nunito.ttf"),
+    );
+    glyphs
+}
+
 pub struct Paint {
     g: Device,
     shader: Shader,
@@ -206,22 +227,7 @@ impl Paint {
         for a in pixels[base + 3..].iter_mut().step_by(4) {
             *a = 0;
         }
-        let mut glyphs = HashMap::new();
-        let mut line = [6, ah as usize + 6, 0];
-        add_font(
-            &mut glyphs,
-            &mut pixels,
-            &mut line,
-            true,
-            include_bytes!("../assets/lilita-one.ttf"),
-        );
-        add_font(
-            &mut glyphs,
-            &mut pixels,
-            &mut line,
-            false,
-            include_bytes!("../assets/nunito.ttf"),
-        );
+        let glyphs = rasterize_fonts(&mut pixels, ah as usize);
         let atlas = Texture::new(g, 2048, 4096, false, Some(&pixels));
         let shader = Shader::new(g, VS, FS)?;
         unsafe {
@@ -601,6 +607,26 @@ impl Drop for Paint {
         unsafe {
             self.g.delete_vertex_array(self.vao);
             self.g.delete_buffer(self.vbo)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn portraits_leave_room_for_both_localized_fonts() {
+        let (w, h, mut pixels) = png_rgba(include_bytes!("../assets/atlas.png"));
+        assert_eq!(w, 2048);
+        assert!(h < 4096);
+        pixels.resize(2048 * 4096 * 4, 0);
+        let glyphs = rasterize_fonts(&mut pixels, h as usize);
+        for big in [false, true] {
+            for c in "Bóris Íria Ñãç¿¡".chars() {
+                let uv = glyphs[&(big, c)].uv;
+                assert!(uv.y >= h as f32 && uv.bottom() < 4096.);
+            }
         }
     }
 }

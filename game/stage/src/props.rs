@@ -8,6 +8,7 @@ use std::{
 };
 mod area;
 mod artifacts;
+mod cast;
 mod harpoon;
 mod impact;
 mod mint;
@@ -18,6 +19,7 @@ mod shells;
 mod shots;
 mod soundwave;
 mod strikes;
+mod support;
 mod trap;
 mod vanguard;
 use shots::{KegFlight, ProjectileVisual};
@@ -91,6 +93,7 @@ pub struct Props {
     scratch: Vec<Instance>,
     dust: Vec<Dust>,
     effects: Vec<Effect>,
+    cast_left: f32,
     particles: Vec<Particle>,
     harpoons: HashMap<u64, harpoon::Harpoon>,
     muzzles: HashMap<u64, Vec3>,
@@ -110,6 +113,18 @@ struct Dust {
     pos: Vec3,
     phase: f32,
     size: f32,
+}
+
+// Fade before wrapping at either end of the column and before crossing a wall.
+fn weather_visibility(world: &broto_sim::Map, p: Vec3) -> f32 {
+    let mut clearance = p.y.min(12. - p.y);
+    for room in &world.rooms {
+        let x = (p.x - room.x).abs() - room.w * 0.5;
+        let z = (p.z - room.z).abs() - room.d * 0.5;
+        clearance = clearance.min(x.max(z));
+    }
+    let u = clearance.clamp(0., 1.);
+    u * u * (3. - 2. * u)
 }
 
 struct Effect {
@@ -1224,9 +1239,9 @@ impl Props {
         let dust = (0..220)
             .map(|_| Dust {
                 pos: v(
-                    rand(&mut rng) * 52.0 - 26.0,
+                    rand(&mut rng) * 2. - 1.,
                     rand(&mut rng) * 12.0,
-                    rand(&mut rng) * 52.0 - 26.0,
+                    rand(&mut rng) * 2. - 1.,
                 ),
                 phase: rand(&mut rng) * TAU,
                 size: 0.012 + rand(&mut rng) * 0.027,
@@ -1237,6 +1252,7 @@ impl Props {
             scratch: Vec::with_capacity(1200),
             dust,
             effects: Vec::new(),
+            cast_left: 0.,
             particles: Vec::new(),
             harpoons: HashMap::new(),
             muzzles: HashMap::new(),
@@ -1312,6 +1328,12 @@ impl Props {
 
     fn event(&mut self, game: &Game, e: &Event, muzzle: Vec3) {
         let kind = e.kind.as_str();
+        if kind == "cast" {
+            if e.actor.unwrap_or(0) == 0 && e.name == game.hero.id {
+                self.cast_left = cast::DURATION;
+            }
+            return;
+        }
         if self.projectile_event(game, e, muzzle) {
             return;
         }
@@ -1336,10 +1358,11 @@ impl Props {
                 || matches!(e.style.as_str(), "seed" | "shell_return" | "keg_splinter"));
         if matches!(
             kind,
-            "beam" | "ring" | "explosion" | "slash" | "bite" | "clash"
+            "beam" | "ring" | "explosion" | "slash" | "bite" | "clash" | "support_pulse"
         ) && (weapon || matches!(kind, "slash" | "bite" | "clash") || self.effects.len() < 96)
         {
             let ttl = match kind {
+                "support_pulse" => 0.67,
                 "slash" if e.name == "ferreiro" => 0.26,
                 "slash" => 0.21,
                 "clash" => 0.235,
@@ -1520,6 +1543,8 @@ impl Props {
                     (point.distance_squared(e.a) < reach).then_some(point)
                 });
                 draw.weapon_effect(game, e, f, view, muzzle);
+            } else if e.kind == "support_pulse" {
+                draw.support_pulse(game, e, u, view);
             } else if e.kind == "bite" {
                 // The external rig already closes its own jaws around the target.
                 if view.first_person && e.shooter == Some(0) {
@@ -1605,7 +1630,7 @@ impl Props {
         self.particles.retain(|p| p.life > 0.0 && p.pos.y > -0.3);
     }
 
-    fn weather(&self, draw: &mut DrawList, map: &str, t: f32) {
+    fn weather(&self, draw: &mut DrawList, map: &str, world: &broto_sim::Map, t: f32) {
         let hues: &[&str] = match map {
             "deserto" => &["#ffcf8b", "#ffe4b7"],
             "neve" => &["#ffffff", "#d8f5ff"],
@@ -1620,53 +1645,70 @@ impl Props {
             "outono" => &["#ff8636", "#ffc34e", "#ff452c"],
             _ => &["#fff1ad", "#fffadb", "#ff9d66"],
         };
-        let snow = map == "neve";
-        let rain = map == "neon";
-        let rise = matches!(map, "vulcao" | "fungos");
-        let leaf = matches!(map, "canais" | "outono");
-        let count = if snow || rain || rise {
-            self.dust.len()
-        } else if leaf {
-            120
-        } else {
-            68
+        let (count, speed, drift) = match map {
+            "neon" => (self.dust.len(), -11., 0.),
+            "neve" => (self.dust.len(), -1.45, 1.2),
+            "vulcao" => (self.dust.len(), 1.05, 0.48),
+            "fungos" => (self.dust.len(), 0.35, 0.65),
+            "canais" => (120, -0.85, 1.35),
+            "outono" => (120, -1.15, 1.85),
+            "deserto" => (68, -0.22, 3.2),
+            "farol" | "porto" => (68, -0.62, 2.4),
+            "fazenda" => (68, -0.54, 1.8),
+            "ruinas" => (68, -0.28, 0.85),
+            _ => (68, -0.46, 1.4),
         };
+        let [half_x, half_z] = world.half;
         for (i, a) in self.dust.iter().take(count).enumerate() {
-            let fall = if rain {
-                11.0
-            } else if snow {
-                1.6
-            } else if leaf {
-                1.1
-            } else {
-                0.46
-            } * t;
-            let y = (a.pos.y + if rise { fall } else { -fall }).rem_euclid(12.0);
-            let s = a.size * if leaf { 1.9 } else { 1.0 };
-            let x = a.pos.x + (a.phase + t * 0.7).sin() * if rain { 0.2 } else { 2.0 };
-            let z = a.pos.z + (a.phase + t * 0.43).cos() * if rain { 0.4 } else { 0.85 };
-            let p = v(x, y, z);
-            let turn = rot(
-                if rain { 0.18 } else { t + a.phase },
-                t * 0.5,
-                if rain { 0.09 } else { a.phase + t },
+            let rate = 0.8 + 10. * a.size;
+            let phase = a.phase + t * rate;
+            let (sway, bank) = (phase * 0.85 + a.phase).sin_cos();
+            let lift = match map {
+                "canais" | "outono" => 0.24 * sway * bank,
+                "fungos" => 0.33 * sway,
+                _ => 0.,
+            };
+            let y = (a.pos.y + speed * rate * t + lift).rem_euclid(12.);
+            let mut p = v(
+                a.pos.x * half_x + drift * sway,
+                y,
+                a.pos.z * half_z + drift * 0.45 * bank,
             );
-            draw.add(
-                CHIP,
-                p,
-                v(
-                    s,
-                    if rain {
-                        0.32
-                    } else {
-                        s * if leaf { 1.9 } else { 1.1 }
-                    },
-                    s * 0.78,
-                ),
-                color(hues[i % hues.len()]),
-                turn,
-                if rain { 0.55 } else { 0.92 },
-            );
+            let s = a.size;
+            let (shape, turn, alpha) = match map {
+                "neon" => {
+                    // Keep the streak aligned with the wind throughout the fall.
+                    p.x -= p.y * 0.09;
+                    p.z += p.y * 0.18;
+                    (v(s * 0.65, 0.32, s * 0.65), rot(0.18, 0., 0.09), 0.55)
+                }
+                "canais" | "outono" => {
+                    // Tilt into each change of direction, then dip on the backswing.
+                    let length = if map == "canais" { 2.35 } else { 3.45 };
+                    (
+                        v(1.8, 0.34, length) * s,
+                        rot(0.42 * sway, phase * 0.58, 0.87 * bank),
+                        0.86,
+                    )
+                }
+                "neve" => (v(1.1, 0.55, 1.) * s, rot(phase, a.phase, bank), 0.85),
+                "fungos" => (Vec3::splat(s * 1.2), Quat::IDENTITY, 0.66 + 0.18 * bank),
+                "vulcao" => {
+                    let heat = 1. - 0.045 * y;
+                    (
+                        v(0.85, 1.65, 0.75) * s * heat,
+                        rot(0.42 * sway, phase, 0.53 * bank),
+                        0.89 * heat,
+                    )
+                }
+                "deserto" => (v(1.65, 0.55, 0.78) * s, rot(0., 0.3 * bank, 0.), 0.62),
+                "fazenda" => (v(0.78, 1.7, 0.54) * s, rot(phase, a.phase, sway), 0.76),
+                _ => (v(1., 1.12, 0.78) * s, rot(phase, t * 0.5, bank), 0.76),
+            };
+            let opacity = alpha * weather_visibility(world, p);
+            if opacity > 0.004 {
+                draw.add(CHIP, p, shape, color(hues[i % hues.len()]), turn, opacity);
+            }
         }
     }
 
@@ -1709,7 +1751,7 @@ impl Props {
         draw.actors(g, t, reduced);
         self.draw_harpoons(&mut draw, g, muzzle, reduced);
         draw.fields(g, t, reduced, &self.kegs);
-        draw.orchard(g, t, reduced);
+        draw.orchard(g, t, view, &self.muzzles);
         draw.vanguard(g, t, reduced, &self.hive_mounts);
         self.hive_mounts.clear();
         draw.artifacts(g, t, view, &self.shield_emitters);
@@ -1719,9 +1761,13 @@ impl Props {
         self.projectiles
             .retain(|id, _| g.bullets.iter().any(|b| b.id == *id));
         if !reduced {
-            self.weather(&mut draw, &g.config.map, t);
+            self.weather(&mut draw, &g.config.map, &g.world, t);
         }
         self.draw_shells(&mut draw, g, dt.min(0.1), reduced);
+        if self.cast_left > 0. {
+            draw.cast(g, muzzle, self.cast_left, view);
+            self.cast_left -= dt.min(0.1);
+        }
         self.fx(&mut draw, g, dt.min(0.1), view);
         draw.0
     }
@@ -1736,6 +1782,69 @@ impl Default for Props {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn weather_fades_at_both_ends_of_the_cycle_and_outside_doors() {
+        let mut layout = broto_sim::data().maps[0].clone();
+        layout.rooms.truncate(1);
+        let world = &layout;
+        let room = &world.rooms[0];
+        let wall = room.center().with_y(3.) + Vec3::X * (room.w * 0.5);
+        assert!(weather_visibility(world, wall) < 0.001);
+        let outside = weather_visibility(world, wall + Vec3::X * 0.5);
+        assert!((outside - 0.5).abs() < 0.001);
+        let open = wall + Vec3::X * 1.5;
+        for y in [0., 12.] {
+            assert_eq!(weather_visibility(world, open.with_y(y)), 0.);
+        }
+        for y in [0.5, 11.5] {
+            assert_eq!(weather_visibility(world, open.with_y(y)), 0.5);
+        }
+        assert_eq!(weather_visibility(world, open.with_y(6.)), 1.);
+    }
+
+    #[test]
+    fn petals_fall_while_spores_and_embers_rise() {
+        let mut world = broto_sim::data().maps[0].clone();
+        world.rooms.clear();
+        let mut props = Props::with_meshes(Vec::new());
+        props.dust.truncate(1);
+        props.dust[0].pos.y = 4.;
+        let mut draw = DrawList(Vec::new());
+        for map in ["canais", "outono", "fungos", "vulcao"] {
+            draw.0.clear();
+            props.weather(&mut draw, map, &world, 0.);
+            props.weather(&mut draw, map, &world, 1.);
+            let p = draw.0[0].transform.w_axis;
+            let q = draw.0[1].transform.w_axis;
+            assert_eq!(q.y > p.y, matches!(map, "fungos" | "vulcao"));
+            assert!(p.x != q.x || p.z != q.z);
+        }
+    }
+
+    #[test]
+    fn weather_respects_shelter_and_the_particle_budget_in_every_layout() {
+        let props = Props::with_meshes(Vec::new());
+        let mut draw = DrawList(Vec::new());
+        for world in broto_sim::data().arenas() {
+            let map = world.id.rsplit('-').next().unwrap();
+            let limit = match map {
+                "neon" | "neve" | "fungos" | "vulcao" => 220,
+                "canais" | "outono" => 120,
+                _ => 68,
+            };
+            for t in [0., 1.5, 37.] {
+                draw.0.clear();
+                props.weather(&mut draw, map, world, t);
+                assert!((1..=limit).contains(&draw.0.len()));
+                for item in &draw.0 {
+                    let p = item.transform.w_axis.truncate();
+                    assert!(item.is_particle() && item.transform.is_finite());
+                    assert!(world.rooms.iter().all(|r| !r.inside(p)), "{}", world.id);
+                }
+            }
+        }
+    }
 
     #[test]
     fn recycling_a_frame_keeps_storage_and_clears_old_instances() {

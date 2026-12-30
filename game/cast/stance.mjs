@@ -358,63 +358,27 @@ function pressureActor(root) {
   }
   cooler.finish();
 
-  // The default rifle body and grip are retained. Only the forward steam
-  // barrel triangles are moved to a reversible animation group.
-  const fore=root.getObjectByName('rightFore');
-  const source=fore.geometry, pos=source.attributes.position;
-  const color=source.attributes.color;
-  const stockColor=new THREE.Color(0x564f50);
-  const barrel=[],grip=[];
-  for(let i=0;i<source.index.count;i+=3) {
-    const triangle=[source.index.getX(i),source.index.getX(i+1),source.index.getX(i+2)];
-    const first=triangle[0];
-    const stock=Math.abs(color.getX(first)-stockColor.r)<.0001 &&
-      Math.abs(color.getY(first)-stockColor.g)<.0001 &&
-      Math.abs(color.getZ(first)-stockColor.b)<.0001;
-    const forward=triangle.every(v=>pos.getZ(v)>.22);
-    (forward&&!stock?barrel:grip).push(...triangle);
-  }
-  fore.geometry=indexedSubset(source,grip);
-  const original=new THREE.Mesh(indexedSubset(source,barrel),fore.material);
-  fore.add(original);
-  baseOnly(original);
-  const rifle=new Batch(fore,[-.018,-.175,.255]);
-  rivetRifle(rifle,[-.018,-.175,.255],1,1.16);
+  // The trigger and both hands stay with the receiver. Only change the
+  // barrel assembly, using the same mounting point as the viewmodel.
+  const weapon=root.getObjectByName('npc-weapon');
+  baseOnly(weapon.getObjectByName('npc-steam'));
+  const anchor=[0,.06,.145];
+  const rifle=new Batch(weapon,anchor);
+  rivetRifle(rifle,anchor,1);
   rifle.finish();
-}
-
-function indexedSubset(source, indices) {
-  const data={ position:[], normal:[], color:[] };
-  const remap=new Map(), result=[];
-  for(const original of indices) {
-    if(!remap.has(original)) {
-      remap.set(original,remap.size);
-      for(const name of Object.keys(data)) {
-        const attribute=source.attributes[name];
-        data[name].push(attribute.getX(original),attribute.getY(original),attribute.getZ(original));
-      }
-    }
-    result.push(remap.get(original));
-  }
-  const geometry=new THREE.BufferGeometry();
-  for(const [name,points] of Object.entries(data)) {
-    geometry.setAttribute(name,new THREE.Float32BufferAttribute(points,3));
-  }
-  geometry.setIndex(result);
-  return geometry;
 }
 
 // A narrower, centrally aligned pressure rifle. Positive distance is forward,
 // so the same construction can follow the mirrored FPS and world weapon axes.
-function rivetRifle(batch,origin,direction,scale=1) {
-  const point=(x,y,z)=>[origin[0]+x*scale,origin[1]+y*scale,origin[2]+z*scale*direction];
+function rivetRifle(batch,origin,direction) {
+  const point=(x,y,z)=>[origin[0]+x,origin[1]+y,origin[2]+z*direction];
   const barrel=(x,y,a,b,r,paint,end=r,sides=14)=>
-    batch.rod(point(x,y,a),point(x,y,b),r*scale,paint,end*scale,sides);
+    batch.rod(point(x,y,a),point(x,y,b),r,paint,end,sides);
   const ring=(x,y,z,r,thick,paint)=>
-    batch.ring(point(x,y,z),Z,r*scale,thick*scale,paint);
+    batch.ring(point(x,y,z),Z,r,thick,paint);
   const box=(x,y,z,w,h,d,paint)=>
-    batch.box(point(x,y,z),[w*scale,h*scale,d*scale],paint);
-  const pipe=(coords,r,paint)=>batch.tube(coords.map(p=>point(...p)),r*scale,paint);
+    batch.box(point(x,y,z),[w,h,d],paint);
+  const pipe=(coords,r,paint)=>batch.tube(coords.map(p=>point(...p)),r,paint);
   // Pressure receiver, long centered bore and brass muzzle collar.
   barrel(0,0,-.035,.126,.081,metal.iron,.070,12);
   barrel(0,0,.095,.477,.035,metal.blue,.033);
@@ -428,8 +392,9 @@ function rivetRifle(batch,origin,direction,scale=1) {
     barrel(0,0,z,z+.018,.064,metal.iron,.064,12);
     ring(0,0,z+.015,.061,.006,metal.steel);
   }
-  barrel(0,-.063,.042,.318,.043,metal.bronze,.038,12);
-  for(const z of [.074,.28])barrel(0,-.063,z,z+.02,.047,metal.brass,.047,12);
+  // The common handguard is part of the support grip. These two
+  // fittings couple it to the pressure jacket without a second stock.
+  for(const z of [.074,.28])barrel(0,-.056,z,z+.02,.048,metal.brass,.048,16);
   for(const side of [-1,1]){
     const x=side*.064;
     box(x,.012,.019,.035,.115,.118,metal.iron);
@@ -442,7 +407,7 @@ function rivetRifle(batch,origin,direction,scale=1) {
   // Backward-angled pressure dials on both sides are visible to its operator.
   for(const side of [-1,1]) {
     const axis=[side*.85,.13,-direction*.48];
-    gauge(batch,point(side*.103,.032,-.023),axis,.046*scale);
+    gauge(batch,point(side*.103,.032,-.023),axis,.046);
   }
 
   // Iron sights stay lower than the twin-barrel sight in the initial stance.

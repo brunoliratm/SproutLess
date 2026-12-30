@@ -37,15 +37,33 @@ headgear=function(p,id,d){
   originalHeadgear(p,id,d);
   switch(id){
     case 'apicultor': {
-      p.ball(0xe3c294,0,.40,-.02,.34,.134,.28);
-      p.ball(0xf3d69f,0,.352,.012,.429,.042,.345);
-      p.ring(0x917c62,0,.345,.015,.37,.018,Math.PI/2,0,0,1,.88);
-      p.ring(0xb7884b,0,.395,-.018,.304,.025,Math.PI/2,0,0,1,.87);
+      // A single straw crown rolls out over the veil frame. The band's
+      // edges use the same vertices as the straw, including at the back.
+      const straw=0xe3c294, brim=0xf3d69f, ribbon=0xb7884b;
+      uniformProfile(p,[
+        [.534,0,-.020,.061,.052,straw],
+        [.526,0,-.020,.129,.110,straw],
+        [.504,0,-.020,.218,.183,straw],
+        [.471,0,-.020,.291,.241,straw],
+        [.435,0,-.020,.327,.270,straw],
+        [.426,0,-.020,.331,.274,straw],
+        [.423,0,-.020,.333,.276,ribbon],
+        [.391,0,-.020,.340,.282,ribbon],
+        [.389,0,-.020,.343,.284,brim],
+        [.383,0,-.011,.366,.306,brim],
+        [.371,0,.005,.407,.334,brim],
+        [.358,0,.012,.429,.345,brim],
+        [.346,0,.012,.424,.343,brim],
+        [.334,0,.012,.395,.339,0x917c62],
+        [.328,0,.015,.368,.324,0x917c62],
+        [.332,0,.009,.304,.256,0x917c62],
+        [.339,0,.000,.244,.202,0x917c62],
+      ],32);
       // The veil frame is open in front, leaving the entire jaw free.
       // Its lower horseshoe and the vertical ribs meet at the same points.
       const backArc=.96,span=TAU-2*backArc;
       const bottom=a=>[Math.sin(a)*.31,-.124-.016*Math.max(0,Math.cos(a)),.013+Math.cos(a)*.255];
-      const top=a=>[Math.sin(a)*.37,.345,.015+Math.cos(a)*.37*.88];
+      const top=a=>[Math.sin(a)*.368,.334,.015+Math.cos(a)*.324];
       for(let i=0;i<=8;i++){
         const a=backArc+span*i/8;
         p.rod(0x9f977d,top(a),bottom(a),.011);
@@ -69,8 +87,18 @@ headgear=function(p,id,d){
       break;
     }
     case 'ferreiro': {
-      p.ball(0x503e43,0,.352,-.05,.35,.16,.29);
-      p.ball(0x9a6953,0,.431,-.026,.31,.072,.244);
+      uniformProfile(p,[
+        [.512,0,-.050,.084,.073,0x9a6953],
+        [.499,0,-.046,.199,.161,0x9a6953],
+        [.472,0,-.042,.274,.222,0x9a6953],
+        [.449,0,-.040,.305,.250,0x9a6953],
+        [.445,0,-.040,.310,.254,0x503e43],
+        [.411,0,-.043,.337,.276,0x503e43],
+        [.361,0,-.050,.352,.292,0x503e43],
+        [.317,0,-.053,.343,.280,0x503e43],
+        [.288,0,-.061,.311,.244,0x503e43],
+        [.273,0,-.071,.266,.194,0x503e43],
+      ],28);
       for(const s of [-1,1]){
         p.ring(0x3b434a,s*.137,.347,.246,.112,.034);
         p.ball(0x8eabae,s*.137,.347,.269,.087,.087,.045);
@@ -90,13 +118,28 @@ headgear=function(p,id,d){
       break;
     }
     case 'cartografo': {
-      p.ball(0xbda06b,0,.39,-.04,.321,.154,.257);
-      p.ball(0xd9bf81,0,.338,.026,.461,.037,.353,-.08);
-      p.ring(0x6e796e,0,.369,-.012,.311,.029,Math.PI/2,0,0,1,.79);
-      p.box(0x538e91,.024,.378,.266,.091,.057,.027);
+      // Let the crown, ribbon and brim lean together above the spectacles.
+      const canvas=0xbda06b, brim=0xd9bf81;
+      uniformProfile(p,[
+        [.544,0,-.040,.068,.055,canvas],
+        [.530,0,-.040,.146,.119,canvas],
+        [.493,0,-.039,.233,.192,canvas],
+        [.445,0,-.034,.300,.247,canvas],
+        [.421,0,-.030,.318,.265,canvas],
+        [.417,0,-.028,.321,.268,0x6e796e],
+        [.379,0,-.020,.330,.277,0x6e796e],
+        [.376,0,-.019,.333,.281,brim],
+        [.368,0,.009,.413,.325,brim],
+        [.354,0,.026,.461,.353,brim],
+        [.341,0,.026,.452,.346,brim],
+        [.327,0,.012,.350,.287,0xbda06b],
+        [.328,0,-.010,.265,.208,0xbda06b],
+      ],32);
+      p.geometries.at(-1).translate(0,-.354,0).rotateZ(-.08).translate(0,.354,0);
+      p.box(0x538e91,.024,.396,.251,.091,.052,.027,-.08);
       p.ring(0x7c583d,-.13,.183,.272,.114,.022);
       p.ring(0x7c583d,.135,.187,.273,.112,.022);
-      p.rod(0x947954,[-.024,.197,.298],[.025,.204,.298],.016);
+      p.rod(0x947954,[-.024,.197,.277],[.025,.204,.277],.016);
       p.tube(d.trim,[[.242,.21,.22],[.32,.066,.18],[.25,-.038,.10]],.010);
       break;
     }
@@ -336,17 +379,6 @@ rightWeapon=function(p,id,d,y){
       p.ball(0x5b4b3b,0,y+.06,.54,.051,.050,.019);
       break;
     }
-    case 'maquinista': {
-      p.box(0x564f50,0,y,.22,.15,.16,.32);
-      for(const x of [-.05,.05]){
-        p.rod(0x788d94,[x,y+.055,.31],[x,y+.055,.68],.064,.067);
-        p.ring(d.trim,x,y+.055,.69,.064,.019);
-        p.ball(INK,x,y+.055,.70,.042,.043,.012);
-      }
-      p.cyl(0x99734c,0,y+.180,.38,.073,.077,.22,Math.PI/2);
-      p.ring(d.trim,0,y+.18,.49,.073,.018);
-      break;
-    }
     case 'ferreiro': {
       p.cyl(0x62626b,0,y,.28,.14,.14,.38,Math.PI/2);
       p.ring(0xb88a54,0,y,.47,.132,.027);
@@ -582,13 +614,6 @@ rightWeapon=function(p,id,d,y){
       p.ring(0xe3b55c,0,y+.06,.337,.138,.008);
       p.ring(0xe3b55c,0,y+.06,.404,.132,.008);
       p.rod(0x65594b,[-.052,y+.121,.39],[-.052,y+.137,.49],.013,.012,6);
-      break;
-    case 'maquinista':
-      for(const x of [-.05,.05]){
-        p.ring(0x60666a,x,y+.055,.40,.064,.009);
-        p.ring(0xd4ad74,x,y+.055,.57,.065,.012);
-      }
-      p.box(0x89989a,0,y+.12,.54,.061,.026,.16);
       break;
     case 'ferreiro':
       p.ring(0x8e969a,0,y,.20,.139,.014);

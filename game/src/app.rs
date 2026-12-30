@@ -118,6 +118,7 @@ impl App {
         }
     }
     fn modified(&mut self) {
+        self.profile.sync_skin();
         if self.menu.room_setup_enabled() {
             self.menu.lan.sync(&self.profile.config);
         }
@@ -247,7 +248,8 @@ impl App {
                 config = prev.config.clone();
             }
         }
-        let config = crate::profile::match_config(&config);
+        let mut config = crate::profile::match_config(&config);
+        config.skin = self.profile.skin_for(config.hero_id());
         let mut game = match self.menu.lan.garden_bot.as_deref() {
             Some(plant) if config.mode == "defesa" && !cfg!(target_arch = "wasm32") => {
                 match Game::new_garden_with_bot(config.clone(), plant, seed()) {
@@ -458,7 +460,7 @@ impl App {
             return;
         }
         self.sound.play(match act {
-            Act::Pick(_) | Act::Tab(_) | Act::Perk(_) => "select",
+            Act::Pick(_) | Act::Skin(_) | Act::Tab(_) | Act::Perk(_) => "select",
             Act::Back => "back",
             _ => "click",
         });
@@ -470,6 +472,10 @@ impl App {
                 }
                 let prev = self.menu.lan.view;
                 let cmd = self.menu.lan.act(action);
+                if self.menu.lan.view == LanView::Pick {
+                    let config = &mut self.menu.lan.config;
+                    config.skin = self.profile.skin_for(config.hero_id());
+                }
                 self.menu.changed = 0.;
                 self.menu.speed = 0.;
                 self.menu.turn = 0.;
@@ -631,6 +637,7 @@ impl App {
                 }
                 self.menu.show_rivals = false;
                 self.menu.tab = tab;
+                self.menu.show_skins = false;
                 self.menu.end_surge_preview();
                 self.menu.changed = 0.;
                 self.menu.turn = 0.;
@@ -661,6 +668,34 @@ impl App {
                             .unwrap_or(0),
                     ),
                 });
+            }
+            Act::Looks(show) => {
+                if self.menu.viewing_hero() && !self.menu.lan.is_editing() {
+                    self.menu.show_skins = show;
+                    self.menu.focus = Some(act);
+                    self.menu.hits.clear();
+                }
+            }
+            Act::Skin(skin) => {
+                if !self.menu.show_skins || !self.menu.viewing_hero() || self.menu.lan.is_editing()
+                {
+                    return;
+                }
+                let guest = self.menu.page == Page::Lan && self.menu.lan.view == LanView::Pick;
+                let config = if guest {
+                    &self.menu.lan.config
+                } else {
+                    &self.profile.config
+                };
+                let id = &crate::profile::hero(config).id;
+                if skin.for_hero(id) != skin {
+                    return;
+                }
+                self.profile.equip(id, skin);
+                if guest {
+                    self.menu.lan.config.skin = skin;
+                }
+                self.modified();
             }
             Act::Pick(i) => self.select(i),
             Act::Side(z) => {
@@ -1048,6 +1083,10 @@ impl App {
                 || editing != self.menu.lan.is_editing()
                 || dialog != self.menu.lan.has_invitation()
             {
+                if self.menu.lan.view == LanView::Pick {
+                    let config = &mut self.menu.lan.config;
+                    config.skin = self.profile.skin_for(config.hero_id());
+                }
                 if setup && !self.menu.room_setup_enabled() && self.menu.tab != Tab::Mode {
                     self.menu.tab = Tab::Mode;
                     self.menu.end_surge_preview();
@@ -1197,8 +1236,16 @@ impl App {
             self.sound.preview_weapon(id);
         }
         self.scene.exposure = (self.profile.settings.brightness as f32 / 100.).powi(2);
-        self.scene
-            .resize(w, h, self.profile.settings.quality, dt, self.playing());
+        // A paused game is still drawn behind the menu, including live LAN
+        // matches. Keep its scale without sampling the pause as gameplay.
+        let sample_dt = if self.playing() { dt } else { 0. };
+        self.scene.resize(
+            w,
+            h,
+            self.profile.settings.quality,
+            sample_dt,
+            self.game.is_some(),
+        );
         self.paint.language = self.profile.settings.language;
         self.paint.begin(w, h);
         let (events, preview, scene_dt) = match self.advance(dt) {

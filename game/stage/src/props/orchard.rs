@@ -2,7 +2,7 @@
 use super::*;
 use broto_sim::{
     orchard::{
-        Crown, EmberTrail, LavenderBud, MintLink, OnionGuard, WeakCloud, BLOOM_AT, BLOOM_RADIUS,
+        Crown, EmberTrail, LavenderBud, MintLink, OnionGuard, Spine, WeakCloud, BLOOM_AT, BLOOM_RADIUS,
         BUD_HEALTH, CLOUD_RADIUS, EMBER_BURN, EMBER_RADIUS, MINT_GARDEN_RADIUS,
     },
     space::visible_segment,
@@ -29,6 +29,51 @@ fn floor(g: &Game, p: Vec3) -> Option<Vec3> {
 
 fn side_tint(friendly: bool) -> Vec3 {
     color(if friendly { "#8be7b4" } else { "#e6a17d" })
+}
+
+// The simulation traces each spine to the owner's current eye. Only the
+// last metres bend to the animated muzzle, in both camera perspectives.
+fn crown_pose(
+    g: &Game,
+    s: &Spine,
+    returning: bool,
+    age: f32,
+    muzzle: Vec3,
+    first_person: bool,
+) -> (Vec3, Vec3, f32) {
+    let end = if returning { s.goal } else { s.from };
+    let distance = s.from.distance(s.goal);
+    let progress = ((age - s.begin) / s.duration.max(0.001)).clamp(0., 1.);
+    let to_barrel = if returning { progress } else { 1. - progress };
+    let mut tip = s.pos;
+    let mut axis = (tip - s.previous).normalize_or((s.goal - s.from).normalize_or(Vec3::Y));
+    let mut scale: f32 = 1.;
+    // A settled contact or a spine dropping to the ground stays in the world.
+    if !s.settled && (returning || s.arc == 0.) && end.distance_squared(muzzle) < 4. {
+        let near = 1. - ease(tip.distance(end) / 4.);
+        let lift = (s.arc - 0.06 * distance).max(0.) * 4. * (1. - to_barrel);
+        let offset = muzzle - end - Vec3::Y * lift;
+        let mut approach = tip + offset * (to_barrel * near);
+        if returning {
+            // Align the point with the socket, not with lateral player motion.
+            axis = (muzzle - approach).normalize_or(axis);
+            // Seat the tip for one visible frame before the simulation removes it.
+            let remaining = (1. - progress) * s.duration;
+            let catch = ease((0.10 - remaining) / 0.067);
+            approach = approach.lerp(muzzle, catch);
+            scale -= 0.65 * catch;
+        }
+        if near > 0. {
+            tip = shots::safe_origin(g, s.pos, approach, muzzle);
+            if first_person {
+                scale = scale.min(1. - 0.86 * to_barrel * near);
+            }
+        }
+    }
+    if first_person {
+        scale = scale.min(tip.distance(g.eye()) / 2.5);
+    }
+    (tip, axis, scale)
 }
 
 impl DrawList {
@@ -106,10 +151,46 @@ impl DrawList {
         }
     }
 
+    fn mint_spike(&mut self, base: Vec3, angle: f32, size: f32, active: bool, reduced: bool) {
+        // Paired leaves on successive nodes turn a quarter turn. A short
+        // lavender spike at the tip distinguishes Menta from Vanda's buds.
+        let stem = Vec3::Y * (0.46 * size);
+        self.orchard_stem(base, base + stem, 0.022 * size, color("#499269"), 1.);
+        let glow = if active { 0.29 } else { 0.06 };
+        for i in 0..if reduced { 1 } else { 2 } {
+            let upper = i as f32;
+            let joint = base + stem * (0.17 + upper * 0.27);
+            let length = (0.31 - upper * 0.09) * size;
+            for turn in [0., PI] {
+                let rotation = Quat::from_rotation_y(angle + turn + upper * FRAC_PI_2)
+                    * Quat::from_rotation_x(-0.34 - 0.30 * upper);
+                let center = joint + rotation * Vec3::Z * (length * 0.47);
+                self.orchard_lit(
+                    BALL, center, v(0.26, 0.084, 0.54) * length,
+                    color(if i == 0 { "#55c184" } else { "#9be683" }), rotation, glow, 1.,
+                );
+                if !reduced {
+                    self.orchard_lit(
+                        BALL, center + rotation * Vec3::Y * (0.078 * length),
+                        v(0.032, 0.017, 0.45) * length, color("#d1f8b3"), rotation, glow, 1.,
+                    );
+                }
+            }
+        }
+        for (j, tint) in ["#a98bfa", "#d2b6ff", "#fff0fb"].into_iter().enumerate() {
+            let height = j as f32;
+            let r = size * (0.078 - height * 0.014);
+            self.orchard_lit(
+                BALL, base + stem * (0.79 + height * 0.16), v(r, 0.070 * size, r),
+                color(tint), Quat::IDENTITY, glow, 1.,
+            );
+        }
+    }
+
     fn mint_field(&mut self, g: &Game, m: &MintLink, reduced: bool) {
         if m.target.is_some() {
             if m.active {
-                self.mint_root(g, m.from, m.to, m.age, m.life, reduced);
+                let _ = self.mint_root(g, m.from, m.to, m.age, m.life, reduced);
             }
             return;
         }
@@ -122,7 +203,14 @@ impl DrawList {
             let radius = MINT_GARDEN_RADIUS * (0.75 + 0.15 * (a * 2.5).sin());
             let foot = m.center + v(a.cos() * 0.28, 0., a.sin() * 0.28);
             let end = m.center + v(a.cos() * radius, 0., a.sin() * radius);
-            self.mint_root(g, foot, end, m.age, m.life, reduced || !m.active);
+            if let Some(base) = self.mint_root(g, foot, end, m.age, m.life, reduced || !m.active) {
+                // The leaves open in sequence around the garden. The healing
+                // tether on the secondary button has no flowers.
+                let size = ease((m.age - 0.37 - j as f32 * 0.042) / 0.28) * visible;
+                if size > 0.01 && g.world.can_stand_height(base, 0.35, 0.61) {
+                    self.mint_spike(base, a, size, m.active, reduced);
+                }
+            }
         }
         self.orchard_rim(
             g,
@@ -231,21 +319,32 @@ impl DrawList {
         }
     }
 
-    fn pineapple_crown(&mut self, c: &Crown, reduced: bool) {
+    fn pineapple_crown(&mut self, g: &Game, c: &Crown, view: EffectView, muzzle: Option<Vec3>) {
+        let reduced = view.simple();
+        let local = view.first_person && c.owner == 0;
         let fade = ease(c.life / 0.25);
         for (i, s) in c.pins.iter().enumerate() {
             if s.gone || c.age < s.begin {
                 continue;
             }
             let delta = s.pos - s.previous;
-            let axis = delta.normalize_or((s.goal - s.from).normalize_or(Vec3::Y));
+            let (tip, axis, scale) = match muzzle {
+                Some(at) => crown_pose(g, s, c.returning, c.age, at, local),
+                None => (
+                    s.pos,
+                    delta.normalize_or((s.goal - s.from).normalize_or(Vec3::Y)),
+                    1.,
+                ),
+            };
             let turn = Quat::from_rotation_arc(Vec3::Y, axis);
-            let base = s.pos - axis * 0.37;
+            let along = axis * scale;
+            let base = tip - along * 0.37;
+            let size = fade * scale;
             // Pointed golden scales share a tapered, green collar.
             self.orchard_lit(
                 CONE,
-                s.pos - axis * 0.185,
-                v(0.145, 0.37, 0.145) * fade,
+                tip - along * 0.185,
+                v(0.145, 0.37, 0.145) * size,
                 color("#e6b049"),
                 turn,
                 0.10,
@@ -253,8 +352,8 @@ impl DrawList {
             );
             self.orchard_lit(
                 TUBE,
-                base + axis * 0.048,
-                v(0.059, 0.115, 0.059) * fade,
+                base + along * 0.048,
+                v(0.059, 0.115, 0.059) * size,
                 color("#769d41"),
                 turn,
                 0.04,
@@ -262,11 +361,11 @@ impl DrawList {
             );
             if !reduced {
                 for side in [-1., 1.] {
-                    let wing = turn * v(side * 0.058, -0.017, 0.);
+                    let wing = turn * v(side * 0.058, -0.017, 0.) * scale;
                     self.orchard_lit(
                         CHIP,
-                        base + axis * 0.092 + wing,
-                        v(0.056, 0.093, 0.029) * fade,
+                        base + along * 0.092 + wing,
+                        v(0.056, 0.093, 0.029) * size,
                         color("#f2ce71"),
                         turn,
                         0.06,
@@ -279,22 +378,22 @@ impl DrawList {
                 self.fade(
                     RING,
                     marker,
-                    v(0.16, 1., 0.16),
+                    v(0.16, 1., 0.16) * scale,
                     color("#d8c45c"),
                     fade * 0.58,
                 );
             } else if !reduced && delta.length_squared() > 0.002 {
                 self.line(
-                    s.pos - axis * 0.395,
-                    s.pos - axis * 0.62,
-                    0.025,
+                    tip - along * 0.395,
+                    tip - along * 0.62,
+                    0.025 * scale,
                     color("#e5d478"),
                     fade * (if c.returning { 0.58 } else { 0.35 }),
                 );
                 self.fade(
                     LIGHT,
-                    s.pos - axis * 0.475,
-                    Vec3::splat(0.032),
+                    tip - along * 0.475,
+                    Vec3::splat(0.032 * scale),
                     color("#dec278"),
                     fade * (0.64 + 0.09 * (i as f32).sin()),
                 );
@@ -542,7 +641,14 @@ impl DrawList {
         }
     }
 
-    pub(super) fn orchard(&mut self, g: &Game, t: f32, reduced: bool) {
+    pub(super) fn orchard(
+        &mut self,
+        g: &Game,
+        t: f32,
+        view: EffectView,
+        muzzles: &HashMap<u64, Vec3>,
+    ) {
+        let reduced = view.simple();
         for link in &g.orchard.mint {
             self.mint_field(g, link, reduced);
         }
@@ -550,7 +656,21 @@ impl DrawList {
             self.ember_field(g, trail, reduced);
         }
         for crown in &g.orchard.crowns {
-            self.pineapple_crown(crown, reduced);
+            let muzzle = muzzles.get(&crown.owner).copied().map(|muzzle| {
+                if !view.first_person || crown.owner != 0 {
+                    return muzzle;
+                }
+                // The view model can overlap a nearby wall. Keep its screen
+                // direction but stop the visible return on our side of cover.
+                let eye = g.eye();
+                let clear = shots::clipped_end(g, eye, muzzle);
+                if clear.distance_squared(muzzle) > 0.000001 {
+                    eye.lerp(clear, 0.80)
+                } else {
+                    muzzle
+                }
+            });
+            self.pineapple_crown(g, crown, view, muzzle);
         }
         for guard in &g.orchard.guards {
             self.onion_shell(g, guard, t, reduced);
@@ -568,6 +688,156 @@ impl DrawList {
 mod tests {
     use super::*;
     use broto_sim::{Config, Input};
+
+    #[test]
+    fn local_crown_returns_to_the_barrel_without_filling_the_lens() {
+        let mut g = Game::new(
+            Config {
+                plant: "abacaxi".into(),
+                mode: "treino".into(),
+                ..Default::default()
+            },
+            19,
+        );
+        g.world.obstacles.clear();
+        g.player.grounded = true;
+        g.step(
+            1. / 60.,
+            &Input {
+                power: true,
+                ..Default::default()
+            },
+        );
+        let eye = g.eye();
+        let muzzle = eye + v(0.28, -0.22, -0.90);
+        let mut spine = g.orchard.crowns[0].pins[0].clone();
+        spine.from = eye - Vec3::Z * 14.;
+        spine.goal = eye;
+        let mut last_scale = 1.;
+        for distance in [4., 3., 2., 1., 0.5, 0.1, 0.] {
+            spine.pos = eye - Vec3::Z * distance;
+            let age = spine.begin + spine.duration * (1. - distance / 14.);
+            let (tip, axis, scale) = crown_pose(&g, &spine, true, age, muzzle, true);
+            if tip.distance(muzzle) > 0.001 {
+                assert!(axis.dot((muzzle - tip).normalize()) > 0.999);
+            }
+            assert!(scale > 0. && scale <= last_scale);
+            assert!(tip.distance(eye) > 0.62 * scale + 0.05);
+            if distance == 4. {
+                assert_eq!((tip, scale), (spine.pos, 1.));
+            } else if distance == 0. {
+                assert!(tip.distance(muzzle) < 0.001 && scale < 0.2);
+            }
+            last_scale = scale;
+        }
+        std::mem::swap(&mut spine.from, &mut spine.goal);
+        assert!(
+            crown_pose(&g, &spine, false, spine.begin, muzzle, true)
+                .0
+                .distance(muzzle)
+                < 0.001
+        );
+    }
+
+    #[test]
+    fn close_wall_keeps_crown_contacts_but_not_full_size_spines_in_the_lens() {
+        let mut g = Game::new(
+            Config {
+                plant: "abacaxi".into(),
+                mode: "treino".into(),
+                ..Default::default()
+            },
+            19,
+        );
+        g.player.pos = Vec3::ZERO;
+        g.player.yaw = 0.;
+        g.player.pitch = 0.;
+        g.player.grounded = true;
+        g.world.walkable.clear();
+        g.world.bases = None;
+        g.world.obstacles.clear();
+        g.world.obstacles.push(broto_sim::Obstacle {
+            x: 0.,
+            z: -0.6,
+            w: 6.,
+            d: 0.2,
+            h: 3.,
+            base: 0.,
+            shape: 0,
+        });
+        for i in 0..30 {
+            g.step(
+                1. / 60.,
+                &Input {
+                    power: i == 0,
+                    ..Default::default()
+                },
+            );
+        }
+        let pins = &g.orchard.crowns[0].pins;
+        assert!(pins
+            .iter()
+            .all(|s| s.settled && s.pos.distance(g.eye()) < 0.6));
+        for reduced in [true, false] {
+            for first_person in [true, false] {
+                let mut draw = DrawList(Vec::new());
+                let view = EffectView {
+                    first_person,
+                    ..EffectView::external(reduced)
+                };
+                draw.orchard(
+                    &g,
+                    g.time,
+                    view,
+                    &HashMap::from([(0, g.eye() + v(0.28, -0.22, -0.9))]),
+                );
+                let cones = draw.0.iter().filter(|i| i.mesh == CONE);
+                assert_eq!(cones.clone().count(), pins.len());
+                for (item, pin) in cones.zip(pins) {
+                    let tip = item.transform.transform_point3(Vec3::Y * 0.5);
+                    assert!(tip.distance(pin.pos) < 0.001);
+                    let length = item.transform.y_axis.truncate().length();
+                    if first_person {
+                        assert!(length <= tip.distance(g.eye()) * 0.16, "{length}");
+                    } else {
+                        assert!((length - 0.37).abs() < 0.001);
+                    }
+                }
+                for mark in draw.0.iter().filter(|i| i.mesh == RING) {
+                    assert_eq!(mark.transform.x_axis.x < 0.05, first_person);
+                }
+            }
+        }
+        // A short recall must travel down to the visible barrel even
+        // when the view model would put its muzzle behind the wall.
+        for i in 0..9 {
+            g.step(
+                1. / 60.,
+                &Input {
+                    power: i == 0,
+                    ..Default::default()
+                },
+            );
+        }
+        assert!(g.orchard.crowns[0].returning);
+        let mut draw = DrawList(Vec::new());
+        let view = EffectView {
+            first_person: true,
+            ..Default::default()
+        };
+        draw.orchard(
+            &g,
+            g.time,
+            view,
+            &HashMap::from([(0, g.eye() + v(0.28, -0.22, -0.9))]),
+        );
+        let pin = draw.0.iter().find(|i| i.mesh == CONE).unwrap();
+        let toward = pin.transform.transform_point3(Vec3::Y * 0.5) - g.eye();
+        assert!(
+            toward.y < 0. && toward.x > 0. && toward.z > -0.50,
+            "{toward:?}"
+        );
+    }
 
     #[test]
     fn orchard_props_are_finite_and_reduced_mode_bounds_instance_count() {
@@ -604,8 +874,8 @@ mod tests {
             }
             let mut draw = DrawList(Vec::new());
             let mut still = DrawList(Vec::new());
-            draw.orchard(&g, g.time, false);
-            still.orchard(&g, g.time, true);
+            draw.orchard(&g, g.time, EffectView::external(false), &HashMap::new());
+            still.orchard(&g, g.time, EffectView::external(true), &HashMap::new());
             assert!(!draw.0.is_empty(), "{id}");
             assert!(still.0.len() <= draw.0.len() && draw.0.len() < 600, "{id}");
             assert!(

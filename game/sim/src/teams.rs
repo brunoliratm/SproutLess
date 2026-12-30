@@ -82,6 +82,8 @@ impl Player {
         self.bonus_time = 0.;
         self.glide = 0.;
         self.ice_guard = 0.;
+        self.frost = 0;
+        self.pollen_hits = 0;
         self.conditions = Conditions::default();
         self.trace = Default::default();
         self.pop_prepare = 0.;
@@ -107,7 +109,21 @@ impl Player {
     }
 }
 
+const BOT_GESTURE_DECAY: f32 = 1.6;
+
 impl Enemy {
+    /// Bots use the same recovery timer for Q and C. A later Q resets
+    /// it, so we can separate the two poses without adding a LAN field.
+    pub fn bot_skill_pose(&self) -> f32 {
+        if self.special > 0. && self.surge.active() {
+            let age = surge(&self.kind).seconds - self.surge.remaining;
+            if self.special + BOT_GESTURE_DECAY * age <= 1.001 {
+                return 0.;
+            }
+        }
+        self.special
+    }
+
     pub(crate) fn set_equipment(&mut self, alternate: bool) {
         let (range, damage, cadence) = match (self.kind.as_str(), alternate) {
             ("maquinista", true) => (25., 29., 0.84),
@@ -440,6 +456,7 @@ impl Game {
         bot.dot = 0.;
         bot.acid_until = 0.;
         bot.frost = 0;
+        bot.pollen_hits = 0;
         bot.polar_hits = 0;
         bot.speed_up = 0.;
         bot.boost_owner = None;
@@ -526,6 +543,8 @@ impl Game {
         p.hit = 0.;
         p.hurt = 0.;
         p.slow = 0.;
+        p.frost = 0;
+        p.pollen_hits = 0;
         p.conditions = Conditions::default();
         p.heard_slip = 0.;
         p.invulnerable = 0.;
@@ -607,6 +626,12 @@ impl Game {
     // Stealth and burrowing both remove a fighter from objective counts.
     // Check actual occupants, including a LAN partner, not assigned orders.
     pub(crate) fn last_on_objective(&self, z: &Enemy) -> bool {
+        self.abandons_objective(z, None)
+    }
+
+    /// A rush or guard can finish inside the objective. Vanishing has
+    /// no destination that would still count towards the contest.
+    pub(crate) fn abandons_objective(&self, z: &Enemy, destination: Option<Vec3>) -> bool {
         match self.mode.as_str() {
             "escolta" => {
                 let cart = &self.mission.cart;
@@ -614,10 +639,13 @@ impl Game {
                 // A player may already have stepped in since then.
                 self.last_escort(z)
                     && (cart.attacking == z.ally || self.cart_occupied(!z.ally, None))
+                    && destination.is_none_or(|p| !self.at_cart(p, z.d.height))
             }
             "dominio" => self.mission.zones.iter().any(|zone| {
                 let owner = if z.ally { 1 } else { -1 };
-                if !self.contesting_zone(z, zone.pos) {
+                if !self.contesting_zone(z, zone.pos)
+                    || destination.is_some_and(|p| self.at_zone(p, z.d.height, zone.pos))
+                {
                     return false;
                 }
                 if zone.owner == owner {
@@ -799,6 +827,9 @@ impl Game {
                 awareness.last_heard = None;
             }
         }
+        // The decision below uses a local copy of the actor. Its firing
+        // and cover checks must see this observation, including lost sight.
+        z.awareness = awareness.clone();
         let observed = awareness.observed(self.time);
         let victim = awareness.contact.filter(|_| observed.is_some());
         let threat = observed.or_else(|| awareness.memory(self.time));
@@ -1174,7 +1205,7 @@ impl Game {
         if let Some((order, p)) = goal
             .filter(|p| {
                 !(self.mode == "escolta"
-                    && p.y > 2.
+                    && p.y > 1.
                     && matches!(tactic, Tactic::Capture | Tactic::Defend))
             })
             .and_then(|p| self.disperse_team_goal(&z, &awareness, tactic, p))
@@ -1329,15 +1360,23 @@ impl Game {
     }
 
     pub(crate) fn team_shot_clear(&self, z: &Enemy, pos: Vec3, foe: Target, aim: Vec3) -> bool {
-        let from = self.team_muzzle(z, pos, aim);
         match foe {
-            Target::Defense(id) => self.defense_clear(from, id),
-            _ if targeting::projectile_weapon(&z.kind) => {
-                let radius = targeting::projectile_spec(&z.kind).size;
-                visible_segment(&self.world.obstacles, from, aim, radius * 0.55)
-            }
-            _ => visible_segment(&self.world.obstacles, from, aim, 0.025),
+            Target::Defense(id) => self.defense_clear(self.team_muzzle(z, pos, aim), id),
+            _ => self.team_lane_clear(z, pos, aim),
         }
+    }
+    pub(crate) fn team_lane_clear(&self, z: &Enemy, pos: Vec3, aim: Vec3) -> bool {
+        let clearance = if targeting::projectile_weapon(&z.kind) {
+            targeting::projectile_spec(&z.kind).size * 0.55
+        } else {
+            0.025
+        };
+        visible_segment(
+            &self.world.obstacles,
+            self.team_muzzle(z, pos, aim),
+            aim,
+            clearance,
+        )
     }
     pub(crate) fn team_firing_point(&self, z: &Enemy, pos: Vec3, foe: Target) -> Option<Vec3> {
         if melee(&z.kind).is_some() {
@@ -1994,7 +2033,20 @@ impl Game {
                     }
                     adjusted
                 }
-                Tactic::Capture | Tactic::Defend if self.mode == "escolta" => 0.63,
+                Tactic::Capture | Tactic::Defend if self.mode == "escolta" => {
+                    // The final step toward a swing is shorter than normal
+                    // braking distance. Stop as soon as the swing can land.
+                    if melee(&z.kind).is_some()
+                        && self.contesting_cart(&z)
+                        && contact.is_some_and(|t| {
+                            aim.is_none() && dist(goal, self.target_pos(t)) <= z.d.range
+                        })
+                    {
+                        0.1
+                    } else {
+                        0.63
+                    }
+                }
                 Tactic::Capture | Tactic::Defend
                     if self.mode == "dominio"
                         && gap <= 1.35
@@ -2165,7 +2217,11 @@ impl Game {
         } else {
             1.
         };
-        let run = aim.is_none() && aid.is_none() && self.crossing_run(&z, delta);
+        // Spend the same sprint (including its cooldown) to get out of
+        // a damaging field instead of shuffling at firing pace through it.
+        let escaping =
+            rushing && z.tactic == Tactic::Retreat && self.hazard_at(z.pos, z.d.radius, z.ally);
+        let run = escaping || (aim.is_none() && aid.is_none() && self.crossing_run(&z, delta));
         if run && self.time >= z.motion.sprint_after {
             let now = self.time;
             let motion = &mut self.bot_mut(target).motion;
@@ -2189,6 +2245,7 @@ impl Game {
             z.hero.unwrap().speed * forms::TUNNEL_SPEED * 0.84
         } else {
             z.hero.unwrap().speed
+                * z.travel_pace()
                 * z.surge.speed(&z.kind, z.armored())
                 * (if z.armored() { forms::SHELL_SPEED } else { 1. })
                 * (if sprint {
@@ -2224,6 +2281,7 @@ impl Game {
             || z.cd > 0.
             || self.sheltered(new_pos, z.ally)
             || self.artifacts_hold_fire(target)
+            || self.sharing_mint_root(&z, aid, contact)
         {
             return;
         }
@@ -2362,7 +2420,7 @@ impl Game {
                 dt,
             );
             a.attack = (a.attack - dt * 4.).max(0.);
-            a.special = (a.special - dt * 1.6).max(0.);
+            a.special = (a.special - dt * BOT_GESTURE_DECAY).max(0.);
             if a.shield_time <= 0. {
                 a.shield = 0.;
             }
@@ -3947,6 +4005,67 @@ mod tests {
     }
 
     #[test]
+    fn escort_guard_actually_steps_into_melee_reach() {
+        let mut g = combat_bot();
+        g.mode = "escolta".into();
+        g.mission.cart.attacking = false;
+        g.mission.cart.countdown = 0.;
+        g.mission.cart.pos = -Vec3::Z * 2.2;
+        g.mission.cart.attackers = 1;
+        let hero = data().fighters.iter().find(|h| h.id == "ferreiro").unwrap();
+        let actor = Target::Enemy(0);
+        let mut guard = g.squad_member(hero, false, 0);
+        guard.spawn_protection = 0.;
+        guard.pos = Vec3::ZERO;
+        guard.angle = 0.;
+        guard.target = Some(Target::Player);
+        guard.cd = 0.;
+        guard.ability = 8.;
+        guard.hp = guard.hp_max;
+        g.player.pos = Vec3::Z * (guard.d.range + 0.25);
+        g.player.spawn_protection = 0.;
+        g.enemies[0] = guard;
+        let (order, pos) = g.escort_order(g.bot(actor), Some(g.player.pos)).unwrap();
+        assert_eq!(order, Tactic::Capture);
+        g.bot_mut(actor).plan = Some(pos);
+        g.bot_mut(actor).tactic = order;
+        for _ in 0..45 {
+            g.move_bot(actor, 1. / 45.);
+            assert!(g.contesting_cart(g.bot(actor)));
+            if g.bot(actor).wind > 0. {
+                assert_eq!(g.bot(actor).shot_target, Some(Target::Player));
+                return;
+            }
+        }
+        panic!("guard stopped before striking at {:?}", g.bot(actor).pos);
+    }
+
+    #[test]
+    fn mint_bot_can_complete_a_shared_pulse_with_a_visible_heal_target() {
+        use crate::aid::tests::{add_bot, team_arena};
+        let mut g = team_arena();
+        let mint = add_bot(&mut g, "hortela", true, Vec3::ZERO);
+        let mate = add_bot(&mut g, "bambu", true, Vec3::Z * 5.);
+        g.bot_mut(mint).hp -= 25.;
+        g.bot_mut(mate).hp -= 28.;
+        g.bot_mut(mint).plan = Some(Vec3::ZERO);
+        let pair = |g: &Game| (g.bot(mint).hp, g.bot(mate).hp);
+        let (own, other) = pair(&g);
+        assert_eq!(g.bot_aid_target(mint, None), Some(mate));
+        for _ in 0..30 {
+            g.time += 1. / 45.;
+            g.tick_orchard(1. / 45.);
+            g.move_bot(mint, 1. / 45.);
+        }
+        assert_eq!(pair(&g), (own + 6., other + 6.));
+        // Prioritize a direct emergency heal over another shared pulse.
+        g.bot_mut(mate).hp = 10.;
+        g.move_bot(mint, 1. / 45.);
+        assert!(g.bot(mint).wind > 0.);
+        assert_eq!(g.bot(mint).shot_target, Some(mate));
+    }
+
+    #[test]
     fn third_bamboo_shot_pierces_the_front_target_and_stops_at_the_shield() {
         let mut g = pressure_bot("bambu", 8.);
         g.hero = data().plants.iter().find(|h| h.id == "vitoria").unwrap();
@@ -4878,6 +4997,21 @@ mod tests {
     }
 
     #[test]
+    fn surge_does_not_mime_a_skill_or_hide_a_later_cast() {
+        let mut z = Enemy::default();
+        z.kind = "lirio".into();
+        z.special = 1.;
+        assert_eq!(z.bot_skill_pose(), 1.);
+        z.surge.remaining = surge(&z.kind).seconds;
+        assert_eq!(z.bot_skill_pose(), 0.);
+        z.special -= BOT_GESTURE_DECAY * 0.1;
+        z.surge.remaining -= 0.1;
+        assert_eq!(z.bot_skill_pose(), 0.);
+        z.special = 1.;
+        assert_eq!(z.bot_skill_pose(), 1.);
+    }
+
+    #[test]
     fn reaction_sweep_resolves_current_contacts_after_the_first_target_falls() {
         let mut g = combat_bot();
         let mut first = g.enemies[0].clone();
@@ -4921,6 +5055,34 @@ mod tests {
             g.decide_bot(who);
             assert_eq!(g.bot(who).tactic, Tactic::Attack);
         }
+    }
+
+    #[test]
+    fn reaction_lost_before_confirmation_gives_no_live_target_or_firing_order() {
+        let mut g = combat_bot();
+        let t = Target::Enemy(0);
+        g.player.spawn_protection = 0.;
+        g.bot_mut(t).awareness = Awareness::default();
+        g.decide_bot(t);
+        let a = &g.bot(t).awareness;
+        assert!(a.has_visual && a.react_at > g.time);
+        g.time = a.react_at + 0.001;
+        g.world.obstacles.push(Obstacle {
+            x: 0.,
+            z: 4.,
+            w: 10.,
+            d: 0.5,
+            h: 5.,
+            base: 0.,
+            shape: 0,
+        });
+        g.player.pos.x = 4.;
+        g.decide_bot(t);
+        let z = g.bot(t);
+        assert!(!z.awareness.has_visual);
+        assert_eq!(z.target, None);
+        assert_ne!(z.plan, Some(g.player.pos));
+        assert!(!matches!(z.tactic, Tactic::Attack | Tactic::Flank));
     }
 
     #[test]
@@ -5450,7 +5612,7 @@ mod tests {
         for _ in 0..15 {
             g.move_bot(target, 1. / 60.);
             let bot = &g.enemies[0];
-            assert!(bot.velocity.z >= -2.36 && bot.running == 0.);
+            assert!(bot.velocity.z >= -2.36 * movement::WALK_PACE && bot.running == 0.);
             assert!(bot.pos.z < 0. && bot.angle.abs() < 0.01);
         }
         g.enemies[0].wind = 0.;

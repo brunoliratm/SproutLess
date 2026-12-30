@@ -232,6 +232,36 @@ impl Game {
         actual
     }
 
+    // When both ends of a root need healing, let it pulse instead of
+    // interrupting it every frame to shoot the same teammate. A critical
+    // patient, a higher-priority ally or a close threat takes precedence.
+    pub(crate) fn sharing_mint_root(
+        &self,
+        z: &Enemy,
+        aid: Option<Target>,
+        contact: Option<Target>,
+    ) -> bool {
+        if z.kind != "hortela" || z.hp_max - z.hp < 6. || z.evading(self.time) {
+            return false;
+        }
+        let threat = contact
+            .map(|t| self.target_pos(t))
+            .or_else(|| z.awareness.memory(self.time));
+        if threat.is_some_and(|p| dist(z.pos, p) < 7.) {
+            return false;
+        }
+        self.orchard.mint.iter().any(|m| {
+            if m.owner != z.id || !m.active {
+                return false;
+            }
+            let Some(t) = m.target.and_then(|key| self.orchard_target(key, z.ally)) else {
+                return false;
+            };
+            let (hp, max) = self.orchard_health(t);
+            aid.is_none_or(|chosen| chosen == t) && hp > max * 0.45 && max - hp >= 6.
+        })
+    }
+
     pub(super) fn tick_mint(&mut self, dt: f32) {
         for q in &mut self.orchard.quotas {
             q.life = (q.life - dt).max(0.);
@@ -247,8 +277,13 @@ impl Game {
             if z.kind != "hortela" || self.is_human_id(z.id) {
                 continue;
             }
+            // The primary trigger releases RMB, including support rounds.
+            // Wait for recovery instead of playing a fresh root every shot.
             if z.valid()
                 && z.frozen <= 0.
+                && z.wind <= 0.
+                && z.attack <= 0.
+                && z.cd <= 0.
                 && !self.vanguard_locked(z.id)
                 && !self.sheltered(z.pos, z.ally)
             {
@@ -291,8 +326,14 @@ impl Game {
                 if !pulse {
                     continue;
                 }
-                self.orchard_heal(m.owner, m.friendly, owner, 6., "#83edac")
-                    + self.orchard_heal(m.owner, m.friendly, target, 6., "#83edac")
+                let own = self.orchard_heal(m.owner, m.friendly, owner, 6., "#83edac");
+                let shared = self.orchard_heal(m.owner, m.friendly, target, 6., "#83edac");
+                // Only a pulse on the connected teammate identifies a healer.
+                // A detached garden never discloses its caster's position.
+                if shared > 0. {
+                    self.signal_aid(owner, INTERVAL);
+                }
+                own + shared
             } else {
                 field.life = (field.life - dt).max(0.);
                 if !pulse || field.life <= 0. {
@@ -476,6 +517,39 @@ mod tests {
         assert_eq!(g.defenses[0].hp, 16.5);
         assert_eq!(g.restore_by(None, Target::Core, 60.), CAP - 6.5);
         assert_eq!(g.core.hp, 20. + CAP);
+    }
+
+    #[test]
+    fn bot_releases_the_root_to_fire_and_keeps_the_planted_garden() {
+        let mut g = arena("milho");
+        let bot = ally(&mut g, "hortela", Vec3::Z * 4.);
+        g.player.hp = 30.;
+        g.bot_mut(bot).cd = 0.;
+        g.cast_mint(bot);
+        g.tick_orchard(INTERVAL * 0.75);
+        let has_root = |g: &Game| g.orchard.mint.iter().any(|m| m.target.is_some());
+        assert!(has_root(&g));
+
+        // Human fire cancels RMB. A bot can't keep the link pulsing
+        // throughout a shot or restart it between consecutive rounds.
+        g.bot_mut(bot).wind = 0.12;
+        g.tick_orchard(INTERVAL * 0.3);
+        assert!(!has_root(&g));
+        assert_eq!(g.player.hp, 30.);
+        g.bot_mut(bot).wind = 0.;
+        g.bot_mut(bot).attack = 1.;
+        g.tick_orchard(0.04);
+        assert!(!has_root(&g));
+        g.bot_mut(bot).attack = 0.;
+        g.bot_mut(bot).cd = 0.1;
+        g.tick_orchard(0.04);
+        assert!(!has_root(&g));
+
+        g.bot_mut(bot).cd = 0.;
+        g.tick_orchard(INTERVAL);
+        assert_eq!(g.player.hp, 36.);
+        assert!(has_root(&g));
+        assert!(g.orchard.mint.iter().any(|m| m.target.is_none()));
     }
 
     #[test]

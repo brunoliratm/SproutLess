@@ -11,6 +11,20 @@ const solos={
 };
 export const soloDoMapa=id=>solos[id];
 
+// A one-point path is a round plaza. Always test the whole polyline,
+// including turns and other lanes crossing the one we are decorating.
+export function pathDistance(points,x,z){
+    let nearest=Math.hypot(x-points[0][0],z-points[0][1]);
+    for(let i=1;i<points.length;i++){
+        const [a,b]=points[i-1],dx=points[i][0]-a,dz=points[i][1]-b;
+        const length=dx*dx+dz*dz;
+        if(!length)continue;
+        const t=Math.max(0,Math.min(1,((x-a)*dx+(z-b)*dz)/length));
+        nearest=Math.min(nearest,Math.hypot(x-a-t*dx,z-b-t*dz));
+    }
+    return nearest;
+}
+
 // As margens de relva acompanham os mesmos trechos que o piso.
 export const caminhosDaFazenda=[
     [[[-6,-26],[-3,-12],[0,0],[2,7],[5,25]],3.2,'#c5ae80','#939251'],
@@ -54,7 +68,7 @@ export function trilha(comprimento,largura,piso,margem,fase){
 
 // Arestas compartilhadas suavizam a luz nas dobras. Os dois lotes de cenário
 // recebem triângulos e o exportador volta a compactar os vértices iguais.
-function planta(desenhar){
+export function malhaOrganica(desenhar){
     const pontos=[],cores=[],indices=[];
     function ponto(x,y,z,cor){
         pontos.push(x,y,z);
@@ -102,7 +116,7 @@ function planta(desenhar){
 }
 
 function capinzal(grupos){
-  return planta(({ponto,triangulo})=>{
+  return malhaOrganica(({ponto,triangulo})=>{
     // Três touceiras assimétricas. O lado mais exposto de cada haste
     // clareia do pé à ponta, com uma dobra acima do solo.
     for(const [x,z,s,n] of grupos){
@@ -126,8 +140,8 @@ function capinzal(grupos){
 export const capim=capinzal([[0,0,1,11],[.32,-.14,.72,7],[-.26,.17,.57,6]]);
 export const tufo=capinzal([[0,0,1,6]]);
 
-export const samambaia=planta(({folha,caule})=>{
-    caule(-.15,.04,.048,.022,5);
+export const samambaia=malhaOrganica(({folha,caule})=>{
+    caule(-.365,.04,.048,.022,5);
     for(let i=0;i<9;i++){
         const h=.27+.09*(i%3);
         folha(0,i*2.4,.59-i*.025,.12,h,.16,'#859571','#e6f5d4','#fffcc6');
@@ -137,7 +151,7 @@ export const samambaia=planta(({folha,caule})=>{
 // Dois lombos de terra sob as mudas. As pontas e as laterais terminam
 // abaixo da relva para que a fileira não pareça uma sequência de placas.
 export function leira(x,inicio,fim){
-    return planta(({ponto,triangulo})=>{
+    return malhaOrganica(({ponto,triangulo})=>{
         const n=Math.ceil((fim-inicio)/.24);
         let anterior;
         for(let i=0;i<=n;i++){
@@ -159,7 +173,7 @@ export function leira(x,inicio,fim){
     });
 }
 
-export const muda=planta(({folha,caule})=>{
+export const muda=malhaOrganica(({folha,caule})=>{
     caule(-.095,.24,.021,.013,4);
     for(let i=0;i<6;i++){
         const h=.09+i*.032;
@@ -170,7 +184,7 @@ export const muda=planta(({folha,caule})=>{
     for(let i=0;i<3;i++)folha(.15,i*volta/3,.064,.041,.123,-.077,'#85933e','#f3b531','#ffe894');
 });
 
-export const girassol=planta(({ponto,triangulo,folha,caule})=>{
+export const girassol=malhaOrganica(({ponto,triangulo,folha,caule})=>{
     const h=1.05;
     caule(-.12,h,.045,.03,6);
     for(let i=0;i<5;i++){

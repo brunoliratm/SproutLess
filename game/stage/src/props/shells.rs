@@ -1,5 +1,5 @@
-//! Spent seed husks, chips of ice and metal casings. These are local visuals,
-//! separate from live ammunition. One release, not one per shotgun pellet.
+//! Ejected parts from zombie weapons. Plant shots only emit the projectile
+//! and its own firing effects. One release per shot, even for multiple pellets.
 use super::*;
 use broto_sim::space::wall_distance;
 
@@ -15,16 +15,9 @@ enum Material {
 fn material(weapon: &str) -> Option<Material> {
     let tones = match weapon {
         "maquinista" | "mergulhador" | "cartografo" | "almirante" | "faroleiro" => return Some(Material::Brass),
-        "lirio" | "geada" | "matriarca" => return Some(Material::Ice),
-        "milho" => ("#ffb421", "#fff5ae"),
-        "abacaxi" => ("#f6a120", "#ffea7d"),
-        "cacau" | "coco" => ("#904332", "#ffd090"),
+        "geada" | "matriarca" => return Some(Material::Ice),
         "medico" => ("#19bc9b", "#bcffec"),
-        "melancia" => ("#e02a52", "#ff9490"),
-        "bambu" | "hortela" => ("#44c778", "#b2fa87"),
-        "lavanda" | "cebola" => ("#ac76f3", "#fecaff"),
-        "maracuja" | "apicultor" => ("#ffad26", "#fff697"),
-        "bananeira" => ("#ffcf39", "#f7fcad"),
+        "apicultor" => ("#ffad26", "#fff697"),
         _ => return None,
     };
     Some(Material::Hull(color(tones.0), color(tones.1)))
@@ -228,14 +221,47 @@ mod tests {
     use super::*;
 
     #[test]
-    fn spent_kernel_rises_drops_bounces_and_expires_without_changing_the_game() {
+    fn plant_shots_never_eject_shells_locally_or_on_another_actor() {
+        let mut g = Game::new(Default::default(), 18);
+        g.world.obstacles.clear();
+        let origin = Vec3::Y * 1.6;
+        let mut props = Props::new();
+        let actor = g.add_enemy("marujo", origin);
+        let id = g.enemies[actor].id;
+        props.set_muzzle(0, origin);
+        props.set_muzzle(id, origin);
+        let remote = Event {
+            kind: "sound".into(),
+            source: "world".into(),
+            name: "npc_gun".into(),
+            id,
+            ..Default::default()
+        };
+        for h in &broto_sim::data().plants {
+            let shot = Event {
+                kind: "shot".into(),
+                name: h.id.clone(),
+                ..Default::default()
+            };
+            g.enemies[actor].kind = h.id.clone();
+            props.release_shells(&g, &[shot, remote.clone()], false);
+            assert!(props.shells.is_empty(), "{}", h.id);
+        }
+        g.enemies[actor].kind = "maquinista".into();
+        props.release_shells(&g, &[remote], false);
+        assert_eq!(props.shells.len(), 1);
+        assert!(matches!(props.shells[0].material, Material::Brass));
+    }
+
+    #[test]
+    fn brass_rises_drops_bounces_and_expires_without_changing_the_game() {
         let mut g = Game::new(Default::default(), 18);
         g.world.obstacles.clear();
         g.world.walkable.clear();
         let mut props = Props::new();
         let fired = Event {
             kind: "shot".into(),
-            name: "milho".into(),
+            name: "maquinista".into(),
             ..Default::default()
         };
         let origin = Vec3::Y * 1.6;

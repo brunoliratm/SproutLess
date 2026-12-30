@@ -2,7 +2,7 @@
 // meshes. They are deliberately attached to existing collision obstacles or
 // kept at ground level, so the tactical shape of every map stays intact.
 import * as T from 'three';
-import { tufo } from './folhagem.mjs';
+import { samambaia, tufo } from './folhagem.mjs';
 
 const PI=Math.PI, TAU=PI*2;
 const box=new T.BoxGeometry(), ball=new T.SphereGeometry(1,8,5);
@@ -19,10 +19,11 @@ triangle.computeVertexNormals();
 const Y=new T.Vector3(0,1,0);
 
 class Kit {
-    constructor(seed,exclude=null) {
+    constructor(seed,exclude=null,canPlant=()=>true) {
         this.seed=seed;
         this.batches=new Map();
         this.exclude=exclude;
+        this.canPlant=canPlant;
     }
     rand(a=0,b=1) {
         this.seed=(Math.imul(this.seed,1664525)+1013904223)>>>0;
@@ -32,6 +33,8 @@ class Kit {
     part(g,p,s,tone,r=[0,0,0],type='solid') {
         if(s.some(v=>v<=0))return;
         if(this.exclude?.(p,s,type))return;
+        if(p[1]<.15&&(g===tufo||g===samambaia)
+            &&!this.canPlant(p[0],p[2],(g===tufo ? .23 : .60)*Math.max(s[0],s[2])))return;
         if(g===ball&&Math.max(...s)<.20)g=petal;
         const q=r.isQuaternion?r:new T.Quaternion().setFromEuler(new T.Euler(...r,'YXZ'));
         const m=new T.Matrix4().compose(new T.Vector3(...p),q,new T.Vector3(...s));
@@ -287,7 +290,8 @@ function rug(k,x,z,ry,palette){
     for(const a of [-1,1])k.ground(x+a*.62,z,.045,.80,palette[0],ry,.087);
 }
 function miniFlower(k,x,z,y,c,h=.22){
-    k.rod([x,y,z],[x+.025,y+h,z],.016,'#638b4f');
+    if(y<.15&&!k.canPlant(x,z,.14))return;
+    k.rod([x,y<.15?-.067:y,z],[x+.025,y+h,z],.016,'#638b4f');
     k.part(petal,[x+.06,y+h*.50,z],[.07,.022,.035],'#90bc61',[0,.4,.4]);
     for(let i=0;i<5;i++){let a=TAU*i/5;k.part(petal,[x+.025+Math.sin(a)*.055,y+h,z+Math.cos(a)*.055],[.046,.026,.043],c);}
     k.part(petal,[x+.025,y+h+.021,z],[.032,.021,.032],'#e6bc58');
@@ -790,7 +794,7 @@ function port(k,world){
 
 export function addDetails(asset,id,world){
     const k=new Kit(Array.from(id).reduce((n,c)=>n*31+c.charCodeAt(0),721),(p,s)=>
-        world.excluded?.some(o=>Math.abs(p[0]-o.x)<o.w/2&&Math.abs(p[2]-o.z)<o.d/2));
+        world.excluded?.some(o=>Math.abs(p[0]-o.x)<o.w/2&&Math.abs(p[2]-o.z)<o.d/2),world.canPlant);
     switch(id){
         case 'vila': case 'neve': case 'farol': village(k,world,id);break;
         case 'deserto': desert(k,world);break;

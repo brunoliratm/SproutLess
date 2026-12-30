@@ -5,7 +5,11 @@ export const extendX=(x,half)=>x+Math.max(-1,Math.min(1,x/24))*(half-24);
 // Distant props have no colliders. Even a triangle of an older hill or
 // mushroom overhanging the fence is a hole in the collision model.
 function checkPanorama(p,id,half=24) {
-    const arena=new Box3(new Vector3(-half,.045,-24),new Vector3(half,6,24));
+    // The village also needs room outside the fence for both residential
+    // streets. An overlapping hillside can bury the houses up to the roof.
+    const arena=id==='vila'
+        ?new Box3(new Vector3(-half-24,.045,-30),new Vector3(half+17,6,31))
+        :new Box3(new Vector3(-half,.045,-24),new Vector3(half,6,24));
     const t=new Triangle();
     for(let i=0;i<p.length;i+=9){
         t.a.fromArray(p,i);
@@ -18,7 +22,7 @@ function checkPanorama(p,id,half=24) {
 // Author in the original 48 m square, then extend the scenery with the map.
 // The four sides remain outside the collision boundary in every layout.
 export function addSurroundings(w,id,kit,half=24) {
-    const batches=[w.solidBatch,w.terrainBatch,w.glowBatch,w.distanceBatch];
+    const batches=[w.solidBatch,w.terrainBatch,w.glowBatch,w.distanceBatch,w.trails];
     const starts=batches.map(b=>b.p.length);
     const count=w.obstacles.length;
     // The original panorama was extended when the vertices were emitted.
@@ -228,11 +232,53 @@ function vila(w,{cottage,lamp}) {
     }
     for(let i=0;i<14;i++)tree(i*5-32+rand(-1,1),rand(43,49),rand(1.02,1.68));
     for(const s of [-1,1]){
-        path([[s*33,30],[s*34,23],[s*35,10],[s*34,-20],[s*30,-31]],2.74,'#dbc898','#b6a165');
-        for(const z of [-28,-21,-14,3,12,23,30]){
-            tree(s*rand(37.5,40),z,rand(.91,1.42));
-            bush(s*32,z-2,rand(.73,1.51));
+        // Original cottages move five metres outwards when the arena grows.
+        // Run the road past their doors, with short paths up to the sills.
+        const street=s*39;
+        path([[street,s<0?33:29],[street,21],[street,-20],[s*32,-31]],2.74,'#dbc898','#b6a165');
+        for(const [x,z] of s<0?[[-34,-10.4],[-35,10]]:[[34,-6.15],[34,18.75]]){
+            path([[x,z],[x,z+1.5],[street,z+1.5]],1.28,'#e1cda3');
         }
+        for(const z of [-28,-21,-14,3,12,23,30]){
+            tree(s*rand(42,44.5),s<0&&z===12?7:z,rand(.91,1.42));
+            bush(s*31.25,z-2,rand(.73,1.51));
+        }
+    }
+    pomar(w);
+}
+
+// Fixed clusters keep the village's seeded placements intact. The second
+// row of roofs stops west of the windmill and the opening towards the sea.
+function pomar({box,roof,stone,distanceBatch}) {
+    const far=distanceBatch;
+    for(const [x,z,h,wall,tile,yaw] of [
+        [-44,15,6.1,'#f6c77c','#ae4937',0],[-43,-6,4.5,'#f5d49a','#438483',Math.PI/2],
+        [-29,-.3,5.1,'#f4ba81','#467b80',Math.PI/2],[-28.2,-23.7,4.3,'#f6db99','#bd5841',0],
+        [-28,-37,5.6,'#f4bd91','#a84838',0],[-15,-40,6.1,'#f2d798','#4a8581',0]
+    ]){
+        box(x,h/2-.1,z,6,h+.2,6,wall,0,0,0,far);
+        roof(x,h,z,6.9,2.8,6.9,tile,far,yaw);
+        box(x-1.9,h+1.6,z-1.9,.82,3.4,.82,'#f5deb0',0,0,0,far);
+        box(x-1.9,h+3.3,z-1.9,1.06,.32,1.06,'#a6533c',0,0,0,far);
+        for(const side of [-1,1]){
+            box(x+side*1.65,h-.88,z+3,.96,1.22,.18,'#456475',0,0,0,far);
+            box(x+3,h-.88,z+side*1.65,.18,1.22,.96,'#456475',0,0,0,far);
+        }
+    }
+    // Narrow cypresses break the roofline behind the lower, spreading citrus.
+    for(const [x,z,h] of [[-41,20,9],[-42,18,6.7],[-31,10,10.3],[-31,7,7.6],
+        [-28,-14,8.2],[-26,-30,9.1],[-22,-29,6.2],[-15,-32,7.3]]){
+        stone(x,h*.42,z,1.46,h*.52,1.42,'#407e54',.3,far,true);
+        stone(x+.12,h*.69,z,1.09,h*.34,1.08,'#5c9d50',.7,far,true);
+    }
+    for(const [x,z,s] of [[-29,21,1.1],[-27.5,17,.79],[-30,14,1.38],
+        [-29,-7,1.31],[-27,-10,.84],[-28,5,1.04],[-20,-27,1.14],[-16,-28,.82],[-6,-30,1.03]]){
+        box(x,1.36*s,z,.57*s,2.94*s,.57*s,'#835437',0,.3,-.09,far);
+        stone(x-.72*s,3.23*s,z,1.85*s,1.68*s,1.89*s,'#488849',.2,far,true);
+        stone(x+.96*s,3.44*s,z+.26*s,1.57*s,1.51*s,1.56*s,'#74b542',.8,far,true);
+        stone(x,4.47*s,z-.18*s,1.82*s,1.61*s,1.66*s,'#94c34c',.5,far,true);
+        for(const [dx,y,dz] of [[2.26,3.35,.57],[1.7,2.94,1.46],[.06,4.16,1.43],[-.98,2.65,1.62]])
+            stone(x+dx*s,y*s,z+dz*s,.33*s,.37*s,.33*s,'#ffac32',.3,far);
     }
 }
 

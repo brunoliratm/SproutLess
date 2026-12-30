@@ -340,6 +340,113 @@ fn expose(g: &mut Game) -> Target {
 }
 
 #[test]
+fn remote_diver_holds_his_sightline_without_a_shot() {
+    let host = Config {
+        mode: "equipes".into(),
+        plant: "maracuja".into(),
+        fighter: "mergulhador".into(),
+        side: "zombie".into(),
+        skin: Skin::Abyss,
+        ..Default::default()
+    };
+    let guest = Config {
+        side: "plant".into(),
+        skin: Skin::Aurora,
+        ..host.clone()
+    };
+    let mut game = Game::new_lan(host, guest, 58).unwrap();
+    let mut client = replica(&game);
+    expose(&mut game);
+    game.player.pitch = 0.28;
+    for aim in [true, false] {
+        let keys = Input {
+            aim,
+            ..Default::default()
+        };
+        for _ in 0..36 {
+            game.step_lan(1. / 60., &keys, &Input::default());
+        }
+        check_frame(&mut game, &mut client);
+        let body = client
+            .enemies
+            .iter()
+            .find(|z| z.skin == Skin::Abyss)
+            .unwrap();
+        assert_eq!(body.wind, 0.);
+        assert_eq!(body.attack, 0.);
+        assert_eq!(game.stats.shots, 0);
+        assert_eq!(body.scope.is_some(), aim);
+        let pitch = if aim { game.player.pitch } else { 0. };
+        assert!((body.aim_angles().0 - pitch).abs() < 0.001);
+    }
+}
+
+#[test]
+fn skins_preserve_combat_damage_movement_and_hitboxes() {
+    fn duel(side: &str, id: &str, skin: Skin) -> Game {
+        let host = Config {
+            mode: "equipes".into(),
+            plant: if side == "plant" { id } else { "maracuja" }.into(),
+            fighter: if side == "zombie" { id } else { "mergulhador" }.into(),
+            side: side.into(),
+            skin,
+            ..Default::default()
+        };
+        let guest = Config {
+            side: if side == "plant" { "zombie" } else { "plant" }.into(),
+            skin: Skin::Original,
+            ..host.clone()
+        };
+        let mut g = Game::new_lan(host, guest, 58).unwrap();
+        let slot = expose(&mut g);
+        g.world.obstacles.clear();
+        g.world.walkable.clear();
+        g.pickups.clear();
+        g.player.pos = Vec3::Z * 2.;
+        g.player.yaw = 0.;
+        g.player.pitch = -0.06;
+        // Compare the same first strike for every skin. Short weapons
+        // need to start within reach before the first swing resolves.
+        let gap = crate::melee(id).map_or(4., |weapon| weapon.reach);
+        g.bot_mut(slot).pos = g.player.pos - Vec3::Z * gap;
+        let start = g.player.pos;
+        for i in 0..45 {
+            let input = Input {
+                fire: i < 20,
+                forward: 1.,
+                ..Default::default()
+            };
+            g.step_lan(1. / 45., &input, &Input::default());
+        }
+        assert_ne!(g.player.pos, start);
+        assert!(g.stats.damage > 0., "no hits for {id}");
+        g
+    }
+    let db = data();
+    let plants = db.plants.iter().map(|h| ("plant", &h.id));
+    let zombies = db.fighters.iter().map(|h| ("zombie", &h.id));
+    for (side, id) in plants.chain(zombies) {
+        let original = duel(side, id, Skin::Original);
+        for skin in Skin::choices(id).unwrap().into_iter().skip(1) {
+            let variant = duel(side, id, skin);
+            assert_eq!(variant.config.skin, skin);
+            assert_eq!(
+                variant.target_hit_height(Target::Player),
+                original.target_hit_height(Target::Player)
+            );
+            let body = variant.host_proxy.as_ref().unwrap();
+            let base = original.host_proxy.as_ref().unwrap();
+            assert_eq!(body.skin, skin);
+            assert_eq!(body.d.radius, base.d.radius);
+            assert_eq!(body.hit_height(), base.hit_height());
+            assert_eq!(variant.player.pos, original.player.pos);
+            assert_eq!(variant.stats.damage, original.stats.damage);
+            assert_eq!(variant.snapshot().unwrap(), original.snapshot().unwrap());
+        }
+    }
+}
+
+#[test]
 fn lan_impulse_and_freeze_affect_both_humans_once() {
     let mut g = pair("equipes", true);
     let slot = expose(&mut g);
@@ -2154,6 +2261,25 @@ fn lan_lift_applies_once_to_the_remote_player() {
 }
 
 #[test]
+fn serena_tracks_hits_through_guest_view_changes_without_locking_human_aim() {
+    let mut g = pair("equipes", false);
+    let slot = expose(&mut g);
+    let mut client = replica(&g);
+    let actor = Target::Ally(0);
+    g.bot_mut(actor).kind = "maracuja".into();
+    for _ in 0..5 {
+        g.weapon_damage(actor, slot, 2., Vec3::Z * 4.);
+        g.with_guest(|v| assert_eq!(v.player.slow, 0.));
+    }
+    g.weapon_damage(actor, slot, 2., Vec3::Z * 4.);
+    assert_eq!(g.bot(slot).frozen, 0.);
+    check_frame(&mut g, &mut client);
+    assert_eq!(client.player.slow, 0.58);
+    assert!(client.player.conditions.pollen_until > client.time);
+    assert_eq!(g.player.conditions.pollen_until, 0.);
+}
+
+#[test]
 fn lan_slip_and_pollen_cues_follow_the_victim_and_not_the_caster() {
     let mut g = pair("equipes", false);
     let slot = expose(&mut g);
@@ -2528,6 +2654,16 @@ fn lan_guest_crown_keeps_aim_and_recall_in_the_owners_view() {
     assert!(back.returning && crown(&g, id).returning);
     assert_eq!(back.pins[3].from, pin);
     assert!(back.pins[3].goal.distance(client.eye()) < 0.001);
+    let sideways = Input { side: 1., ..Default::default() };
+    let stationary = client.eye();
+    for _ in 0..14 {
+        g.step_lan(dt, &idle, &sideways);
+    }
+    check_frame(&mut g, &mut client);
+    let moving = crown(&client, 0);
+    assert!(stationary.distance(client.eye()) > 0.4);
+    assert_eq!(moving.pins[3].goal, crown(&g, id).pins[3].goal);
+    assert!(moving.pins[3].goal.distance(client.eye()) < 0.001);
 }
 
 #[test]

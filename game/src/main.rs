@@ -109,7 +109,16 @@ fn run() -> Result<(), String> {
         (1680, 1050)
     } else if test
         && option == "filme"
-        && matches!(std::env::args().nth(2).as_deref(), Some("arsenal" | "site"))
+        && std::env::args().nth(2).as_deref() == Some("visuais")
+        && matches!(std::env::args().nth(3).as_deref(), Some("4k" | "auto" | "vitrine" | "figurinos"))
+    {
+        (3840, 2160)
+    } else if test
+        && option == "filme"
+        && matches!(
+            std::env::args().nth(2).as_deref(),
+            Some("arsenal" | "site" | "visuais")
+        )
     {
         (1920, 1080)
     } else if test {
@@ -119,7 +128,7 @@ fn run() -> Result<(), String> {
             .display_usable_bounds(0)
             .map(|b| (b.width(), b.height()))
             .unwrap_or((1390, 808));
-        let width = 1280
+        let width = 1920
             .min(dw.saturating_sub(40))
             .min(dh.saturating_sub(80) * 16 / 9)
             .max(800);

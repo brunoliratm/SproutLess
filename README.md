@@ -18,7 +18,13 @@ The **13 zombies** have a few tricks of their own. Doca reels in opponents with 
 
 The default controls are **Q** for your character’s ability, **E** to dash, and **C** for **Surge**. Each character has a unique Surge. Pipô fires faster without using ammo and sets off a popcorn blast after 0.75 seconds.
 
-## Sound in 1.6.1
+## Skins in 1.7.0
+
+Open **Play → Character → Skins** to try a new look. Dress Pipô as a sheriff or give Doca a Viking helmet. Each of the 30 heroes has an original look, a second color scheme and a costume. Click a skin to wear it. The game remembers your choice for each hero.
+
+You can play the same hero as a friend and wear different outfits. Skins have no effect on damage, reach, movement speed or hitboxes. Everyone in a LAN match needs the same game version.
+
+## Sound
 
 Each map has its own music. Listen for the score to change when a wave starts or a match goes into overtime. Weapons have distinct sounds, so you can tell a burst of kernels from the crack of Silvo’s bow.
 

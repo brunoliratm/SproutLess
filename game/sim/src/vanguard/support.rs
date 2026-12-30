@@ -244,7 +244,9 @@ impl Game {
             .friends_in_area(a, HIVE_RANGE)
             .into_iter()
             .filter(|&t| t != a && self.hive_available(t) && self.exposed_target(t))
-            .filter(|&t| threat || self.on_objective(t) || self.recently_hurt(t, 1.8))
+            // Holding an uncontested position is not a reason to spend
+            // the hive. Prefer the objective once there is an actual threat.
+            .filter(|&t| threat || self.recently_hurt(t, 1.8))
             .max_by(|&a, &b| {
                 let score = |t| {
                     f32::from(self.on_objective(t)) * 2.
@@ -256,7 +258,7 @@ impl Game {
         if let Some(target) = candidate {
             self.attach_hive(a, target);
             true
-        } else if self.hive_available(a) && (threat || z.hp < z.hp_max * 0.72) {
+        } else if self.hive_available(a) && (threat || self.recently_hurt(a, 1.8)) {
             self.attach_hive(a, a);
             true
         } else {

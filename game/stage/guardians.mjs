@@ -93,6 +93,7 @@ export function gardenDesign(id,original,signatures,variants,landmark){
 
 // One continuous strip joins the exact waypoints used by the horde. Pavers
 // share the same cross-sections, so adjacent tiles cannot cross on a bend.
+export const laneHalf=1.66;
 export function lanePath(points){
     const sections=[];
     for(let i=0;i<points.length;i++){

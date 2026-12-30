@@ -385,6 +385,21 @@ impl Game {
         }
         human.filter(|_| visible)
     }
+
+    fn direct_horde_path(&self, z: &Enemy, point: Vec3) -> bool {
+        if !z.d.fly && !self.world.walkable.is_empty() {
+            return self.world.walk_segment(z.pos, point, z.d.radius, z.d.height);
+        }
+        clear_path_body(
+            &self.world.obstacles,
+            z.pos,
+            point,
+            path_radius(z.d.radius),
+            if z.d.fly { FLIGHT_FLOOR } else { 0. },
+            z.d.height,
+        )
+    }
+
     // A lateral runner aims for an interception point, not the same
     // footprint as the lead pursuer. Only a visible velocity is supplied.
     fn intercept(&self, z: &Enemy, threat: Vec3, velocity: Vec3) -> Option<Vec3> {
@@ -392,9 +407,13 @@ impl Game {
         let side = Vec3::new(forward.z, 0., -forward.x) * if z.id % 2 == 0 { 1. } else { -1. };
         let distance = dist(z.pos, threat);
         let lead = flat(velocity).clamp_length_max(8.) * (distance * 0.071).min(0.87);
+        let mut detour = None;
         for shift in [1., -1., 0.46, -0.46, 0.] {
-            let point =
+            let mut point =
                 flat(threat) + lead + side * shift * (distance * 0.31).min(4.1) - forward * 0.65;
+            if !z.d.fly {
+                point = self.world.ground_position(point, z.d.radius);
+            }
             if self
                 .world
                 .can_stand_height(point, z.d.radius + 0.05, z.d.height)
@@ -406,10 +425,15 @@ impl Game {
                         && other.plan.is_some_and(|p| dist(p, point) < 2.)
                 })
             {
-                return Some(point);
+                // Prefer a clear run while the prediction is fresh. Keep the
+                // preferred side for navigation if every lane needs a turn.
+                if self.direct_horde_path(z, point) {
+                    return Some(point);
+                }
+                detour.get_or_insert(point);
             }
         }
-        None
+        detour
     }
 
     fn support_position(&self, z: &Enemy, focus: Priorities, threat: Option<Vec3>) -> Option<Vec3> {
@@ -469,18 +493,14 @@ impl Game {
         let mut highest = f32::NEG_INFINITY;
         for distance in [3., 1.5] {
             for angle in [0.8_f32, -0.8, 1.57, -1.57, 2.35, -2.35, 0.] {
-                let p = flat(z.pos) + (forward * angle.cos() + side * angle.sin()) * distance;
+                let mut p = flat(z.pos) + (forward * angle.cos() + side * angle.sin()) * distance;
+                if !z.d.fly {
+                    p = self.world.ground_position(p, z.d.radius);
+                }
                 if !self
                     .world
                     .can_stand_height(p, z.d.radius + 0.05, z.d.height)
-                    || !clear_path_body(
-                        &self.world.obstacles,
-                        z.pos,
-                        p,
-                        path_radius(z.d.radius),
-                        if z.d.fly { FLIGHT_FLOOR } else { 0. },
-                        z.d.height,
-                    )
+                    || !self.direct_horde_path(z, p)
                     || self.hazard_at(p, z.d.radius, z.ally)
                     || self.enemies.iter().any(|a| {
                         a.valid() && a.id != z.id && dist(a.pos, p) < a.d.radius + z.d.radius + 0.15
@@ -762,15 +782,17 @@ impl Game {
                     && self.horde_shot_clear(&z, z.pos, t, self.target_pos(t))
             });
         let mut via = goal.filter(|_| !firing_position).and_then(|p| {
-            let y = if z.d.fly { FLIGHT_FLOOR } else { 0. };
-            if !clear_path_body(
-                &self.world.obstacles,
-                z.pos,
-                p,
-                path_radius(z.d.radius),
-                y,
-                z.d.height,
-            ) {
+            if !self.direct_horde_path(&z, p) {
+                // A path projected onto y=0 treats the stairs themselves as
+                // a wall. Use the terrain graph when changing elevation.
+                if !z.d.fly && (z.pos.y > 0. || p.y > 0.) && !self.world.walkable.is_empty() {
+                    return self
+                        .nav
+                        .walk_route(&self.world, z.pos, p, z.d.radius, z.d.height)
+                        .first()
+                        .copied();
+                }
+                let y = if z.d.fly { FLIGHT_FLOOR } else { 0. };
                 Some(
                     self.nav
                         .route_at(&self.world.obstacles, z.pos, p, z.d.radius, z.d.height, y)[0],
@@ -2257,6 +2279,7 @@ impl Game {
                 speed = speed.min(5.15);
             }
         }
+        speed *= z.travel_pace();
         let desired = delta.clamp_length_max(1.) * speed;
         self.enemies[index].angle += turn.clamp(-turn_speed * dt, turn_speed * dt);
         self.travel(Target::Enemy(index), desired, speed, rushing, dt);
@@ -2990,6 +3013,97 @@ mod tests {
             assert!(a.last_seen.is_none());
             assert_eq!(g.target_of(i), None);
         }
+    }
+
+    #[test]
+    fn horde_interception_can_climb_an_open_stair_without_a_jump() {
+        let (mut g, i) = focus_case("bruto", "defesa", 8.);
+        g.world.walkable.clear();
+        for n in 0..7 {
+            g.world.walkable.push(g.world.obstacles.len());
+            g.world.obstacles.push(Obstacle {
+                x: 0.,
+                z: if n == 6 { 3.125 } else { n as f32 * 0.75 - 3. },
+                w: 4.,
+                d: if n == 6 { 4. } else { 0.75 },
+                h: 0.22 * (n + 1) as f32,
+                base: 0.,
+                shape: 0,
+            });
+        }
+        // Every third attacker may pursue a visible player more than 5 m
+        // away. The rest are deliberately sent toward the sprout.
+        g.enemies[i].id = 3;
+        g.enemies[i].pos = -Vec3::Z * 4.75;
+        g.core.pos = Vec3::X * 22.;
+        g.player.pos = Vec3::new(0., 1.54, 4.);
+        g.player.spawn_protection = 0.;
+        g.enemies[i].awareness.last_seen = Some(g.player.pos);
+        assert_eq!(g.target_of(i), Some(Target::Player));
+        let start = g.enemies[i].pos;
+        assert_eq!(g.world.terrain_height(start, g.enemies[i].d.radius), 0.);
+        assert!(g.direct_horde_path(&g.enemies[i], g.player.pos));
+        assert!(
+            g.horde_recovery_point(&g.enemies[i], g.player.pos, None)
+                .unwrap()
+                .y
+                > 0.
+        );
+        for tick in 0..180 {
+            if tick % 8 == 0 {
+                g.choose_horde_plan(i);
+            }
+            g.pursue(i, 1. / 45., g.target_of(i));
+            g.time += 1. / 45.;
+            let z = &g.enemies[i];
+            if z.pos.y >= 1.53 && z.grounded() {
+                assert!(g.direct_horde_path(z, start));
+                return;
+            }
+        }
+        let z = &g.enemies[i];
+        panic!("pursuer at {:?}, {:?} via {:?} to {:?}", z.pos, z.tactic, z.via, z.plan);
+    }
+
+    #[test]
+    fn horde_interception_takes_the_open_flank_when_a_wall_cuts_the_preferred_lane() {
+        let (mut g, i) = focus_case("ninja", "infinito", 12.);
+        let z = &g.enemies[i];
+        let preferred = g.intercept(z, g.player.pos, Vec3::ZERO).unwrap();
+        let halfway = z.pos.lerp(preferred, 0.5);
+        g.world.obstacles.push(Obstacle {
+            x: halfway.x,
+            z: halfway.z,
+            w: 0.8,
+            d: 0.8,
+            h: 3.,
+            base: 0.,
+            shape: 0,
+        });
+        assert!(g.world.can_stand_height(preferred, z.d.radius, z.d.height));
+
+        g.choose_horde_plan(i);
+        let runner = &g.enemies[i];
+        assert_eq!(runner.tactic, Tactic::Flank);
+        assert!(runner.plan.unwrap().x * preferred.x < 0.);
+        assert!(runner.via.is_none());
+    }
+
+    #[test]
+    fn horde_interception_keeps_a_detour_when_all_direct_lanes_are_blocked() {
+        let (mut g, i) = focus_case("ninja", "infinito", 12.);
+        let z = &g.enemies[i];
+        let preferred = g.intercept(z, g.player.pos, Vec3::ZERO).unwrap();
+        g.world.obstacles.push(Obstacle {
+            x: 0.,
+            z: 0.,
+            w: 8.,
+            d: 0.8,
+            h: 3.,
+            base: 0.,
+            shape: 0,
+        });
+        assert_eq!(g.intercept(z, g.player.pos, Vec3::ZERO), Some(preferred));
     }
 
     #[test]
@@ -3800,7 +3914,7 @@ mod tests {
         for _ in 0..15 {
             g.pursue(i, 1. / 60., Some(Target::Player));
             let z = &g.enemies[i];
-            assert!(z.velocity.z >= -2.36 && z.running == 0.);
+            assert!(z.velocity.z >= -2.36 * movement::WALK_PACE && z.running == 0.);
             assert!(z.pos.z < 0. && z.angle.abs() < 0.01);
         }
         g.enemies[i].wind = 0.;
@@ -3808,7 +3922,7 @@ mod tests {
             g.pursue(i, 1. / 60., Some(Target::Player));
         }
         let z = &g.enemies[i];
-        assert!(z.angle.cos() < -0.95 && z.velocity.z < -4.3);
+        assert!(z.angle.cos() < -0.95 && z.velocity.z < -4.3 * movement::WALK_PACE);
         assert!(z.running > 0.5);
     }
 

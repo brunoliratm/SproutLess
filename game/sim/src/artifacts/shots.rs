@@ -426,8 +426,7 @@ impl Game {
         }
     }
 
-    /// Place Iara on the wounded ally's incoming firing lane. A visible
-    /// hostile sighting and traversable floor are required to produce a goal.
+    /// Interpose a hand shield without giving up the last spot on a point.
     pub(crate) fn artifact_guard_goal(&self, actor: Target) -> Option<Vec3> {
         if actor == Target::Player || !matches!(self.artifact_kind(actor), "vitoria" | "ferreiro") {
             return None;
@@ -475,6 +474,7 @@ impl Game {
                 let pos = self.surface(raw);
                 if dist(pos, hostile) > 2.5
                     && self.world.can_stand_height(pos, z.d.radius, z.d.height)
+                    && !self.abandons_objective(z, Some(pos))
                     && self.shield_width(
                         Pose {
                             pos,

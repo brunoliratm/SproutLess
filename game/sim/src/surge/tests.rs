@@ -26,6 +26,41 @@ fn surge_medic_reassesses_the_two_largest_wounds_every_second() {
 }
 
 #[test]
+fn support_surges_mark_only_the_visible_recipient_instead_of_firing_lightning() {
+    for (plant, heroes) in [
+        (true, ["maracuja", "hortela", "lavanda", "vitoria"]),
+        (false, ["medico", "cartografo", "apicultor", "roqueiro"]),
+    ] {
+        for id in heroes {
+            let mut g = team_arena();
+            let caster = add_bot(&mut g, id, plant, Vec3::ZERO);
+            let friend = add_bot(
+                &mut g,
+                if plant { "milho" } else { "marujo" },
+                plant,
+                Vec3::Z * 4.,
+            );
+            g.bot_mut(friend).hp -= 40.;
+            g.surge_pulse(caster, id, surge(id).radius);
+            assert!(
+                g.bot(friend).hp > g.bot(friend).hp_max - 40. || g.bot(friend).shield > 0.,
+                "{id}"
+            );
+            assert!(!g.events.iter().any(|e| e.style == "spark"), "{id}");
+            let pulses: Vec<_> = g
+                .events
+                .iter()
+                .filter(|e| e.kind == "support_pulse")
+                .collect();
+            assert_eq!(pulses.len(), 1, "{id}");
+            assert_eq!(pulses[0].actor, Some(g.bot(caster).id));
+            assert_eq!(pulses[0].pos, g.target_body(friend));
+            assert_eq!(pulses[0].style, id);
+        }
+    }
+}
+
+#[test]
 fn surge_orchid_strikes_only_the_two_nearest_exposed_rivals() {
     let mut g = team_arena();
     let orchid = add_bot(&mut g, "orquidea", true, Vec3::ZERO);
@@ -36,6 +71,7 @@ fn surge_orchid_strikes_only_the_two_nearest_exposed_rivals() {
     g.bot_mut(protected).spawn_protection = 2.;
     g.bot_mut(orchid).surge.charge = 100.;
     g.start_surge(orchid);
+    assert_eq!(g.events.iter().filter(|e| e.style == "spark").count(), 2);
     for (target, damage) in [(near, 19.), (middle, 19.), (far, 0.), (protected, 0.)] {
         assert_eq!(g.bot(target).hp, g.bot(target).hp_max - damage);
     }

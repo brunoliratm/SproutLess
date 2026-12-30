@@ -187,12 +187,15 @@ function resize(gl) {
     function adjust() {
         const w=canvas.clientWidth, h=canvas.clientHeight;
         if(!w || !h)return;
-        const scale = Math.min(devicePixelRatio || 1, 2, max/w, max/h, Math.sqrt(2688000/(w*h)));
+        // Render the UI at device resolution up to UHD. The match scales its
+        // own 3D buffer, so the reticle and labels stay sharp under load.
+        const scale = Math.min(devicePixelRatio || 1, max/w, max/h, Math.sqrt((3840*2160)/(w*h)));
         const width = Math.round(w*scale), height = Math.round(h*scale);
         if (canvas.width !== width) canvas.width=width;
         if (canvas.height !== height) canvas.height=height;
     }
     new ResizeObserver(adjust).observe(canvas);
+    window.addEventListener("resize", adjust);
     adjust();
 }
 
@@ -382,7 +385,9 @@ async function boot() {
         e.preventDefault();
         failure(new PreviewError('contextLost'));
     });
-    const gl = canvas.getContext('webgl2',{alpha:false,antialias:false,depth:true,powerPreference:'high-performance'});
+    // The world and first-person passes own their depth buffers. Only the
+    // final full-screen composite and the UI draw to the canvas.
+    const gl = canvas.getContext('webgl2',{alpha:false,antialias:false,depth:false,powerPreference:'high-performance'});
     if (!gl) throw new PreviewError('acceleration');
     resize(gl);
     if (typeof wasm_bindgen !== 'function') throw new PreviewError('files','openFile','dados/motor.js');

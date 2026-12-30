@@ -19,7 +19,8 @@ mod windows;
 use windows::{connect_ready, lan_ip, start_connect};
 
 const PORT: u16 = 39721;
-const PREFIX: &[u8] = concat!("SPROUTLESS-LAN/", env!("CARGO_PKG_VERSION"), "/party-2/").as_bytes();
+// Earlier peers silently discard player-specific outfits from the room and snapshots.
+const PREFIX: &[u8] = concat!("SPROUTLESS-LAN/", env!("CARGO_PKG_VERSION"), "/party-5/").as_bytes();
 const ACCEPTED: &[u8] = b"OK";
 const WRONG_PIN: &[u8] = b"PIN";
 const WRONG_VERSION: &[u8] = b"VERSAO";
@@ -707,7 +708,7 @@ mod tests {
         let mut room = room();
         let stream = TcpStream::connect(room.address()).unwrap();
         let mut old_client = Peer::new(stream, HOST_LIMIT, CLIENT_LIMIT).unwrap();
-        let former = concat!("SPROUTLESS-LAN/", env!("CARGO_PKG_VERSION"), "/");
+        let former = concat!("SPROUTLESS-LAN/", env!("CARGO_PKG_VERSION"), "/party-4/");
         old_client
             .send(format!("{former}{}", room.code()).as_bytes())
             .unwrap();

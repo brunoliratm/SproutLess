@@ -1004,6 +1004,9 @@ impl DrawList {
                             let kind = match e.style.as_str() {
                                 "ice" | "geada" | "lirio" => "ice",
                                 "orquidea" => "spark",
+                                "lavender_aid" => "lavanda",
+                                "mint_aid" => "hortela",
+                                "honey_aid" => "honey",
                                 "sniper" => "beacon",
                                 _ => &e.style,
                             };

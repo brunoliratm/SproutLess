@@ -149,16 +149,17 @@ impl Game {
         if !z.valid() {
             return;
         }
-        let mut velocity = flat(z.velocity).clamp_length_max(z.d.speed * 1.45);
+        let speed = z.d.speed * z.travel_pace();
+        let mut velocity = flat(z.velocity).clamp_length_max(speed * 1.45);
         if velocity.length_squared() < 0.01 {
             if let Some(goal) = z.via.or(z.plan) {
                 let direction = flat(goal - z.pos);
                 if direction.length() > 1.2 {
-                    velocity = direction.normalize() * z.d.speed * 0.7;
+                    velocity = direction.normalize() * speed * 0.7;
                 }
             }
         }
-        self.travel(who, velocity, z.d.speed, z.running > 0.5, dt);
+        self.travel(who, velocity, speed, z.running > 0.5, dt);
         let z = self.bot(who);
         let visible = |&t: &Target| {
             self.target_friendly(t) != z.ally && self.sees(z, t, z.d.range * 1.15 + 0.6)

@@ -100,6 +100,7 @@ impl Sculpture {
             node,
             surge_root: Some(root - pivot),
             surge_accent: false,
+            swing: None,
         });
     }
 
@@ -137,14 +138,19 @@ impl Sculpture {
             }
             match style.pattern {
                 BladePattern::Rind => {
-                    let stripes = (t * TAU * 2.4 + a * 1.7).sin() * 0.5 + 0.5;
+                    let stripes = (t * TAU * 2. + a.sin() * 2.).sin() * 0.5 + 0.5;
                     c = color(0x306b4d).lerp(color(0x9bc564), stripes.powi(3));
                     let face = a.sin().max(0.);
                     c = c.lerp(color(0xe8dfad), smoothstep(0.10, 0.40, face));
-                    c = c.lerp(inner, smoothstep(0.40, 0.80, face));
+                    c = c.lerp(inner, smoothstep(0.40, 0.76, face));
                 }
                 BladePattern::Ribs => {
                     c *= 0.69 + 0.31 * (a.cos() * PI * 2. + t * 1.0).cos().abs();
+                }
+                BladePattern::Water => {
+                    let ripple = (t * PI * 3.).cos().max(0.).powi(2);
+                    c = c.lerp(color(0x50bbcb), 0.64 * ripple);
+                    c = c.lerp(color(0xe8ffff), a.cos().powi(6) * 0.85);
                 }
                 BladePattern::Plain => {}
             }
@@ -196,8 +202,7 @@ impl Sculpture {
         });
     }
 
-    /// A fruit or opened kernel, with intentional lobes and brown skin in
-    /// the troughs. It grows from a common branch or fruit, never as a particle.
+    /// A fruit or popped kernel. The folds narrow towards the two poles.
     fn fruit(
         &mut self,
         center: Vec3,
@@ -218,14 +223,13 @@ impl Sculpture {
             let phi = PI * t;
             let d = Vec3::new(phi.sin() * a.cos(), -phi.cos(), phi.sin() * a.sin());
             let seam = (a * lobes + phase).cos();
-            let bump = 1.
-                + if lobes > 0. {
-                    0.16 * seam + 0.04 * (phi * 7. + phase).sin() * (a * 3.).cos()
-                } else {
-                    0.
-                };
-            let p = center + d * size * bump;
-            let c = dark.lerp(light, (0.2 + t * 0.58 + seam * 0.14).clamp(0., 1.));
+            let fold = if lobes > 0. {
+                (1. - seam) * 0.5 * phi.sin()
+            } else {
+                0.
+            };
+            let p = center + d * size * (1. - fold * 0.32);
+            let c = dark.lerp(light, 0.34 + t * 0.58 - fold * 0.30);
             (p, c, c * glow * t)
         });
     }
@@ -292,6 +296,7 @@ enum BladePattern {
     Plain,
     Rind,
     Ribs,
+    Water,
 }
 
 #[derive(Clone, Copy)]
@@ -418,7 +423,18 @@ fn crown_closed(model: &mut Model) {
                 [x * 0.48, 1.99, z * 0.39],
                 [x * 0.39, height, z * 0.31],
                 [x, 0., z],
-                Blade::new(0.145, 0x8d9b3d, 0xfbd060).thick(0.32).lit(0.04),
+                Blade::new(0.145, 0x77832e, 0xfbd060)
+                    .thick(0.32)
+                    .inner(0xffe482)
+                    .lit(0.04),
+            );
+            mesh.gem(
+                Vec3::new(x * 0.415, height - 0.12, z * 0.33),
+                Vec3::new(x * 0.36, height + 0.065, z * 0.29),
+                0.049,
+                (0xbc7422, 0xffed7d),
+                5,
+                0.08,
             );
         }
         for i in 0..5 {
@@ -427,7 +443,7 @@ fn crown_closed(model: &mut Model) {
             mesh.blade(
                 [x * 0.14, 1.64, z * 0.13],
                 [x * 0.49, 1.78, z * 0.44],
-                [x * 0.62, 2.00, z * 0.52],
+                [x * 0.70, 2.09, z * 0.58],
                 [x, 0.4, z],
                 Blade::new(0.13, 0x617f38, 0xe9c553).thick(0.24),
             );
@@ -437,29 +453,42 @@ fn crown_closed(model: &mut Model) {
 
 fn live_embers(model: &mut Model) {
     body(model, [0.61, 0.82, 0.27], |mesh| {
-        // The hooked tip becomes a bright, branching flame-shaped calyx.
+        // The curled pepper continues into a twisting tongue of flame.
+        // Keep the hot core on both faces so the curl reads from behind.
+        mesh.profile(15, 10, |t, a| {
+            let center = Vec3::new(
+                0.61 + 0.44 * (t * PI * 0.55).sin() + 0.095 * (t * TAU).sin(),
+                0.82 + t * (0.35 + 0.45 * t),
+                0.28 + 0.065 * (t * TAU).sin(),
+            );
+            let width = 0.18 * (PI * t).sin().max(0.).powf(0.72) * (1.43 - t);
+            let p = center + width * Vec3::new(a.cos(), -0.36 * a.cos(), 0.57 * a.sin());
+            let rind = color(0xb12620).lerp(color(0xff8732), t);
+            let c = rind.lerp(color(0xffda59), a.sin().powi(4) * (1. - t * 0.6));
+            (p, c, c * 0.23)
+        });
         for (end, bend, width) in [
-            ([0.99, 1.53, 0.31], [0.99, 0.86, 0.30], 0.17),
-            ([0.87, 1.23, 0.60], [0.87, 0.86, 0.60], 0.145),
-            ([0.89, 1.18, -0.02], [0.99, 0.82, -0.09], 0.13),
+            ([1.26, 1.32, 0.24], [1.03, 0.76, 0.16], 0.115),
+            ([0.84, 1.27, 0.63], [0.91, 0.86, 0.60], 0.125),
+            ([0.93, 1.32, -0.10], [1.04, 0.82, -0.09], 0.12),
         ] {
             mesh.blade(
                 [0.58, 0.79, 0.32],
                 bend,
                 end,
                 [0., 0., 1.],
-                Blade::new(width, 0xa92e20, 0xf89a39)
+                Blade::new(width, 0xb1251c, 0xff8a24)
                     .thick(0.31)
-                    .inner(0xef7028)
-                    .lit(0.12),
+                    .inner(0xffba38)
+                    .lit(0.16),
             );
         }
         mesh.blade(
             [0.61, 0.84, 0.37],
             [0.80, 0.94, 0.46],
-            [0.72, 1.39, 0.48],
+            [0.76, 1.43, 0.48],
             [0., 0., 1.],
-            Blade::new(0.10, 0xd86427, 0xffc45c).lit(0.10),
+            Blade::new(0.10, 0xf58018, 0xffec90).lit(0.21),
         );
     });
     body(model, [0.18, 1.64, 0.00], |mesh| {
@@ -482,9 +511,9 @@ fn forest_eye(model: &mut Model) {
     // Bamboo develops rigid, segmented young shoots on the three tallest
     // culms. Their leaf pairs form a pointed watchful canopy above the face.
     for (x, y, z, lean) in [
-        (-0.55, 1.57, -0.17, -0.17),
-        (0.02, 1.88, 0.06, 0.04),
-        (0.48, 2.01, -0.22, 0.12),
+        (-0.55, 1.57, -0.17, -0.32),
+        (0.02, 1.88, 0.06, 0.),
+        (0.48, 2.01, -0.22, 0.27),
     ] {
         body(model, [x, y, z], |mesh| {
             let end = Vec3::new(x + lean, (y + 0.55).min(2.42), z - 0.03);
@@ -511,12 +540,44 @@ fn forest_eye(model: &mut Model) {
                     0.,
                 );
             }
+            // Two arched leaves frame an amber seed above the central culm.
+            // Position it ahead of the animated tuft, clear of the eyes.
+            if lean == 0. {
+                let bud = Vec3::new(x, 2.28, 0.22);
+                mesh.tube(
+                    &[stem[1], stem[2], bud],
+                    &[0.055, 0.048, 0.035],
+                    Vec3::X,
+                    (0x467834, 0xd4ce57),
+                    0.03,
+                );
+                mesh.fruit(
+                    bud,
+                    Vec3::new(0.117, 0.127, 0.094),
+                    (0xbe7724, 0xffed76),
+                    0.,
+                    0.,
+                    0.15,
+                );
+                for s in [-1., 1.] {
+                    for h in [-1., 1.] {
+                        mesh.blade(
+                            (bud + Vec3::Y * h * 0.086).to_array(),
+                            [x + s * 0.18, 2.28 + h * 0.18, 0.25],
+                            [x + s * 0.41, 2.33, 0.19],
+                            [0., 0., 1.],
+                            Blade::new(0.063, 0x215638, 0xb9de5a).inner(0x7bb634),
+                        );
+                    }
+                }
+                return;
+            }
             for s in [-1., 1.] {
                 let p = stem[2];
                 mesh.blade(
                     p.to_array(),
-                    [p.x + s * 0.22, p.y + 0.10, p.z - 0.04],
-                    [p.x + s * 0.40, p.y + 0.20, p.z - 0.12],
+                    [p.x + s * 0.22, p.y + 0.23, p.z - 0.04],
+                    [p.x + s * 0.40, p.y + 0.13, p.z - 0.12],
                     [0., 0., 1.],
                     Blade::new(0.073, 0x245d3a, 0x93cb65)
                         .pointed()
@@ -581,23 +642,20 @@ fn frozen_dew(model: &mut Model) {
             let a = i as f32 * TAU / 6. + 0.28;
             let (x, y) = a.sin_cos();
             let root = Vec3::new(x * 0.12, 1.43 + y * 0.12, -0.105);
-            mesh.gem(
-                root,
-                Vec3::new(x * 0.74, 1.43 + y * 0.74, -0.34),
-                0.105,
-                (0x6fa6c4, 0xdbfaff),
-                6,
-                0.15,
-            );
-            let root = Vec3::new(x * 0.14, 1.43 + y * 0.14, -0.11);
-            mesh.gem(
-                root,
-                Vec3::new(x * 0.57 - y * 0.14, 1.43 + y * 0.57 + x * 0.14, -0.34),
-                0.072,
-                (0x5e9cb8, 0xbef8ff),
-                6,
-                0.11,
-            );
+            let tip = Vec3::new(x * 0.84, 1.43 + y * 0.84, -0.34);
+            mesh.gem(root, tip, 0.092, (0x6fa6c4, 0xdbfaff), 6, 0.15);
+            // Fork each ice needle into a snowflake beyond the petal rim.
+            for s in [-1., 1.] {
+                let branch = root.lerp(tip, 0.77) + Vec3::new(-y, x, 0.) * (s * 0.155);
+                mesh.gem(
+                    root.lerp(tip, 0.54),
+                    branch,
+                    0.048,
+                    (0x488ebe, 0xcbfbff),
+                    5,
+                    0.13,
+                );
+            }
         }
     });
     body(model, [-0.10, 0.65, -0.02], |mesh| {
@@ -646,57 +704,89 @@ fn violet_crackle(model: &mut Model) {
                     .inner(0x8454bf)
                     .lit(0.065),
             );
-            if a.abs() < 1.1 {
-                let path = [
-                    Vec3::from_array(start) + Vec3::Z * 0.02,
-                    Vec3::new(x * radius * 0.34, 1.45 + y * radius * 0.34, -0.17),
-                    Vec3::new(x * radius * 0.56, 1.45 + y * radius * 0.56, -0.18),
-                    Vec3::from_array(end),
-                ];
-                mesh.tube(
-                    &path,
-                    &[0.018, 0.016, 0.011, 0.003],
-                    Vec3::Z,
-                    (0x6b80b6, 0xc8f1f4),
-                    0.17,
-                );
-            }
+            // A kinked turquoise vein follows the convex back of the sepal
+            // to a bright fork projecting beyond the pink inner corolla.
+            let vein = |t: f32, lateral: f32| {
+                let base = Vec3::from_array(start);
+                let control = Vec3::from_array(bend);
+                let mid = base
+                    .lerp(control, t)
+                    .lerp(control.lerp(Vec3::from_array(end), t), t);
+                let lift = width * 0.20 * (PI * t).sin().sqrt();
+                mid + Vec3::new(y * lateral, -x * lateral, -lift)
+            };
+            let path = [
+                vein(0.13, 0.),
+                vein(0.4, -0.064),
+                vein(0.5, 0.071),
+                vein(0.8, -0.025),
+                Vec3::from_array(end),
+            ];
+            mesh.tube(
+                &path,
+                &[0.032, 0.030, 0.025, 0.018, 0.004],
+                Vec3::Z,
+                (0x5b91d0, 0xbcffff),
+                0.28,
+            );
+            mesh.gem(
+                path[2],
+                path[3] + Vec3::new(y * 0.205, -x * 0.205, 0.10),
+                0.043,
+                (0x648aec, 0xbefbff),
+                4,
+                0.28,
+            );
         }
     });
 }
 
 fn double_roast(model: &mut Model) {
-    // A pair of ripening cacao pods grow high behind the shoulders of the
-    // original pod. The Q carapace hinges live lower and remain unobstructed.
+    // Branch backwards below the crown, then rise behind the fluttering
+    // leaves. This keeps the whole growth path clear, even at partial scale.
+    let root = Vec3::new(0.13, 1.56, -0.17);
     for s in [-1., 1.] {
-        body(model, [0.10, 1.69, -0.13], |mesh| {
-            let center = Vec3::new(0.10 + s * 0.47, 1.68, -0.33);
+        body(model, root.to_array(), |mesh| {
+            let center = Vec3::new(0.10 + s * 0.49, 1.63, -0.61);
+            let joint = center + Vec3::Y * 0.375;
             let path = [
-                Vec3::new(0.10, 1.69, -0.13),
-                Vec3::new(0.10 + s * 0.27, 1.91, -0.25),
-                center + Vec3::Y * 0.20,
+                root,
+                root + Vec3::new(s * 0.09, 0.022, -0.17),
+                root + Vec3::new(s * 0.15, 0.09, -0.30),
+                root + Vec3::new(s * 0.22, 0.26, -0.40),
+                joint - Vec3::new(s * 0.20, 0.062, -0.02),
+                joint - Vec3::new(s * 0.14, 0.025, 0.),
+                joint - Vec3::new(s * 0.065, 0., 0.),
+                joint,
+                center + Vec3::Y * 0.29,
             ];
             mesh.tube(
                 &path,
-                &[0.059, 0.040, 0.026],
+                &[
+                    0.052, 0.049, 0.044, 0.038, 0.034, 0.030, 0.028, 0.025, 0.020,
+                ],
                 Vec3::Z,
                 (0x65723d, 0xb39a56),
                 0.,
             );
-            mesh.fruit(
-                center,
-                Vec3::new(0.20, 0.32, 0.18),
-                (0x8c412a, 0xe7a562),
-                8.,
-                s * 0.8,
-                0.025,
-            );
+            // Longitudinal ribs change the girth only. All meridians meet
+            // at the same smooth pole below the short stalk.
+            let dark = color(0x8c412a);
+            let light = color(0xe7a562);
+            mesh.profile(12, 32, |t, a| {
+                let (radius, y) = (PI * t).sin_cos();
+                let rib = (a * 8. + s * 0.8).cos() * radius;
+                let r = radius * (1. + 0.085 * rib);
+                let p = center + Vec3::new(0.19 * r * a.cos(), -0.32 * y, 0.17 * r * a.sin());
+                let c = dark.lerp(light, 0.22 + t * 0.56 + rib * 0.16);
+                (p, c, c * 0.025 * t)
+            });
             mesh.blade(
-                (center + Vec3::Y * 0.18).to_array(),
-                [center.x + s * 0.12, center.y + 0.30, center.z - 0.10],
-                [center.x + s * 0.34, center.y + 0.40, center.z - 0.19],
+                joint.to_array(),
+                [joint.x + s * 0.10, joint.y + 0.14, joint.z - 0.055],
+                [joint.x + s * 0.33, joint.y + 0.14, joint.z - 0.13],
                 [0., 0., 1.],
-                Blade::new(0.105, 0x8f6c3e, 0xd0af5e).rounded(),
+                Blade::new(0.085, 0x8f6c3e, 0xd0af5e).rounded(),
             );
         });
     }
@@ -839,11 +929,22 @@ fn ruby_claws(model: &mut Model) {
                     [s * x, 0.55, z],
                     [s * (x - 0.10), h, z + 0.11],
                     [0., 0., 1.],
-                    Blade::new(width, 0x7d2041, 0xe45391)
+                    Blade::new(width, 0x721336, 0xfc4277)
                         .thick(0.38)
-                        .inner(0xbf356a)
+                        .inner(0xea2858)
                         .pointed()
                         .lit(0.095),
+                );
+                // Follow the hook's tangent with a cut, pale ruby edge.
+                let tip = Vec3::new(s * (x - 0.10), h, z + 0.11);
+                let tangent = (tip - Vec3::new(s * x, 0.55, z)).normalize();
+                mesh.gem(
+                    tip - tangent * 0.14,
+                    tip + tangent * 0.08 - Vec3::X * s * 0.044,
+                    width * 0.43,
+                    (0xb01648, 0xffb49d),
+                    5,
+                    0.14,
                 );
             }
             mesh.blade(
@@ -859,20 +960,28 @@ fn ruby_claws(model: &mut Model) {
 
 fn strong_tears(model: &mut Model) {
     // Pale purple onion skins peel away from the bulb in overlapping curved
-    // valves. The outer shape resembles opened onion layers, with no drops.
+    // valves. Sap beads cling to each peeled tip.
     for (i, a) in [1.20_f32, 2.10, 3.14, 4.18, 5.08].into_iter().enumerate() {
         let (x, z) = a.sin_cos();
         body(model, [x * 0.29, 0.51, z * 0.23], |mesh| {
+            let tip = Vec3::new(x * (0.76 + 0.06 * (i % 2) as f32), 1.44, z * 0.68);
             mesh.blade(
                 [x * 0.25, 0.40, z * 0.22],
                 [x * 0.72, 0.72, z * 0.63],
-                [x * (0.76 + 0.06 * (i % 2) as f32), 1.44, z * 0.68],
+                tip.to_array(),
                 [x, 0., z],
-                Blade::new(0.20, 0x996bac, 0xe5c8ed)
+                Blade::new(0.20, 0x864599, 0xd887cd)
                     .thick(0.19)
                     .rounded()
                     .inner(0xf0e6f4),
             );
+            let drop = tip + Vec3::new(x * 0.037, -0.115, z * 0.037);
+            mesh.profile(8, 8, |t, a| {
+                let radius = 0.104 * (PI * t).sin().max(0.).sqrt() * (1.25 - t);
+                let p = drop + Vec3::new(radius * a.cos(), 0.152 * t, radius * a.sin());
+                let c = color(0x6989c9).lerp(color(0xc7ffff), 0.15 + t * 0.85);
+                (p, c, c * 0.13)
+            });
             let vein = [
                 Vec3::new(x * 0.30, 0.45, z * 0.25),
                 Vec3::new(x * 0.58, 0.82, z * 0.51),
@@ -898,15 +1007,15 @@ fn full_harvest(model: &mut Model) {
             let a = i as f32 * TAU / 7.;
             let (x, z) = a.sin_cos();
             let c = Vec3::new(
-                0.06 + x * 0.20,
-                1.97 + 0.05 * (i as f32 * 2.1).sin(),
-                z * 0.16,
+                0.06 + x * 0.24,
+                1.97 + 0.075 * (i as f32 * 2.1).sin(),
+                z * 0.20,
             );
             mesh.fruit(
                 c,
-                Vec3::new(0.145, 0.16, 0.139),
-                (0xd6a657, 0xfff0c3),
-                5.,
+                Vec3::new(0.17, 0.17, 0.16),
+                (0xd18929, 0xfff8df),
+                3.,
                 i as f32 * 1.3,
                 0.012,
             );
@@ -919,9 +1028,9 @@ fn full_harvest(model: &mut Model) {
                     2.15 + a.cos() * 0.07,
                     a.cos() * 0.085,
                 ),
-                Vec3::new(0.155, 0.17, 0.145),
-                (0xe3b86e, 0xfff5d7),
-                6.,
+                Vec3::new(0.17, 0.17, 0.16),
+                (0xe2ac51, 0xfff9e1),
+                4.,
                 i as f32 * 1.8,
                 0.008,
             );
@@ -987,15 +1096,15 @@ fn braided_husk(model: &mut Model) {
             let y = 1.01 + level as f32 * 0.22;
             for strand in 0..3 {
                 let phase = strand as f32 * TAU / 3.;
-                let path = (0..=17)
+                let path = (0..=26)
                     .map(|j| {
-                        let t = j as f32 / 17.;
+                        let t = j as f32 / 26.;
                         let a = 1.12 + t * (TAU - 2.24);
-                        let w = t * TAU * 3.8 + phase;
-                        let r = 0.445 + 0.035 * w.cos() - 0.035 * (level as f32 - 1.).abs();
+                        let w = t * TAU * 3. + phase;
+                        let r = 0.457 + 0.046 * w.cos() - 0.035 * (level as f32 - 1.).abs();
                         Vec3::new(
                             -0.12 + r * a.sin(),
-                            y + 0.048 * w.sin(),
+                            y + 0.055 * w.sin(),
                             0.246 + r * 0.87 * a.cos(),
                         )
                     })
@@ -1005,7 +1114,7 @@ fn braided_husk(model: &mut Model) {
                     &path,
                     &width,
                     Vec3::Y,
-                    (0x875538, [0xc69a5e, 0xe1b171, 0xad7d48][strand]),
+                    (0x754329, [0xd6964b, 0xf2ca73, 0x9d6232][strand]),
                     0.,
                 );
             }
@@ -1050,26 +1159,33 @@ fn calm_blossoms(model: &mut Model) {
                 (0x5f8c7f, 0xb8cbba),
                 0.,
             );
-            for j in 0..3 {
-                let y = 1.21 + j as f32 * 0.24;
-                let x = s * (0.68 + j as f32 * 0.083);
-                let center = Vec3::new(x, y, -0.13);
-                for i in 0..4 {
-                    let a = i as f32 * TAU / 4. + 0.3;
+            for (j, center) in [
+                path[1].lerp(path[2], 0.76),
+                path[2].lerp(path[3], 0.38),
+                path[3],
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                for i in 0..5 {
+                    let a = i as f32 * TAU / 5. + j as f32 * 0.58;
                     let (dx, dy) = a.sin_cos();
-                    let tip = Vec3::new(x + dx * 0.18, y + dy * 0.16, -0.03);
+                    let tip = center + Vec3::new(dx * 0.185, dy * 0.17, 0.10);
                     mesh.blade(
                         center.to_array(),
                         (center.lerp(tip, 0.55) - Vec3::Z * 0.035).to_array(),
                         tip.to_array(),
                         [0., 0., 1.],
-                        Blade::new(0.073, 0x7653ad, 0xc7a9e9).rounded().lit(0.02),
+                        Blade::new(0.074, 0x5c308d, 0xd69edc)
+                            .rounded()
+                            .inner(0xe7d4ff)
+                            .lit(0.035),
                     );
                 }
                 mesh.fruit(
                     center + Vec3::Z * 0.04,
-                    Vec3::splat(0.046),
-                    (0xaf8bb4, 0xf7e2cf),
+                    Vec3::splat(0.065),
+                    (0xd19755, 0xffedac),
                     0.,
                     0.,
                     0.015,
@@ -1095,11 +1211,14 @@ fn water_mirror(model: &mut Model) {
                 [x * 0.91, 0.26, z * 0.79],
                 [x * 1.025, 0.81, z * 0.94],
                 [x, 0., z],
-                Blade::new(0.265, 0x3d8d79, 0xafdfc8)
-                    .rounded()
-                    .thick(0.20)
-                    .inner(0xd5f9f2)
-                    .lit(0.065),
+                Blade {
+                    pattern: BladePattern::Water,
+                    ..Blade::new(0.265, 0x2b8278, 0x89e0dd)
+                        .rounded()
+                        .thick(0.20)
+                        .inner(0xd5f9f2)
+                        .lit(0.065)
+                },
             );
             let path = [
                 Vec3::from_array(root),
@@ -1124,18 +1243,18 @@ fn loose_peel(model: &mut Model) {
         group(model, "flutter", ordinal, [-0.07, 1.74, 0.135], |mesh| {
             mesh.blade(
                 [s * 0.40, 1.42, 0.09],
-                [s * 1.12, 1.36, 0.11],
-                [s * 0.94, 0.75, 0.20],
+                [s * 1.24, 1.48, 0.11],
+                [s * 0.96, 0.68, 0.20],
                 [0., 0., 1.],
-                Blade::new(0.18, 0xe1ab29, 0xf4d674)
+                Blade::new(0.18, 0xc88a21, 0xf8c843)
                     .rounded()
                     .thick(0.13)
                     .inner(0xffeec0),
             );
             mesh.blade(
                 [s * 0.35, 1.48, 0.07],
-                [s * 0.79, 1.29, -0.30],
-                [s * 0.75, 0.79, -0.47],
+                [s * 0.93, 1.40, -0.36],
+                [s * 0.70, 0.85, -0.62],
                 [0., 0., 1.],
                 Blade::new(0.16, 0xd5a036, 0xf5d579)
                     .rounded()
@@ -1173,17 +1292,17 @@ fn wild_hunger(model: &mut Model) {
                             point([s * 0.36, outside * 0.085, z])
                         };
                         let bend = point([s * 0.84, outside * 0.15, z + 0.025]);
-                        let tip = point([s * 0.82, outside * y, z + 0.30]);
+                        let tip = point([s * 0.80, outside * y, z + 0.35]);
                         let normal = (baked * Vec3::Y * outside).to_array();
                         mesh.blade(
                             root,
                             bend,
                             tip,
                             normal,
-                            Blade::new(width, 0x286d49, 0xe8c16d)
+                            Blade::new(width, 0x236848, 0xff9c49)
                                 .pointed()
                                 .thick(0.38)
-                                .inner(0x87b956)
+                                .inner(0xf1cf61)
                                 .lit(0.04),
                         );
                     }

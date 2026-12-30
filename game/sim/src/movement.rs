@@ -2,6 +2,11 @@
 //! Steering avoids other bodies as both groups move through the same door.
 use crate::{space::*, tactics::*, *};
 
+/// Normal locomotion only. Dashes, burrowing, pulls and scripted charges
+/// keep their own speeds so their range and previews still match.
+// Doca's 7.05 m/s base is the reference for the entire roster.
+pub(crate) const WALK_PACE: f32 = 4.5 / 7.05;
+
 #[derive(Clone, Copy, Default, Debug, Serialize, Deserialize)]
 pub(crate) struct Motion {
     #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
@@ -92,6 +97,26 @@ impl Jump {
     pub(crate) fn heading(&self) -> Vec3 {
         flat(self.to - self.from)
     }
+    // Sweep the relative movement over the time both bots are airborne.
+    // Crossing the same lane at different times is safe.
+    fn crosses(&self, z: &Enemy, other: &Jump, b: &Enemy) -> bool {
+        let until = self.duration.min(other.duration - other.elapsed);
+        let relative =
+            |t: f32| self.at(t / self.duration) - other.at((other.elapsed + t) / other.duration);
+        let mut from = relative(0.);
+        let bottom = Vec3::Y * (0.02 - z.d.height);
+        let height = z.d.height + b.d.height - 0.04;
+        for i in 1..=16 {
+            let to = relative(until * i as f32 / 16.);
+            if body_distance(from, to - from, bottom, z.d.radius + b.d.radius, height, 1.)
+                .is_finite()
+            {
+                return true;
+            }
+            from = to;
+        }
+        false
+    }
     // Test a swept body including the ceiling along each segment, not
     // just the two footprints. Both ends must rest on walkable floor.
     pub(crate) fn fits(&self, map: &Map, z: &Enemy) -> bool {
@@ -124,7 +149,26 @@ impl Jump {
         true
     }
 }
+/// Distance between successive footfalls. At fighting speed a sidestep
+/// becomes a bound. Let its length grow instead of playing a short shuffle
+/// up to eleven times a second. The renderer also uses this for LAN poses.
+pub fn ground_step_length(height: f32, running: f32, direction: Vec3, speed: f32) -> f32 {
+    let height = (height / 1.85).clamp(0.65, 2.2);
+    let directional = 1. - 0.28 * (-direction.z).max(0.) - 0.20 * direction.x.abs();
+    let walk = (0.64 + 0.83 * running) * height * directional * (speed / 1.4).clamp(0.3, 1.);
+    let cadence = (2.6 + 0.17 * speed).min(4.1);
+    walk.max(speed / cadence)
+}
+
 impl Enemy {
+    pub(crate) fn travel_pace(&self) -> f32 {
+        if self.buried() || self.rush > 0. {
+            1.
+        } else {
+            WALK_PACE
+        }
+    }
+
     /// Actual solid support, independent of world altitude. The flag stays
     /// false for scripted jumps and for bodies falling from a terrace.
     pub fn grounded(&self) -> bool {
@@ -152,9 +196,7 @@ impl Enemy {
     /// audible contacts and the distance-driven character pose. Direction
     /// is in body space, with +Z forwards and +X to the right.
     pub fn step_length(&self, running: f32, direction: Vec3, speed: f32) -> f32 {
-        let height = (self.d.height / 1.85).clamp(0.65, 2.2);
-        let directional = 1. - 0.28 * (-direction.z).max(0.) - 0.20 * direction.x.abs();
-        (0.64 + 0.83 * running) * height * directional * (speed / 1.4).clamp(0.3, 1.)
+        ground_step_length(self.d.height, running, direction, speed)
     }
     /// The same absolute contact phase, distance and running blend used by
     /// the simulation's footsteps. Available as soon as a physics tick runs.
@@ -238,6 +280,7 @@ impl Enemy {
         gait.running += (run - gait.running) * weight;
         let step = self.step_length(gait.running, direction, speed);
         gait.step_length += (step - gait.step_length) * weight;
+        gait.step_length = gait.step_length.max(speed / 4.1);
         let mut contact = false;
         if !after.airborne && !before.airborne {
             let yaw = after.angle - before.angle;
@@ -399,7 +442,7 @@ impl Enemy {
 
 // Forward running is faster than walking sideways or backwards. The ellipse
 // also limits a diagonal step, which otherwise combines two fast components.
-fn ground_velocity(velocity: Vec3, angle: f32, speed: f32) -> Vec3 {
+fn ground_velocity(velocity: Vec3, angle: f32, speed: f32, pace: f32) -> Vec3 {
     if speed <= 0. {
         return Vec3::ZERO;
     }
@@ -408,11 +451,11 @@ fn ground_velocity(velocity: Vec3, angle: f32, speed: f32) -> Vec3 {
     let along = velocity.dot(forward);
     let across = velocity.dot(right);
     let forward_limit = if along < 0. {
-        (speed * 0.55).min(2.35)
+        (speed * 0.55).min(2.35 * pace)
     } else {
         speed
     };
-    let side_limit = (speed * 0.72).min(3.);
+    let side_limit = (speed * 0.72).min(3. * pace);
     let effort = (along / forward_limit).hypot(across / side_limit);
     velocity / effort.max(1.)
 }
@@ -707,12 +750,15 @@ impl Game {
         None
     }
     fn occupied_landing(&self, z: &Enemy, to: Vec3) -> bool {
+        self.jump_blocked(z, to, |_, _| false)
+    }
+    fn jump_blocked(&self, z: &Enemy, to: Vec3, crosses: impl Fn(&Enemy, Target) -> bool) -> bool {
         // Teammates reserve space. A rival can change the chosen landing
         // only if the jumper could actually see them before taking off.
         let blocks = |b: &Enemy, target| {
             b.id != z.id
                 && b.valid()
-                && dist(b.pos, to) < b.d.radius + z.d.radius + 0.12
+                && (dist(b.pos, to) < b.d.radius + z.d.radius + 0.12 || crosses(b, target))
                 && (b.ally == z.ally || self.sees(z, target, COMBAT_VISION_RANGE))
         };
         self.enemies
@@ -725,14 +771,15 @@ impl Game {
                 .enumerate()
                 .any(|(i, b)| blocks(b, Target::Ally(i)))
     }
-    fn jump_path(&self, z: &Enemy, dir: Vec3, speed: f32) -> Option<Jump> {
+    fn jump_path(&self, who: Target, dir: Vec3, speed: f32, dt: f32) -> Option<Jump> {
+        let z = self.bot(who);
         if self.time < z.motion.jump_after
             || z.d.boss
             || z.d.fly
             || z.wind > 0. && z.heading_error(dir).abs() > 0.8
             || !z.grounded()
             || z.slow > 0.
-            || speed < 2.4
+            || speed < 2.4 * z.travel_pace()
             || z.d.radius > 0.62
             || (z.kind == "bomba" && z.hero.is_none())
             || z.burrow > 0.
@@ -787,7 +834,7 @@ impl Game {
         let to = self
             .world
             .ground_position(flat(z.pos) + intent * distance, z.d.radius);
-        if self.hazard_at(to, z.d.radius, z.ally) || self.occupied_landing(z, to) {
+        if self.hazard_at(to, z.d.radius, z.ally) {
             return None;
         }
         let launch = (speed + 1.3)
@@ -806,7 +853,23 @@ impl Game {
                 0.78
             },
         };
-        jump.fits(&self.world, z).then_some(jump)
+        let blocked = self.jump_blocked(z, to, |b, target| {
+            let Some(mut other) = b.motion.jump else {
+                return false;
+            };
+            // Both update loops visit the squads in index order, allies
+            // first. Compare arcs from the start of the same physics tick.
+            let moved = match (target, who) {
+                (Target::Ally(i), Target::Ally(j)) | (Target::Enemy(i), Target::Enemy(j)) => i < j,
+                (Target::Ally(_), Target::Enemy(_)) => true,
+                _ => false,
+            };
+            if moved {
+                other.elapsed = (other.elapsed - dt).max(0.);
+            }
+            jump.crosses(z, &other, b)
+        });
+        (!blocked && jump.fits(&self.world, z)).then_some(jump)
     }
     /// Settle every grounded character after crowd displacement and before
     /// taking the gait sample. Frozen/idle bots must also obey gravity.
@@ -993,7 +1056,7 @@ impl Game {
         let mut motion = z.motion;
         let mut landed = false;
         if motion.jump.is_none() {
-            motion.jump = self.jump_path(z, wish.normalize_or_zero(), wish.length());
+            motion.jump = self.jump_path(who, wish.normalize_or_zero(), wish.length(), dt);
             if motion.jump.is_some() {
                 motion.jump_after = self.time + 3.15 + z.phase * 0.25;
             }
@@ -1017,7 +1080,7 @@ impl Game {
             });
             let mut desired = self.avoid_moving(z, wish);
             if !z.d.fly {
-                desired = ground_velocity(desired, z.angle, speed);
+                desired = ground_velocity(desired, z.angle, speed, z.travel_pace());
             }
             let reaction = if z.evading(self.time) {
                 18.
@@ -1048,7 +1111,7 @@ impl Game {
                 current.lerp(desired, 1. - (-reaction * dt).exp())
             };
             if !z.d.fly {
-                velocity = ground_velocity(velocity, z.angle, speed);
+                velocity = ground_velocity(velocity, z.angle, speed, z.travel_pace());
             }
             // Reserve clearance for the next downstroke. A flier should
             // never dip into a crate it crossed at the top of its arc.
@@ -1082,7 +1145,7 @@ impl Game {
         let forward = Vec3::new(a.angle.sin(), 0., a.angle.cos());
         let advancing = flat(a.velocity).dot(forward);
         a.running = if running {
-            ((advancing - 2.8) / 2.2).clamp(0., 1.) * a.moving
+            ((advancing / a.travel_pace() - 2.8) / 2.2).clamp(0., 1.) * a.moving
         } else {
             0.
         };
@@ -1104,6 +1167,42 @@ impl Game {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn jump_crossing_checks_body_height_and_the_remaining_flight() {
+        let mut g = Game::new(Config::default(), 31);
+        let z = g.squad_member(
+            data().plants.iter().find(|h| h.id == "bambu").unwrap(),
+            true,
+            1,
+        );
+        let forward = Jump {
+            from: Vec3::NEG_Z * 2.,
+            to: Vec3::Z * 2.,
+            duration: 0.6,
+            elapsed: 0.,
+            height: 1.,
+        };
+        let across = Jump {
+            from: Vec3::NEG_X * 2.,
+            to: Vec3::X * 2.,
+            ..forward
+        };
+        assert!(forward.crosses(&z, &across, &z));
+        let late = Jump {
+            elapsed: 0.48,
+            ..across
+        };
+        assert!(!forward.crosses(&z, &late, &z));
+        let rise = Vec3::Y * (z.d.height + 0.2);
+        let upper = Jump {
+            from: across.from + rise,
+            to: across.to + rise,
+            ..across
+        };
+        assert!(!forward.crosses(&z, &upper, &z));
+        assert!(!upper.crosses(&z, &forward, &z));
+    }
 
     #[test]
     fn updraft_uses_actual_travel_and_rejects_blocked_clearance_or_an_airborne_bot() {
@@ -1291,14 +1390,113 @@ mod tests {
     }
 
     #[test]
+    fn ordinary_travel_scales_the_whole_roster_in_every_direction_but_not_dash() {
+        let mut game = Game::new(Config::default(), 11);
+        game.world.obstacles.clear();
+        let dt = 1. / 60.;
+        for hero in data().plants.iter().chain(&data().fighters) {
+            game.hero = hero;
+            for side in [-1_f32, 0., 1.] {
+                for forward in [-1_f32, 0., 1.] {
+                    if side == 0. && forward == 0. {
+                        continue;
+                    }
+                    for sprint in [false, true] {
+                        game.player = Player::new(hero);
+                        game.player.pos = Vec3::ZERO;
+                        game.player.sprint = if sprint { 1. } else { 0. };
+                        let input = Input {
+                            side,
+                            forward,
+                            sprint,
+                            ..Default::default()
+                        };
+                        for _ in 0..30 {
+                            game.move_player(dt, &input);
+                        }
+                        let speed = if hero.id == "marujo" {
+                            4.5
+                        } else {
+                            hero.speed * WALK_PACE
+                        };
+                        let expected = speed * 0.5 * if sprint { 1.48 } else { 1. };
+                        let walked = flat(game.player.pos).length();
+                        assert!(
+                            (walked - expected).abs() < 0.001,
+                            "{} {side}/{forward} sprint {sprint} {walked} vs {expected}",
+                            hero.id
+                        );
+                    }
+                    game.player = Player::new(hero);
+                    game.player.pos = Vec3::ZERO;
+                    game.move_player(
+                        dt,
+                        &Input {
+                            side,
+                            forward,
+                            dash: true,
+                            ..Default::default()
+                        },
+                    );
+                    assert!(
+                        (flat(game.player.velocity).length() - targeting::DASH_SPEED).abs() < 0.001
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn evasive_jump_keeps_its_takeoff_window_at_the_new_pace() {
+        let mut g = Game::new(Config::default(), 31);
+        g.world.obstacles.clear();
+        g.world.bases = None;
+        g.world.walkable.clear();
+        g.enemies.clear();
+        g.allies.clear();
+        g.player.pos = Vec3::X * 12.;
+        let i = g.add_enemy("sprinter", Vec3::ZERO);
+        let z = &mut g.enemies[i];
+        z.angle = 0.;
+        z.plan = Some(Vec3::Z * 5.);
+        z.tactic = Tactic::Retreat;
+        z.motion.evade_until = g.time + 1.;
+        let pace = z.travel_pace();
+        assert_eq!(pace, WALK_PACE);
+        let who = Target::Enemy(i);
+        assert!(g.jump_path(who, Vec3::Z, 2.3 * pace, 1. / 60.).is_none());
+        let speed = 2.7 * pace;
+        g.travel(who, Vec3::Z * speed, speed, true, 1. / 60.);
+        assert!(g.enemies[i].motion.jump.is_some());
+        g.enemies[i].rush = 0.5;
+        assert_eq!(g.enemies[i].travel_pace(), 1.);
+    }
+
+    #[test]
     fn ground_speed_depends_on_body_direction() {
         for angle in [0_f32, 1.2, -2.5] {
             let forward = Vec3::new(angle.sin(), 0., angle.cos());
             let side = Vec3::new(forward.z, 0., -forward.x);
-            assert!((ground_velocity(forward * 8., angle, 8.) - forward * 8.).length() < 0.001);
-            assert!(ground_velocity(-forward * 8., angle, 8.).length() <= 2.351);
-            assert!(ground_velocity(side * 8., angle, 8.).length() <= 3.001);
-            assert!(ground_velocity((side - forward) * 8., angle, 8.).length() <= 3.001);
+            for speed in [2., 8.] {
+                let velocity =
+                    |dir, pace| ground_velocity(dir * speed * pace, angle, speed * pace, pace);
+                for dir in [
+                    forward,
+                    side,
+                    -side,
+                    -forward,
+                    side - forward,
+                    side + forward,
+                ] {
+                    let expected = velocity(dir, 1.) * WALK_PACE;
+                    assert!(expected.length() > 0.5);
+                    assert!(velocity(dir, WALK_PACE).distance(expected) < 0.001);
+                }
+            }
+            let top = |dir| ground_velocity(dir * 8., angle, 8., 1.).length();
+            assert!((top(forward) - 8.).abs() < 0.001);
+            assert!((top(-forward) - 2.35).abs() < 0.001);
+            assert!((top(side) - 3.).abs() < 0.001);
         }
     }
 
@@ -1350,9 +1548,12 @@ mod tests {
         z.hero = data().fighters.iter().find(|h| h.id == "cuspidor");
         z.angle = 0.;
         z.tactic = Tactic::Flank;
-        z.velocity = Vec3::X * 3.;
+        let lateral = 3. * WALK_PACE;
+        z.velocity = Vec3::X * lateral;
         let dt = 1. / 60.;
-        for _ in 0..8 {
+        // Before the braking impulse can spend the initial momentum,
+        // reversing a command must not reverse the actual velocity.
+        for _ in 0..(lateral / (18. * dt)).floor() as usize {
             let before = g.bot(t).velocity.x;
             g.travel(t, -Vec3::X * 3., 5., false, dt);
             let after = g.bot(t).velocity.x;
@@ -1363,7 +1564,7 @@ mod tests {
             g.travel(t, -Vec3::X * 3., 5., false, dt);
         }
         let z = g.bot(t);
-        assert!(z.velocity.x < -2.8 && z.pos.x < -0.6);
+        assert!(z.velocity.x < -lateral + 0.1 && z.pos.x < -0.6);
 
         // Stopping should plant the feet, not extend the slower turn into
         // a long drift after the destination has been reached.
@@ -1392,9 +1593,10 @@ mod tests {
             z.hero = data().fighters.iter().find(|h| h.id == id);
             z.angle = 0.;
             z.tactic = tactic;
-            z.velocity = Vec3::X * 3.;
-            g.travel(t, -Vec3::X * 3., 5., false, dt);
-            let change = 3. - g.bot(t).velocity.x;
+            let lateral = 3. * WALK_PACE;
+            z.velocity = Vec3::X * lateral;
+            g.travel(t, -Vec3::X * lateral, 5., false, dt);
+            let change = lateral - g.bot(t).velocity.x;
             assert!(change > 18. * dt + 0.1, "{id}: {change}");
         }
     }
@@ -1413,16 +1615,17 @@ mod tests {
         z.hero = data().fighters.iter().find(|h| h.id == "cuspidor");
         z.angle = 0.;
         z.tactic = Tactic::Flank;
-        z.velocity = Vec3::X * 3.;
+        let lateral = 3. * WALK_PACE;
+        z.velocity = Vec3::X * lateral;
         let dt = 1. / 60.;
         let step = |g: &mut Game, wish| {
             g.time += dt;
-            g.travel(t, wish * 3., 5., false, dt);
+            g.travel(t, wish * lateral, 5., false, dt);
         };
         for _ in 0..20 {
             step(&mut g, -Vec3::X);
         }
-        assert!(g.bot(t).velocity.x < -2.);
+        assert!(g.bot(t).velocity.x < -0.75 * lateral);
         for _ in 0..5 {
             step(&mut g, Vec3::X);
             assert!(g.bot(t).velocity.x <= 0., "reversed during a brief command");
@@ -1436,7 +1639,7 @@ mod tests {
             step(&mut g, Vec3::X);
         }
         assert!(
-            g.bot(t).velocity.x > 1.5,
+            g.bot(t).velocity.x > 0.60 * lateral,
             "persistent route was never accepted"
         );
     }

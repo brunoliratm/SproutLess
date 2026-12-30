@@ -134,7 +134,7 @@ function createSky(scene, theme) {
   scene.add(sky);
 }
 
-function worldBuilder(scene, theme, seed) {
+function worldBuilder(scene, theme, seed, canPlant) {
   const rng=randomGenerator(seed);
   const staticGroup = new THREE.Group();
   scene.add(staticGroup);
@@ -166,6 +166,7 @@ function worldBuilder(scene, theme, seed) {
   const glowBatch = new Batch(staticGroup,brightMaterial,false,false);
   const animations=[];
   const obstacles=[];
+  const paving=[];
   const shotMeshes=new Map();
   const rand=(a,b)=>a+(b-a)*rng();
   const choose=(arr)=>arr[Math.floor(rng()*arr.length)];
@@ -221,6 +222,7 @@ function worldBuilder(scene, theme, seed) {
     box(x,y-.018,z,w,.036,d,c,0,ry,0,batch);
   }
   function path(points,width,c,edge) {
+    paving.push({points,radius:width/2+(edge ? .24 : .08)});
     for(let j=0;j<points.length-1;j++) {
       const [x,z]=points[j], [a,b]=points[j+1];
       const len=Math.hypot(a-x,b-z), angle=Math.atan2(a-x,b-z);
@@ -276,11 +278,13 @@ function worldBuilder(scene, theme, seed) {
     for(let j=0;j<3;j++)ball(x+(j-1)*.43*s,(.38+.12*(j%2))*s,z+rand(-.2,.2)*s,.59*s,.6*s,.58*s,choose(palette),b);
   }
   function grass(x,z,s=1,tone=choose(theme.leaves)) {
+    if(canPlant&&!canPlant(x,z,s*.53))return;
     solidBatch.add(capim,x,0,z,s,s,s,tone,0,direcao(x,z));
   }
   function flower(x,z,s=1,tone='#f4da55') {
     const h=rand(.22,.42)*s;
-    cyl(x,h*.5,z,.022*s,h,'#45854b');
+    if(canPlant&&!canPlant(x,z,s*.18))return;
+    cyl(x,h*.5-.04,z,.022*s,h+.08,'#45854b');
     ball(x-.07*s,h*.5,z,.11*s,.038*s,.06*s,'#6eb45a');
     for(let j=0;j<5;j++) {
       const a=j*Math.PI*2/5;
@@ -336,8 +340,11 @@ function worldBuilder(scene, theme, seed) {
   function finish() {
     solidBatch.finish(); terrainBatch.finish(); distanceBatch.finish(); glowBatch.finish();
     const trail=trails.finish();
-    if(trail)trail.userData.soil=theme.soil+1;
-    return {obstacles, shotMeshes, zones, spawns, pickups, update:(time, dt)=>{ for(const animate of animations) animate(time,dt); }};
+    if(trail){
+      trail.userData.soil=theme.soil+1;
+      trail.userData.road=true;
+    }
+    return {obstacles, shotMeshes, zones, spawns, pickups, paving, update:(time, dt)=>{ for(const animate of animations) animate(time,dt); }};
   }
   function dynamic(x,y,z,build,animate) {
     const group=new THREE.Group(); group.position.set(x,y,z); scene.add(group);
@@ -370,7 +377,7 @@ function worldBuilder(scene, theme, seed) {
       cloud(Math.cos(a)*dist,rand(17,31),Math.sin(a)*dist,rand(1.65,3.7));
     }
   }
-  return {rand,choose,free,obstacle,box,ball,stone,disc,cyl,cone,taper,roof,rod,patch,path,shadow,cloud,tree,bush,grass,flower,fence,crate,solidBatch,terrainBatch,distanceBatch,glowBatch,finish,dynamic,theme,obstacles,atmosphereLight};
+  return {rand,choose,free,obstacle,box,ball,stone,disc,cyl,cone,taper,roof,rod,patch,path,paving,shadow,cloud,tree,bush,grass,flower,fence,crate,solidBatch,terrainBatch,distanceBatch,glowBatch,trails,finish,dynamic,theme,obstacles,atmosphereLight};
 }
 
 // Layout values are shared by the visual scene and its collision placement.
@@ -551,8 +558,8 @@ function villa(w) {
   path([[-25,-8],[-15,-8],[-6,-4],[5,-4],[13,-8],[25,-8]],3.05,'#dbc89c','#bca271');
   path([[-21,15],[-11,13],[0,11],[10,13],[23,16]],2.25,'#e1cda3','#cba97a');
   for(let j=-23;j<=23;j+=1.03){
-    for(const x of [-2.12,2.12]) box(x,.037,j,.34,.075,.83,choose(['#bcaa83','#d2bf95','#e6d1a9']),0,rand(-.11,.11),0,w.terrainBatch);
-    if(j%3<1)box(rand(-1.7,1.7),.037,j,.3,.035,.22,'#edd9af',0,rand(-.6,.6),0,w.terrainBatch);
+    for(const x of [-2.12,2.12]) box(x,.037,j,.34,.075,.83,choose(['#bcaa83','#d2bf95','#e6d1a9']),0,rand(-.11,.11),0,w.trails);
+    if(j%3<1)box(rand(-1.7,1.7),.037,j,.3,.035,.22,'#edd9af',0,rand(-.6,.6),0,w.trails);
   }
   for(const [x,z,wall,roofColor] of [[-9,-15,'#f5d28b','#b95845'],[10,-16,'#e8b3a0','#b45a43'],[-15,0,'#f0dcb6','#b35b49'],[16,1,'#cde0c6','#b46b49'],[-11,9,'#f0bb86','#c56c44'],[12,10,'#f3d5a6','#b75645'],[-7,19,'#c6d7b9','#a74f42'],[8,20,'#f5ba9b','#b45145']])
     cottage(w,x,z,4.65,4.7,2.95,wall,roofColor);
@@ -576,8 +583,14 @@ function villa(w) {
       for(let j=0;j<4;j++)flower(x+rand(-.8,.8),z+rand(-.6,.6),rand(.75,1.25),choose(['#ffe259','#ed7593','#f3eee2']));
     }
     for(let k=0;k<8;k++){
-      const x=side*rand(43,81),z=rand(-75,30);
-      stone(x,-2,z,rand(11,26),rand(6,10),rand(10,24),choose(['#7bb76c','#92bd79','#6dac74']),rand(0,3),distanceBatch,true);
+      const distance=rand(43,81),z=rand(-75,30);
+      const rx=rand(11,26),h=rand(6,10),rz=rand(10,24);
+      const tint=choose(['#7bb76c','#92bd79','#6dac74']), yaw=rand(0,3);
+      // Keep the whole rotated hillside behind the street and the western orchard.
+      const extent=Math.hypot(rx*Math.cos(yaw),rz*Math.sin(yaw));
+      const setback=side<0?48:41;
+      const x=side*(z+Math.max(rx,rz)<-30?distance:Math.max(distance,setback+extent));
+      stone(x,-2,z,rx,h,rz,tint,yaw,distanceBatch,true);
     }
   }
   // Cliffs and silhouettes of islands close the view beyond the houses.
@@ -589,9 +602,9 @@ function villa(w) {
   for(let j=0;j<14;j++)stone(rand(-40,40),.2,-40-rand(0,6),rand(1,2.8),rand(.7,2),rand(.9,2.5),'#b8b8a6',rand(0,6),distanceBatch);
 }
 
-export function buildWorld(scene,id='vila') {
+export function buildWorld(scene,id='vila',canPlant) {
   const key=themes[id]?id:'vila';
-  const w=worldBuilder(scene,{...themes[key],layout:layouts[key],soil:soloDoMapa(key)}, MAPS.findIndex(map=>map.id===key)*193+364);
+  const w=worldBuilder(scene,{...themes[key],layout:layouts[key],soil:soloDoMapa(key)}, MAPS.findIndex(map=>map.id===key)*193+364,canPlant);
   (builders[key]??villa)(w);
   decorate(w,key);
   return w.finish();
@@ -1265,6 +1278,7 @@ function bench(w,x,z,tone='#a97748',trim='#78654e'){
 
 function plaza(w,x,z,r,tone,trim,style='round'){
   const {disc,patch,box,choose}=w;
+  w.paving.push({points:[[x,z]],radius:style==='round'?r:r*1.31});
   if(style==='round'){
     disc(x,.048,z,r,r,trim);
     disc(x,.058,z,r-.26,r-.26,tone);

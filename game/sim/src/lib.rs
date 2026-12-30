@@ -43,6 +43,7 @@ pub use melee::{melee, Melee, Swing};
 mod conditions;
 mod mission;
 mod movement;
+pub use movement::ground_step_length;
 mod powers;
 pub use conditions::{Conditions, SLIP_TIME};
 mod techniques;
@@ -74,6 +75,9 @@ use serde::{Deserialize, Serialize};
 use space::*;
 use std::collections::BTreeMap;
 
+mod skin;
+pub use skin::Skin;
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
@@ -81,8 +85,21 @@ pub struct Config {
     pub plant: String,
     pub side: String,
     pub fighter: String,
+    #[serde(skip_serializing_if = "Skin::is_original")]
+    pub skin: Skin,
     pub map: String,
     pub difficulty: usize,
+}
+impl Config {
+    pub fn hero_id(&self) -> &str {
+        if self.side == "zombie"
+            && (self.mode == "treino" || data().modes.iter().any(|m| m.id == self.mode && m.teams))
+        {
+            &self.fighter
+        } else {
+            &self.plant
+        }
+    }
 }
 impl Default for Config {
     fn default() -> Self {
@@ -96,6 +113,7 @@ impl Default for Config {
             plant: "abacaxi".into(),
             side: "plant".into(),
             fighter: "marujo".into(),
+            skin: Skin::Original,
             map: "vila".into(),
             difficulty: 1,
         }
@@ -169,6 +187,10 @@ pub struct Player {
     pub dash: f32,
     pub dash_direction: Vec3,
     pub slow: f32,
+    #[serde(skip)]
+    pub(crate) frost: u32,
+    #[serde(skip)]
+    pub(crate) pollen_hits: u8,
     pub invulnerable: f32,
     pub shield: f32,
     pub wave_shield: f32,
@@ -269,6 +291,11 @@ impl Leap {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Enemy {
     pub id: u64,
+    #[serde(default, skip_serializing_if = "Skin::is_original")]
+    pub skin: Skin,
+    // A raised scope is a pose, independent of the attack and windup clocks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope: Option<u8>,
     pub impulse: Impulse,
     pub kind: String,
     pub d: EnemyDef,
@@ -303,6 +330,8 @@ pub struct Enemy {
     pub frozen: f32,
     pub slow: f32,
     pub frost: u32,
+    #[serde(skip)]
+    pub(crate) pollen_hits: u8,
     // Only the host resolves hits. Do not share progress with pollen or ice blasts.
     #[serde(skip)]
     pub(crate) polar_hits: u8,
@@ -376,7 +405,7 @@ impl Enemy {
         matches!(self.kind.as_str(), "pitaya" | "dioneia") && self.bonus_time > 0. && self.hp > 0.
     }
     pub fn aim_angles(&self) -> (f32, f32) {
-        if self.wind <= 0. && self.attack <= 0. {
+        if self.wind <= 0. && self.attack <= 0. && self.scope.is_none() {
             return (0., 0.);
         }
         let target = if self.hero.is_some() {
@@ -704,6 +733,7 @@ impl Game {
                 }
             })
             .unwrap_or(&roster[0]);
+        config.skin = config.skin.for_hero(&hero.id);
         config.difficulty = config.difficulty.min(db.difficulties.len() - 1);
         let solo_team_level =
             (players == Players::Solo && rules.teams).then_some(config.difficulty);
@@ -794,8 +824,10 @@ impl Game {
         (self.rand() * len as f32).floor() as usize % len
     }
     pub fn eye(&self) -> Vec3 {
-        let p = &self.player;
-        let y = match self.hero.id.as_str() {
+        Self::player_eye(&self.player, &self.hero.id)
+    }
+    fn player_eye(p: &Player, hero: &str) -> Vec3 {
+        let y = match hero {
             "milho" => 0.73,
             "dioneia" => 0.45,
             _ => p.eye,
@@ -1384,6 +1416,7 @@ impl Game {
             p.speed * forms::TUNNEL_SPEED
         } else {
             p.speed
+                * movement::WALK_PACE
                 * (if armored { forms::SHELL_SPEED } else { 1. })
                 * p.surge.speed(&self.hero.id, armored)
                 * (1. + 0.48 * p.sprint)

@@ -200,6 +200,10 @@ function sculptMouth(p,id,d,expr) {
     if(bite==='drool') p.ball(saliva,x-.044,y+h*.08,.297,.038,.043,.016);
   }
 }
+function sculptEar(p,d,x,y,side) {
+  p.ball(d.skin,x,y,-.018,.085*d.head,.122,.070,-side*.23);
+  p.ball(d.shade,x+side*.012*d.head,y,.022,.052*d.head,.078,.026,-side*.23);
+}
 function face(p,id,d) {
   const s=d.head;
   const expr=expressions[id];
@@ -211,15 +215,13 @@ function face(p,id,d) {
   ca(d.skin,-.017,jawY,.055,id==='bruto'?.29:.25,long?.18:.154,.208,-.08);
   ca(d.shade,-.19,-.020,.139,.096,.073,.082,.3);
   ca(d.skin,.178,-.006,.147,.108,.086,.105,-.4);
-  for (const side of [-1,1]) {
+  // Otto's ears sit inside the diving bell, behind its side valves.
+  if(id!=='mergulhador') for (const side of [-1,1]) {
     const earx=(skull+.012)*side;
     const earY=.115+(id==='bomba'&&side<0?.035:0);
-    ca(d.skin,earx,earY,-.018,.085,.122,.070,-side*.23);
-    ca(d.shade,earx+side*.012,earY,.022,.052,.078,.026,-side*.23);
+    sculptEar(p,d,earx*s,earY,side);
   }
   if (id==='ninja') {
-    ca(d.coat,0,.256,-.012,.332,.209,.257);
-    ca(0x42355d,0,.335,.08,.32,.099,.21);
     ca(d.coat,0,-.019,.162,.268,.128,.153);
     p.tube(d.trim,[[-.28*s,.04,.223],[-.10*s,.00,.321],[.12*s,.005,.31],[.27*s,.06,.219]],.018);
   }
@@ -276,6 +278,47 @@ function tricorne(p,d,y=.38,boss=false) {
     p.gem(0xe1aa69,.32,y+.17,.249,.031,.045,.027);
   }
 }
+// One pressure shell, with a recessed face seal and a machined front flange.
+// The profile runs from the back of the bell towards the face along Z.
+function divingBell(p,d) {
+  const brass=0xbd8749, bronze=0x976336, gasket=0x425e65;
+  const turn=(c,profile)=>{
+    const points=profile.map(([r,z])=>new THREE.Vector2(r,z));
+    p.add(new THREE.LatheGeometry(points,44),c,0,.18,0,Math.PI/2);
+  };
+  turn(bronze,[[0,-.34],[.10,-.334],[.21,-.30],[.295,-.246],[.352,-.168],
+    [.381,-.082],[.386,.026],[.373,.054],[.343,.047],[.339,-.046]]);
+  turn(gasket,[[.381,-.032],[.394,-.026],[.394,-.006],[.382,.004]]);
+  turn(brass,[[.385,-.008],[.404,.002],[.406,.023],[.397,.033],
+    [.397,.066],[.388,.079],[.343,.079],[.337,.072],[.337,.014]]);
+  turn(d.trim,[[.397,.042],[.401,.046],[.401,.055],[.397,.060]]);
+  turn(gasket,[[.345,.060],[.347,.081],[.341,.090],[.315,.090],[.307,.08],[.308,.005]]);
+  turn(d.trim,[[.383,.076],[.380,.084],[.352,.084],[.348,.079]]);
+  for(let i=0;i<10;i++){
+    const a=TAU*i/10;
+    bolt(p,.366*Math.sin(a),.18+.366*Math.cos(a),.092,0xf7d47c,.019);
+  }
+  // A pair of recessed pressure valves, with the grille captive in its lip.
+  for(const s of [-1,1]){
+    const cap=(c,x,r,h,sides=24)=>p.cyl(c,s*x,.17,-.076,r,r,h,0,Math.PI/2,sides);
+    cap(brass,.364,.121,.089);
+    cap(gasket,.404,.109,.024);
+    cap(d.trim,.418,.098,.018);
+    cap(gasket,.428,.079,.012);
+    for(const j of [-1,0,1]){
+      p.box(brass,s*.434,.17+.033*j,-.076,.009,.013,j?.141:.159);
+    }
+  }
+  p.cyl(brass,0,.549,-.068,.098,.127,.046,0,0,24);
+  p.cyl(d.trim,0,.574,-.068,.091,.095,.019,0,0,24);
+  p.cyl(0x8aada7,0,.584,-.068,.063,.07,.015,0,0,24);
+}
+function ninjaCowl(p,d) {
+  p.ball(d.coat,0,.256,-.012,.332*d.head,.209,.257);
+  p.ball(0x42355d,0,.335,.08,.32*d.head,.099,.21);
+  p.box(d.trim,0,.323,.246,.52,.064,.046,.02);
+  p.gem(0xe3c1e6,0,.32,.282,.038,.027,.02);
+}
 function headgear(p,id,d) {
   switch (id) {
     case 'marujo':
@@ -330,15 +373,7 @@ function headgear(p,id,d) {
       p.box(0x3eab8e,0,.414,.237,.107,.047,.025);
       break;
     case 'mergulhador':
-      p.ring(0xbd8749,0,.17,.037,.37,.054,0,0,0,1,1.02);
-      p.ring(0xe9b760,0,.17,.072,.346,.028,0,0,0,1,1.02);
-      p.ball(0xa46e40,0,.19,-.138,.381,.344,.189);
-      p.cyl(0x8b653e,0,.495,-.06,.12,.16,.12);
-      p.ball(d.trim,0,.563,-.06,.12,.046,.13);
-      p.cyl(0xd8a350,-.368,.17,-.024,.126,.126,.12,0,Math.PI/2);
-      p.cyl(0xd8a350,.368,.17,-.024,.126,.126,.12,0,Math.PI/2);
-      for (let i=0;i<8;i++) bolt(p,.344*Math.cos(i*TAU/8),.17+.344*Math.sin(i*TAU/8),.113,0xf7d47c,.025);
-      p.ring(0x527983,0,-.131,-.015,.232,.039,Math.PI/2);
+      divingBell(p,d);
       break;
     case 'roqueiro':
       for (let i=0;i<6;i++) {
@@ -350,8 +385,7 @@ function headgear(p,id,d) {
       p.rod(STEEL,[.05,-.095,.276],[.11,-.095,.276],.012);
       break;
     case 'ninja':
-      p.box(d.trim,0,.323,.246,.52,.064,.046,.02);
-      p.gem(0xe3c1e6,0,.32,.282,.038,.027,.02);
+      ninjaCowl(p,d);
       p.poly(d.trim,.24,.30,-.055,[[0,0],[.22,.045],[.37,-.08],[.24,-.054],[.09,-.088]],.024,.008,0,-.3,.07);
       p.poly(0xa650a8,.25,.28,-.055,[[0,0],[.19,-.07],[.31,-.22],[.17,-.14],[.04,-.108]],.024,.008);
       break;
@@ -498,8 +532,8 @@ function torso(p,id,d) {
     p.poly(d.trim,0,1.122,.261,[[-.15,.03],[-.01,.146],[.02,.06],[.12,.12],[.17,-.015],[0,-.165]],.03,.009);
     p.ball(0x433463,0,1.35,-.12,.27,.13,.13);
   } else if (id==='mergulhador') {
-    p.cyl(0xb38752,0,1.42,-.012,.253,.312,.115);
-    p.ring(d.trim,0,1.43,0,.28,.035,Math.PI/2);
+    p.cyl(0xb38752,0,1.37,-.012,.286,.312,.088,0,0,32);
+    p.cyl(d.trim,0,1.397,-.012,.303,.305,.022,0,0,32);
     p.ball(0x7b613f,0,1.11,.2,.282,.239,.079);
     p.ring(STEEL,0,1.14,.282,.12,.033);
     p.ball(0x425e65,0,1.14,.286,.104,.104,.034);

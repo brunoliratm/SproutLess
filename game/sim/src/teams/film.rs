@@ -23,6 +23,29 @@ fn slot(i: usize) -> Target {
 }
 
 impl Game {
+    // Give a training target a path past the trap. Normal movement
+    // and the wire's swept crossing test determine when the alert fires.
+    pub fn film_approach(&mut self, index: usize) {
+        self.mission.moving = true;
+        let actor = &mut self.enemies[index];
+        actor.plan = Some(self.player.pos);
+        actor.repath = 6.;
+        actor.tactic = Tactic::Investigate;
+    }
+
+    // A training target normally holds fire. Give it a shot on cue so
+    // shields and counters can be exercised through real projectile hits.
+    pub fn film_countershot(&mut self, index: usize) {
+        let foe = if self.allies.is_empty() { Target::Player } else { Target::Ally(0) };
+        let aim = self.target_body(foe);
+        let actor = &mut self.enemies[index];
+        let heading = aim - actor.pos;
+        actor.angle = heading.x.atan2(heading.z);
+        actor.last_aim = aim;
+        actor.shot_target = Some(foe);
+        self.fire_bot(Target::Enemy(index));
+    }
+
     pub fn film_cast(&mut self, cast: [&str; 7]) {
         for (i, id) in cast.into_iter().enumerate() {
             let ally = i < 3;

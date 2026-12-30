@@ -704,20 +704,22 @@ fn escort_replanning_at_a_stair_foot_moves_towards_the_next_corner() {
 }
 
 #[test]
-fn replan_from_both_ends_of_each_long_escort_stairway() {
+fn replan_between_the_rail_and_both_ends_and_decks_of_each_escort_stairway() {
     for (id, map) in &data().escorts {
         let mut game = match_on(id);
         let mut bot = game.allies[0].clone();
         for &i in &map.walkable {
             let o = &map.obstacles[i];
-            if o.h > 0.28 && o.w.min(o.d) < 4. {
+            // Include the 3.4 m ridge decks as well as the wide terraces
+            // and first steps. A short tread alone is not a destination.
+            if o.h > 0.28 && o.w.min(o.d) < 3. {
                 continue;
             }
-            let from = map.ground_position(Vec3::new(o.x, o.h, o.z), bot.d.radius);
-            for fraction in [0.33, 0.67] {
+            let landing = map.ground_position(Vec3::new(o.x, o.h, o.z), bot.d.radius);
+            let cart = &game.mission.cart;
+            let rails = [0.33, 0.67].map(|fraction| cart.at(cart.total * fraction));
+            for (from, goal) in rails.into_iter().flat_map(|p| [(landing, p), (p, landing)]) {
                 bot.pos = from;
-                let cart = &game.mission.cart;
-                let goal = cart.at(cart.total * fraction);
                 // Replan at every corner as an actual bot does, not just once
                 // on the deck. A local detour must eventually reach the rail.
                 for _ in 0..48 {

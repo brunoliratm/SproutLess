@@ -179,6 +179,7 @@ impl Growth {
             node,
             surge_root: Some(root - pivot),
             surge_accent: false,
+            swing: None,
         });
     }
 }

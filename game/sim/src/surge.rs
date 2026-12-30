@@ -664,7 +664,7 @@ impl Game {
                 if gain > 0. && friend != caster {
                     self.credit_human_assistance(caster, gain);
                     if self.exposed_target(friend) {
-                        self.beam(origin, self.target_body(friend), "spark", "#97ffd6", false);
+                        self.support_pulse(caster, friend, id);
                     }
                 }
             }

@@ -12,16 +12,16 @@ Object.assign(appearance,{
 });
 Object.assign(poses,{
   // Shoulder rifle, waist-held launchers, single hand and an upright stave.
-  cuspidor:[.364,-.360,-.764,.384,-.135,.095],
-  mergulhador:[.298,-.272,-.777,.344,.018,.039],
+  cuspidor:[.367,-.357,-.738,.358,-.120,.057],
+  mergulhador:[.326,-.295,-.690,.273,-.025,-.056],
   geada:[.488,-.228,-.754,.341,-.342,.107],
-  bomba:[.430,-.367,-.828,.605,.205,.154],
+  bomba:[.425,-.357,-.810,.537,.135,.086],
   apicultor:[.399,-.216,-.836,.381,-.279,.043],
-  maquinista:[.274,-.367,-.813,.284,.025,.133],
+  maquinista:[.320,-.354,-.777,.279,.023,.075],
   ferreiro:[.435,-.325,-.815,.45,.10,.08],
-  arqueiro:[.414,-.295,-.852,.366,-.202,.044],
-  medico:[.344,-.331,-.75,.393,-.079,.082],
-  cartografo:[.420,-.325,-.77,.42,.048,.10],
+  arqueiro:[.416,-.293,-.803,.357,-.158,.035],
+  medico:[.361,-.315,-.720,.353,-.092,.047],
+  cartografo:[.388,-.274,-.762,.447,.013,.081],
 });
 
 function hexOutline(r){
@@ -50,8 +50,7 @@ function hiveWeapon(b,p){
     m.ring(GOLD,0,.055,-.516,.080,.012,0,0,0,'metal');
     m.ring(0xa6a19a,0,.055,-.482,.091,.009,0,0,0,'metal');
     for(const side of [-1,1])for(const z of [-.227,.03])rivet(m,side*.138,.055,z,GOLD,.011,false,side);
-    grip(m,0,-.08,.093,0x8c6642);triggerGuard(m,.05);
-    triggerHand(m,p,{x:.031,y:-.109,z:.11});
+    pistolGrip(m,p,-.080,.093,0x8c6642,.050);
   });
   b.add('support',m=>supportHand(m,p,{x:-.065,y:-.090,z:-.245,round:.077}),[-.065,-.09,-.245]);
   b.add('hive-chamber',m=>{
@@ -75,39 +74,55 @@ function hiveWeapon(b,p){
   },[0,.055,-.532]);
   return [0,.055,-.584];
 }
+// Leave a visible gap between the two brass muzzle rings (radius .065).
+const steamBores=[-.072,.072];
 function locomotiveWeapon(b,p){
   b.add('body',m=>{
     m.poly(0x815b42,0,-.031,.100,[[-.26,.012],[-.19,.061],[.23,.061],[.36,.016],[.33,-.08],[-.09,-.063],[-.23,-.13]],.154,.026,0,PI/2);
     m.box(IRON,0,.036,-.038,.185,.145,.227);
-    m.box(0xb6b4a1,0,.112,-.055,.168,.033,.209,0,0,0,'metal');
+    m.poly(0x263844,0,.109,-.055,clippedPlate(.082,.101,.014),.006,.002,-PI/2,0,0,'metal');
+    m.poly(0xb6b4a1,0,.121,-.055,clippedPlate(.080,.102,.014),.012,.004,-PI/2,0,0,'metal');
+    m.poly(0x647d81,0,.131,-.055,clippedPlate(.049,.078,.013),.004,.001,-PI/2,0,0,'metal');
+    m.poly(0x99adac,0,.134,-.055,clippedPlate(.044,.073,.012),.003,.001,-PI/2,0,0,'metal');
+    m.cyl(IRON,0,.137,-.076,.034,.037,.010,0,0,0,'metal',16);
+    m.cyl(BRASS,0,.144,-.076,.027,.029,.009,0,0,0,'metal',8);
     for(const s of [-1,1]){
       m.box(0x74868a,s*.091,.030,-.04,.023,.099,.18);
       for(const z of [-.101,.016])rivet(m,s*.104,.026,z,GOLD,.013,false,s);
     }
-    m.cyl(0x586f7b,0,.038,.093,.074,.074,.098,PI/2,0,0,'metal');
-    grip(m,0,-.068,.114,0x805541);triggerGuard(m,.081);
-    triggerHand(m,p,{x:.033,y:-.102,z:.121});
+    m.lathe(0x586f7b,0,.038,0,[[.074,.048],[.074,.092],[.077,.098],
+      [.077,.111],[.071,.118],[.071,.131],[.065,.136],[.053,.136]],'metal',36);
+    pistolGrip(m,p,-.068,.114,0x805541,.068);
   });
-  b.add('support',m=>supportHand(m,p,{x:-.048,y:-.092,z:-.28,round:.066}),[-.048,-.092,-.28]);
+  // The fore-end stays in the hand while the breech opens and the two
+  // barrels fold into the pressure rifle. Both camera rigs use this grip.
+  b.add('support',m=>{
+    supportHand(m,p,{x:-.048,y:-.092,z:-.28,round:.066});
+    const sides=m.world?24:32;
+    m.add(new THREE.CylinderGeometry(.079,.079,.304,sides),0xa6815c,0,-.032,-.322,PI/2,0,0,1,1,1,'metal');
+    for(const z of [-.181,-.464]){
+      m.add(new THREE.CylinderGeometry(.082,.082,.024,sides),BRASS,0,-.032,z,PI/2,0,0,1,1,1,'metal');
+      m.add(new THREE.TorusGeometry(.079,.005,6,sides),GOLD,0,-.032,z-.012,0,0,0,1,1,1,'metal');
+    }
+    for(let i=0;i<6;i++)m.add(new THREE.TorusGeometry(.079,.004,6,sides),0x6b6257,
+      0,-.032,-.416+i*.039,0,0,0,1,1,1,'metal');
+  },[-.048,-.092,-.28]);
   b.add('steam-barrels',m=>{
-    for(const side of [-1,1]){
-      const x=side*.062;
-      m.lathe(0x7c919b,x,.060,0,[[.057,-.618],[.062,-.593],[.055,-.155],[.076,-.136],[.076,-.107]],'metal');
+    for(const x of steamBores){
+      m.lathe(0x7c919b,x,.060,0,[[.057,-.618],[.062,-.593],[.055,-.155],[.068,-.136],[.068,-.107]],'metal');
       m.cyl(0x27343d,x,.06,-.61,.042,.042,.022,PI/2);
       m.ring(BRASS,x,.060,-.618,.055,.010,0,0,0,'metal');
       for(const z of [-.48,-.24,-.15])collar(m,x,.060,z,.059,.025,0x98958a);
     }
-    m.box(0x54666d,0,.147,-.29,.040,.021,.29);
-    sight(m,0,.143,-.55);
-    m.cyl(0xa6815c,0,-.027,-.35,.079,.079,.30,PI/2,0,0,'metal');
-    collar(m,0,-.027,-.228,.081,.033);
-    collar(m,0,-.027,-.493,.081,.033);
-    for(let i=0;i<5;i++)m.ring(0x6b6257,0,-.027,-.415+i*.032,.079,.008,0,0,0,'metal');
+    // Tie the sight rib to both tubes at the breech and the bead.
+    for(const z of [-.195,-.55])m.box(0x54666d,0,.126,z,.165,.041,.038,0,0,0,'metal');
+    m.box(0x54666d,0,.147,-.36,.040,.021,.41,0,0,0,'metal');
+    sight(m,0,.167,-.55);
     m.tube(0x8b9a99,[[.063,-.004,-.42],[.121,.031,-.29],[.085,.13,-.21],[.062,.13,-.17]],.015,'metal');
     m.tube(BRASS,[[-.063,-.004,-.42],[-.12,.035,-.28],[-.085,.12,-.216]],.016,'metal');
   },[0,.034,-.13]);
   b.add('steam-shells',m=>{
-    for(const x of [-.062,.062]){
+    for(const x of steamBores){
       m.cyl(0x9f5f4c,x,.06,-.135,.045,.045,.117,PI/2,0,0,'normal',12);
       m.cyl(GOLD,x,.06,-.078,.046,.046,.024,PI/2,0,0,'metal');
     }
@@ -118,11 +133,20 @@ function locomotiveWeapon(b,p){
     m.rod(0xf5c96b,[.127,.087,-.026],[.128,.117,-.04],.004,.003,'fuse');
   },[.112,.087,-.026]);
   b.add('steam-valve',m=>{
-    m.cyl(STEEL,0,.135,-.076,.018,.027,.074,0,0,0,'metal');
-    m.ring(BRASS,0,.182,-.076,.044,.009,-PI/2,0,0,'metal');
-    for(let i=0;i<3;i++){const a=i*2*PI/3;m.rod(GOLD,[0,.182,-.076],[.042*Math.cos(a),.183,-.076+.042*Math.sin(a)],.007,.007,'metal');}
+    // The stem, handwheel and lock nut turn together inside the packing gland.
+    m.cyl(STEEL,0,.155,-.076,.012,.013,.030,0,0,0,'metal',16);
+    m.cyl(IRON,0,.172,-.076,.019,.017,.011,0,0,0,'metal',12);
+    const wheel=new THREE.TorusGeometry(.044,.009,10,40);
+    m.add(wheel,BRASS,0,.182,-.076,-PI/2,0,0,1,1,1,'metal');
+    for(let i=0;i<3;i++){
+      m.poly(GOLD,0,.182,-.076,[[.008,-.008],[.042,-.005],[.042,.005],[.008,.008]],
+        .008,.002,-PI/2,0,i*2*PI/3,'metal');
+    }
+    m.cyl(BRASS,0,.182,-.076,.015,.018,.016,0,0,0,'metal',16);
+    m.cyl(INK,0,.191,-.076,.012,.012,.005,0,0,0,'metal',12);
+    m.cyl(STEEL,0,.195,-.076,.008,.009,.005,0,0,0,'metal',6);
   },[0,.18,-.076]);
-  return [0,.06,-.66];
+  return [0,.06,-.628];
 }
 function forgeWeapon(b,p){
   b.add('body',m=>{
@@ -171,9 +195,10 @@ function bowWeapon(b,p){
   // sightline. The grip is in the left hand and the right hand draws an arrow.
   b.add('body',m=>{
     bowRiser(m);
-    m.box(0xae8554,0,.033,-.245,.102,.104,.061,.10,0,0,'metal');
-    m.box(0xd5b77a,-.047,.045,-.25,.045,.052,.019,.01);
-    m.ball(0x6e9f90,-.047,.080,-.269,.015,.014,.012);
+    // The arrow lies on a brass shelf cut into the side of the riser.
+    m.box(0xae8554,-.043,.020,-.26,.074,.020,.066,0,0,0,'metal');
+    m.box(BRASS,-.012,.029,-.26,.060,.008,.047,0,0,0,'metal');
+    m.ball(0x6e9f90,-.073,.063,-.256,.013,.017,.014);
     m.tube(0xc5a66d,[[0,.145,-.26],[0,.19,-.286],[0,.23,-.30]],.026,'normal');
     m.tube(0xc5a66d,[[0,-.145,-.26],[0,-.19,-.286],[0,-.23,-.30]],.026,'normal');
   });
@@ -193,57 +218,85 @@ function bowWeapon(b,p){
     },[0,side*.638,-.119]);
   }
   b.add('arrow',m=>{
-    m.rod(0xbf9565,[0,.045,.082],[0,.045,-.57],.012,.008);
+    // Keep the vanes downshaft of the finger tab, leaving the nock
+    // itself at the junction of the two strings.
+    m.rod(0xbf9565,[0,.045,.050],[0,.045,-.57],.011,.008);
     m.rod(STEEL,[0,.045,-.55],[0,.045,-.675],.035,.002,'metal',4);
     for(let i=0;i<3;i++){
-      const a=i*2*PI/3;
-      m.poly(i%2?0xe4ba76:0xb2c5ae,0,.045,.045,[[0,.002],[.050,-.008],[.040,.086],[0,.091]],.008,.002,PI/2,0,a);
+      const a=i*2*PI/3-.28;
+      m.poly(i===1?0xdbad5c:0x98c2ab,0,.045,-.166,
+        [[.007,0],[.026,.026],[.037,.095],[.032,.115],[.008,.103]],.004,.001,PI/2,0,a);
     }
-    m.ring(BRASS,0,.045,.078,.017,.005,0,0,0,'metal');
+    for(const z of [-.164,-.060,.026]){
+      m.ring(BRASS,0,.045,z,.011,.003,0,0,0,'metal');
+    }
   },[0,.045,.05]);
   b.add('draw-hand',m=>{
-    triggerHand(m,p,{x:.023,y:-.015,z:.09});
-  },[.023,-.015,.09]);
+    sleeve(m,p,1,[.084,.024,.188],[.210,-.084,.468],.057);
+    drawGrip(m,p);
+  },[.084,.024,.188]);
+  b.add('draw-fingers',m=>drawHook(m,p),[.047,.013,.075]);
   return [0,.045,-.68];
 }
 
+// Straight corner cuts on the broad faces stay visible beyond the small
+// edge bevel, including on the reduced third-person meshes.
+function clippedPlate(w,h,c){
+  return [[-w+c,-h],[w-c,-h],[w,-h+c],[w,h-c],[w-c,h],[-w+c,h],[-w,h-c],[-w,-h+c]];
+}
 function injectorWeapon(b,p){
   // Parallel hollow dart guides sit ahead of two visible reagent chambers.
   // Each plunger moves independently while the housing and both grips stay fixed.
   const jade=0x63f4c6, teal=0x477c79, porcelain=0xd8e9dd;
   b.add('body',m=>{
-    m.box(teal,0,.030,-.031,.213,.132,.263,0,0,0,'metal');
-    m.box(porcelain,0,.086,-.042,.199,.034,.232);
+    m.poly(teal,0,.030,-.031,clippedPlate(.100,.060,.014),.251,.006,0,0,0,'metal');
+    m.poly(0x294c52,0,.095,-.042,clippedPlate(.096,.115,.014),.008,.002,-PI/2,0,0,'metal');
+    m.poly(porcelain,0,.104,-.042,clippedPlate(.095,.114,.015),.009,.003,-PI/2,0,0,'metal');
     m.box(0x4a6268,0,-.043,-.075,.164,.052,.255);
     for(const x of [-.058,.058]){
-      m.lathe(STEEL,x,.045,0,[[.027,-.46],[.041,-.46],[.047,-.435],[.041,-.345],[.051,-.322],[.051,-.102]],'metal');
+      // Leave the measured cartridge exposed between two compression nuts.
+      m.lathe(STEEL,x,.045,0,[[.027,-.46],[.041,-.46],[.047,-.435],[.041,-.345],[.051,-.322]],'metal',32);
       m.lathe(INK,x,.045,0,[[.019,-.455],[.019,-.385],[.027,-.385],[.027,-.46]],'metal');
       m.ring(0xa9d6cd,x,.045,-.459,.034,.007,0,0,0,'metal');
-      m.cyl(0x78c9b1,x,.045,-.236,.046,.046,.161,PI/2,0,0,'normal',18);
-      for(const z of [-.312,-.158])m.ring(STEEL,x,.045,z,.048,.008,0,0,0,'metal');
-      for(let i=0;i<5;i++){
-        const z=-.29+i*.026;
-        m.box(teal,x,.092,z,(i%2?.035:.051),.004,.005);
+      m.lathe(0x78c9b1,x,.045,0,[[.046,-.321],[.046,-.15]],'metal',32);
+      for(const z of [-.313,-.159]){
+        m.lathe(STEEL,x,.045,z,[[.045,-.012],[.053,-.009],[.055,-.006],[.055,.006],[.051,.010],[.044,.012]]);
+        m.lathe(teal,x,.045,z,[[.055,-.003],[.056,-.002],[.056,.002],[.055,.003]]);
       }
-      m.rod(porcelain,[x,.093,-.138],[x,.093,-.058],.009,.009,'normal',8);
+      if(!m.world)for(let i=0;i<5;i++){
+        const z=-.290+i*.026;
+        m.box(0x2a5959,x,.091,z,i%2?.020:.036,.004,.006,0,0,0,'metal');
+      }
+      // Each moving piston emerges through a fixed, dark seal.
+      m.lathe(0x234348,x,.045,0,[[.038,.098],[.043,.102],[.043,.108],[.038,.111],[.034,.111],[.032,.106]]);
+      if(!m.world){
+        m.lathe(STEEL,x,.045,0,[[.043,.102],[.044,.104],[.044,.107],[.043,.108]]);
+        for(const z of [-.130,.046])m.cyl(teal,x,.112,z,.008,.008,.004,0,0,0,'metal',8);
+      }
     }
-    m.box(porcelain,0,.139,-.064,.102,.014,.079);
+    // The enamel badge sits in a raised socket on the lid.
+    m.poly(0x62938d,0,.122,-.064,clippedPlate(.052,.040,.012),.018,.003,-PI/2,0,0,'metal');
+    m.poly(porcelain,0,.138,-.064,clippedPlate(.047,.036,.010),.010,.003,-PI/2,0,0,'metal');
     m.box(teal,0,.148,-.064,.028,.010,.062);
     m.box(teal,0,.149,-.064,.066,.010,.025);
     for(const side of [-1,1]) {
-      m.poly(porcelain,side*.115,.032,-.025,[[-.071,-.044],[.079,-.044],[.087,.048],[-.074,.05]],.013,.004,0,PI/2,0,'metal');
+      m.poly(porcelain,side*.114,.032,-.025,clippedPlate(.078,.042,.011),.012,.004,0,PI/2,0,'metal');
+      m.poly(0x2a5959,side*.124,.034,-.025,clippedPlate(.041,.016,.008),.004,.002,0,PI/2,0,'metal');
+      m.box(0x83e6bf,side*.128,.034,-.031,.003,.015,.049,0,0,0,'metal');
       for(const z of [-.085,.038])rivet(m,side*.126,.034,z,STEEL,.009,false,side);
     }
-    grip(m,0,-.081,.077,0x526d70);triggerGuard(m,.039);
-    triggerHand(m,p,{x:.028,y:-.111,z:.088});
+    pistolGrip(m,p,-.081,.077,0x526d70,.032);
     sight(m,0,.112,-.357,porcelain);
   });
   b.add('support',m=>supportHand(m,p,{x:-.058,y:-.078,z:-.165,round:.055}),[-.058,-.078,-.165]);
   for(const [name,x] of [['injector-left',-.058],['injector-right',.058]]){
     b.add(name,m=>{
       m.rod(STEEL,[x,.045,-.118],[x,.045,.118],.012,.014,'metal');
-      m.cyl(porcelain,x,.045,.12,.029,.029,.027,PI/2,0,0,'metal');
-      m.ring(teal,x,.045,.133,.027,.006,0,0,0,'metal');
+      m.lathe(porcelain,x,.045,0,[[.012,.098],[.028,.102],[.031,.106],
+        [.031,.124],[.034,.126],[.034,.130],[.031,.133]],'metal',36);
+      m.lathe(teal,x,.045,0,[[.031,.131],[.033,.134],[.030,.138],[.022,.138],[.020,.135]],'metal',36);
+      m.cyl(0x9ecac1,x,.045,.133,.021,.021,.005,PI/2,0,0,'metal',32);
+      if(!m.world)m.box(teal,x,.045,.136,.027,.005,.002,0,0,-.38,'metal');
       m.rod(jade,[x,.045,-.12],[x,.045,-.023],.017,.017,'ice');
     },[x,.045,-.118]);
   }
@@ -254,19 +307,36 @@ function compassWeapon(b,p){
   const brass=0xa7854d, ink=0x36595e, paper=0xe6d9ab, gold=0xffd267;
   b.add('body',m=>{
     // The bronze housing is strapped to the wrist above the small palm grip.
-    m.box(0x655747,0,.013,.023,.189,.102,.255);
+    m.poly(0x684b3d,0,.010,.023,clippedPlate(.089,.044,.010),.242,.005);
+    // A brass rebate separates the removable lid from the dark timber case.
+    m.poly(0xb89556,0,.053,.026,clippedPlate(.091,.119,.012),.006,.003,-PI/2,0,0,'metal');
+    m.poly(0x443a32,0,.059,.026,clippedPlate(.090,.118,.011),.004,.002,-PI/2,0,0,'metal');
+    m.poly(0x815b42,0,.067,.026,clippedPlate(.088,.115,.012),.007,.004,-PI/2);
+    m.poly(0x59483a,0,.075,.086,clippedPlate(.068,.036,.013),.003,.001,-PI/2);
+    m.poly(0x9c7250,0,.077,.086,clippedPlate(.064,.032,.012),.002,.001,-PI/2);
+    // The diamond on the sliding cover follows the axis of the needle.
+    m.poly(ink,0,.080,.086,[[0,.028],[-.032,0],[0,-.028],[.032,0]],.003,.001,-PI/2,0,0,'metal');
+    m.poly(GOLD,0,.082,.086,[[0,.024],[-.010,0],[0,-.024],[.010,0]],.002,0,-PI/2,0,0,'metal');
     m.ball(brass,0,.041,-.102,.151,.075,.144,0,0,0,'metal');
-    m.cyl(brass,0,.105,-.102,.134,.142,.049,0,0,0,'metal',28);
-    m.ring(GOLD,0,.133,-.102,.131,.009,PI/2,0,0,'metal');
-    m.cyl(paper,0,.126,-.102,.120,.120,.014,0,0,0,'normal',32);
-    for(let i=0;i<16;i++){
+    const bezel=(color,profile)=>{
+      const rim=new THREE.LatheGeometry(profile.map(v=>new THREE.Vector2(...v)),m.world?16:48);
+      m.add(rim,color,0,0,-.102,0,0,0,1,1,1,'metal');
+    };
+    bezel(brass,[[.142,.080],[.144,.084],[.144,.090],[.136,.097],[.136,.122]]);
+    bezel(0x66492f,[[.136,.121],[.137,.123],[.137,.127]]);
+    bezel(GOLD,[[.137,.126],[.141,.129],[.141,.135],[.136,.141],
+      [.122,.141],[.118,.136],[.118,.126]]);
+    m.cyl(paper,0,.126,-.102,.126,.126,.014,0,0,0,'normal',48);
+    if(!m.world)for(let i=0;i<16;i++){
       const angle=i*PI/8,r=i%4===0?.099:.111;
       m.rod(ink,[r*Math.sin(angle),.135,-.102+r*Math.cos(angle)],
         [.118*Math.sin(angle),.135,-.102+.118*Math.cos(angle)],i%4===0?.0035:.0019,undefined,'normal',6);
     }
-    for(const a of [0,PI/2,PI,3*PI/2]){
-      m.poly(ink,.086*Math.sin(a),.137,-.102+.086*Math.cos(a),
+    if(!m.world)for(const a of [0,PI/2,PI,3*PI/2]){
+      m.poly(ink,.086*Math.sin(a),.135,-.102+.086*Math.cos(a),
         [[0,.013],[.008,0],[0,-.007],[-.008,0]],.002,.001,-PI/2,0,a);
+      m.poly(0xbda678,0,.134,-.102,[[0,.018],[.053,.053],[.018,0],[.007,.007]],
+        .001,0,-PI/2,0,a,'metal');
     }
     m.lathe(brass,0,.036,0,[[.025,-.413],[.037,-.413],[.045,-.386],[.061,-.275],[.062,-.218]],'metal');
     m.lathe(INK,0,.036,0,[[.018,-.41],[.018,-.37],[.025,-.37],[.025,-.413]],'metal');
@@ -274,11 +344,16 @@ function compassWeapon(b,p){
     m.rod(STEEL,[0,.086,-.39],[0,.076,-.235],.008,.012,'metal');
     sight(m,0,.078,-.36,brass);
     for(const z of [.017,.129]){
-      m.box(0x806849,0,-.017,z,.208,.12,.048);
-      m.box(0xc5a771,-.107,.003,z,.018,.063,.055,0,0,0,'metal');
+      // Leather straps pass through hinged brass catches on the port side.
+      m.poly(0x795b43,0,-.017,z,clippedPlate(.100,.056,.010),.040,.004);
+      m.poly(0x59483a,-.104,.004,z,clippedPlate(.026,.033,.007),.007,.002,0,PI/2);
+      m.rod(brass,[-.110,.031,z-.029],[-.110,.031,z+.029],.008,.008,'metal');
+      m.poly(0xc5a771,-.112,.003,z,[[-.018,.026],[.018,.026],[.018,-.017],
+        [.011,-.026],[-.011,-.026],[-.018,-.017]],.007,.003,0,PI/2,0,'metal');
+      m.cyl(ink,-.119,.002,z,.009,.009,.003,0,0,PI/2,'metal',12);
+      if(!m.world)m.box(GOLD,-.121,.002,z,.004,.004,.013,0,0,0,'metal');
     }
-    grip(m,0,-.075,.086,0x795d46);
-    triggerHand(m,p,{x:.030,y:-.102,z:.092});
+    pistolGrip(m,p,-.075,.086,0x795d46,.041);
   });
   // The other hand holds the chart on the world rig.
   b.add('compass-needle',m=>{
@@ -337,7 +412,8 @@ const matteWeaponColors=new Set([
   0x895047,0xb15e46,0x8b473e,0xd07a50,0xbc4749,0xe0806c,
   0x412e58,0xea589b,0x76365d,0xf8b3d7,0x8c655d,0x443a50,0xd45e9d,
   0x4f394f,0x46555e,0x6b4a3a,0xe9d6aa,0xb69c71,0xb0a080,
-  0x3d2d50,0xa64f76,0xf0c7aa,0xc94e81,0x3c2d3e,0x57423c
+  0x3d2d50,0xa64f76,0xf0c7aa,0xc94e81,0x3c2d3e,0x57423c,
+  0x293643,0x394851 // Diving sight's flexible bellows and lip.
 ]);
 const weaponPrimitive=Sculpture.prototype.add;
 Sculpture.prototype.add=function(geometry,color,x=0,y=0,z=0,rx=0,ry=0,rz=0,sx=1,sy=1,sz=1,kind='normal'){
@@ -356,7 +432,7 @@ Sculpture.prototype.add=function(geometry,color,x=0,y=0,z=0,rx=0,ry=0,rz=0,sx=1,
 // Keep the original parts before adding the view-only bevels and engraving.
 const equipment={
   cuspidor,mergulhador,geada,bomba,apicultor:hiveWeapon,
-  medico:injectorWeapon,cartografo:compassWeapon,
+  medico:injectorWeapon,cartografo:compassWeapon,maquinista:locomotiveWeapon,
 };
 for(const id of Object.keys(builders)){
   const build=builders[id];
@@ -403,19 +479,29 @@ sleeve=function(m,p,side,wrist,end,r=.06){
   axis.normalize();
   const right=new THREE.Vector3(0,1,0).cross(axis).normalize();
   const up=axis.clone().cross(right).normalize();
-  const rows=[
+  // The diver has a padded pressure suit. Taper from the glove into the
+  // sealed cuff, then narrow towards the elbow like the external model.
+  const diver=weaponId==='mergulhador';
+  const rows=diver?[
+    [-.028,.20,p.glove],[-.016,.41,p.glove],[.004,.55,p.glove],
+    [.031,.79,p.glove],[.046,.91,p.glove],[.055,.93,p.glove],
+    [.083,.94,p.glove],[.107,.96,p.glove],[.113,.94,p.glove],
+    [.114,.94,p.coat],[.139,.83,p.coat],[.18,.88,p.coat],
+    [.224,.83,p.coat],[length-.041,.79,p.coat],[length,.66,p.coat],
+    [length+.024,.22,p.coat]
+  ]:[
     [-.006,.91,p.cuff], [.005,1.00,p.cuff], [.021,1.02,p.cuff],
-    [.034,1.01,p.cuff], [.040,.94,p.coat], [.068,1.04,p.coat],
+    [.034,1.01,p.cuff], [.034,1.01,p.coat], [.040,.94,p.coat], [.068,1.04,p.coat],
     [.103,1.13,p.coat], [.164,1.24,p.coat], [length-.031,1.34,p.coat],
     [length+.026,1.37,p.coat], [length+.055,1.02,p.coat], [length+.071,.12,p.coat]
   ];
-  const sides=20, positions=[],uv=[],indices=[],colors=[];
+  const sides=diver?36:20, positions=[],uv=[],indices=[],colors=[];
   const surfacePoint=(t,radius,a)=>start.clone().addScaledVector(axis,t)
     .addScaledVector(right,Math.cos(a)*radius).addScaledVector(up,Math.sin(a)*radius);
   for(let j=0;j<rows.length;j++){
     const [t,scale,c]=rows[j], shade=new THREE.Color(c);
     for(let i=0;i<sides;i++){
-      const a=i*2*PI/sides,fold=j>3&&j<10?.035*Math.sin(a*4+j*.79):0;
+      const a=i*2*PI/sides,fold=(diver?j>9&&j<14:j>4&&j<11)?.035*Math.sin(a*4+j*.79):0;
       const radius=r*scale*(1+fold),point=surfacePoint(t,radius,a);
       positions.push(...point.toArray());uv.push(i/sides,j/(rows.length-1));
       colors.push(...shade.clone().multiplyScalar(1+fold*2.2).toArray());
@@ -434,6 +520,16 @@ sleeve=function(m,p,side,wrist,end,r=.06){
   m.add(geometry,p.coat);
   geometry.setAttribute('color',new THREE.Float32BufferAttribute(colors,3));
   // Double rolled cuff, button heads and a restrained seam down its outside.
+  if(diver){
+    geometry.attributes.surface.array.fill(7,0,9*sides);
+    const collar=t=>start.clone().addScaledVector(axis,t).toArray();
+    for(const t of [.049,.102]){
+      const k=t<.06?.98:1.01;
+      m.rod(0x21303a,collar(t),collar(t+.020),r*k,r*(k+.012),'metal',36);
+      m.rod(BRASS,collar(t+.003),collar(t+.017),r*(k+.019),r*(k+.024),'metal',36);
+    }
+    return;
+  }
   const cuffEdge=new THREE.Color(p.cuff).lerp(new THREE.Color(0x3d3a42),.38);
   for(const t of [.004,.031]){
     const center=start.clone().addScaledVector(axis,t);
@@ -524,8 +620,11 @@ function rifleStock(m,id){
     [-.15,-.025,.078,.060,.74,light],[.015,-.041,.082,.079,.72,light],
     [.096,-.037,.068,.057,.74,dark],[.157,-.039,.066,.057,.68,dark],
     [.215,-.054,.078,.075,.63,light],[.266,-.060,.088,.081,.66,light],
-    [.285,-.060,.087,.078,.66,dark],[.294,-.060,.085,.077,.65,0x45515a,5],
-    [.309,-.060,.086,.077,.65,0x45515a,5],[.318,-.060,.070,.065,.68,0x37434a,5],
+    [.281,-.060,.087,.078,.66,dark],[.283,-.060,.086,.077,.65,0x523c29],
+    [.284,-.060,.087,.078,.65,0xb5854d,5],[.289,-.060,.087,.078,.65,0xd6ae69,5],
+    [.290,-.060,.084,.076,.65,0x1d2832],[.295,-.060,.084,.076,.65,0x1d2832],
+    [.297,-.060,.087,.078,.65,0x394851],[.308,-.060,.087,.078,.65,0x394851],
+    [.316,-.060,.082,.073,.65,0x303e4a],[.318,-.060,.077,.069,.68,0x293643],
   ]:honey?[
     [-.212,.003,.063,.066,.70,dark],[-.134,-.006,.077,.074,.70,light],
     [-.010,-.013,.081,.065,.72,light],[.068,-.020,.069,.061,.74,dark],
@@ -535,13 +634,16 @@ function rifleStock(m,id){
   ]:[
     [-.247,-.021,.055,.034,.67,dark],[-.222,-.022,.074,.047,.70,light],
     [-.145,-.021,.084,.053,.69,light],[-.045,-.023,.086,.066,.67,light],
-    [.071,-.056,.085,.080,.73,light],[.135,-.051,.070,.065,.75,dark],
-    [.198,-.057,.067,.059,.74,dark],[.259,-.061,.087,.070,.66,light],
+    // The wrist of the stock curves up above the index and thumb.
+    [.002,-.033,.084,.068,.73,light],[.071,-.031,.077,.054,.73,light],
+    [.135,-.035,.065,.048,.75,dark],[.198,-.041,.061,.050,.74,dark],
+    [.225,-.050,.070,.058,.72,dark],[.259,-.061,.087,.070,.66,light],
     [.318,-.068,.095,.065,.65,light],[.347,-.068,.093,.064,.66,dark],
     [.355,-.068,.092,.065,.67,0x96745a,5],[.371,-.069,.094,.066,.67,0x586870,5],
     [.380,-.069,.079,.057,.68,0x435258,5],
   ];
-  stockLoft(m,rows);
+  stockLoft(m,rows,'normal',m.world?12:24);
+  if(m.world)return;
   // Two shallow carved cheek panels with a lip picked out in the brighter
   // wood. The stock's contours gradually narrow into the original handle.
   const z0=honey?.092:.14,z1=honey?.213:diving?.272:.337;
@@ -560,16 +662,30 @@ function rifleStock(m,id){
   // shoulder contact rather than a glued block of metal at the end.
   const end=rows.at(-1),z=end[0];
   for(const y of [end[1]-end[3]*.56,end[1]+end[3]*.56]){
-    m.cyl(0x39434b,0,y,z,.012,.012,.007,PI/2,0,0,'metal',8);
-    m.box(STEEL,0,y,z+.004,.013,.003,.004,0,0,-.30,'metal');
+    if(diving){
+      m.cyl(INK,0,y,z,.017,.017,.004,PI/2,0,0,'metal',12);
+      m.cyl(BRASS,0,y,z+.003,.011,.013,.003,PI/2,0,0,'metal',8);
+      m.box(INK,0,y,z+.005,.016,.004,.003,0,0,-.30,'metal');
+    }else{
+      m.cyl(0x39434b,0,y,z,.012,.012,.007,PI/2,0,0,'metal',8);
+      m.box(STEEL,0,y,z+.004,.013,.003,.004,0,0,-.30,'metal');
+    }
   }
   if(diving){
+    if(!m.world)for(let i=-1;i<=1;i++){
+      m.box(0x394851,0,end[1]+i*.013,end[0]+.001,.112,.007,.004);
+    }
     const z=-.326;
     // Recessed abutment for the front-end retrieval spool and thumb rest.
     for(const side of [-1,1]){
       const a=side>0?0:PI;
       fitStockLine(m,rows,dark,Array.from({length:7},(_,i)=>[z-.18+i*.06,a+.50]),.004);
       fitStockLine(m,rows,0xc19b65,Array.from({length:7},(_,i)=>[z-.18+i*.06,a+.58]),.0025);
+      // Recessed brass chevrons follow the carved cheek.
+      for(let i=0;i<3;i++){
+        const s=.17+i*.02;
+        fitStockLine(m,rows,0xd1ae76,[[s+.012,a-.29],[s,a],[s+.012,a+.29]],.0022,5);
+      }
     }
   }
 }
@@ -753,6 +869,9 @@ function refineWeaponPart(id,name,m,draw,p){
         replaceColors(m,'poly',{[0x815b42]:()=>rifleStock(m,id)});
         break;
     }
+  }else if(id==='roqueiro'&&name==='strum'){
+    pickHand(m,p);
+    return;
   }else if(id==='geada'&&name==='crystal'){
     replaceColors(m,'crystal',{[0x63cfe9]:()=>frostPrism(m)});
   }
@@ -774,24 +893,37 @@ function cylinderPatch(m,c,y,z0,z1,a0,a1,r,surface=5){
   m.add(g,c);g.attributes.surface.array.fill(surface);
 }
 function scopeFinish(m){
-  // The ocular adjustment ring has a real scalloped grip that can be turned
-  // from behind the sight; retain the eyecup and crosshair in their seat.
-  m.lathe(0x967849,0,.155,0,[[.057,.058],[.065,.070],[.073,.086],[.073,.111],[.068,.125]],'metal');
+  if(m.world)return;
+  // Cut the flutes into one brass sleeve. The bottom of each groove sits
+  // just inside the dark liner, which is visible between the raised lands.
+  const grip=new THREE.Shape();
   for(let i=0;i<16;i++){
-    const a=i*2*PI/16;
-    m.rod(0xc7ad79,[.071*Math.cos(a),.155+.071*Math.sin(a),.079],
-      [.072*Math.cos(a),.155+.072*Math.sin(a),.109],.0035,.0035,'metal',5);
+    for(const [offset,r] of [[0,.066],[.16,.073],[.50,.074],[.84,.073]]){
+      const a=(i+offset)*PI/8;
+      const x=r*Math.cos(a),y=r*Math.sin(a);
+      if(i===0&&offset===0)grip.moveTo(x,y);
+      else grip.lineTo(x,y);
+    }
   }
-  m.ring(0xd9bd8c,0,.155,.121,.068,.005,0,0,0,'metal');
-  m.ring(0x748f95,0,.155,.184,.068,.004,0,0,0,'metal');
+  grip.closePath();
+  const bore=new THREE.Path();
+  bore.absarc(0,0,.063,0,2*PI,true);
+  grip.holes.push(bore);
+  const sleeve=new THREE.ExtrudeGeometry(grip,{depth:.024,bevelSegments:1,
+    bevelSize:.0012,bevelThickness:.002,curveSegments:12});
+  m.add(sleeve,BRASS,0,.155,.085,0,0,0,1,1,1,'metal');
+  m.lathe(GOLD,0,.155,0,[[.078,.127],[.080,.129],[.080,.133],[.078,.134]],'metal',48);
   for(const side of [-1,1]){
     const angle=side===-1?PI+.15:.15;
     for(let i=0;i<5;i++){
-      const z=-.107+i*.022;
-      cylinderPatch(m,0xe0c39a,.155,z,z+.003,angle-.095,angle+(i%2?.08:.20),.056,5);
+      const z=-.006+i*.006;
+      cylinderPatch(m,0xe0c39a,.155,z,z+.002,angle-.095,angle+(i%2?.08:.20),.056,5);
     }
   }
-  m.cyl(IRON,-.094,.154,-.061,.027,.027,.014,0,0,PI/2,'metal',12);
+  // The short east/west points sit behind the compass needle.
+  m.poly(0xc7ad79,-.109,.154,-.061,[[-.019,0],[0,.004],[.019,0],[0,-.004]],
+    .001,0,0,-PI/2,.46,'metal');
+  m.cyl(BRASS,-.111,.154,-.061,.004,.004,.003,0,0,PI/2,'metal',10);
   for(let i=0;i<8;i++){
     const a=i*PI/4;
     m.rod(0xb2b1a0,[-.094,.154+.026*Math.sin(a),-.061+.026*Math.cos(a)],
@@ -813,10 +945,14 @@ function capLauncher(m){
 function locomotiveReceiver(m){
   // Behind the steam valve the breech has a recessed rear plug and catch.
   // The shells still slide through the original steam-shells pivot.
-  m.lathe(0x687d85,0,.038,0,[[.071,.109],[.077,.119],[.077,.130],[.070,.143],
-    [.057,.146],[.054,.140]],'metal');
-  m.cyl(0x435864,0,.038,.148,.049,.049,.009,PI/2,0,0,'metal',16);
-  m.ring(0xa2a69a,0,.038,.153,.048,.005,0,0,0,'metal');
+  m.lathe(INK,0,.038,0,[[.071,.116],[.073,.119],[.073,.126],[.071,.128]],'metal',36);
+  m.lathe(0x718b93,0,.038,0,[[.071,.127],[.075,.130],[.075,.137],[.069,.143],
+    [.058,.143],[.054,.139],[.054,.134]],'metal',36);
+  m.lathe(BRASS,0,.038,0,[[.054,.136],[.056,.140],[.056,.146],[.052,.150],
+    [.044,.150],[.042,.145],[.042,.139]],'metal',36);
+  m.cyl(0x435864,0,.038,.140,.044,.044,.010,PI/2,0,0,'metal',36);
+  m.cyl(STEEL,0,.038,.149,.022,.026,.010,PI/2,0,0,'metal',8);
+  m.box(INK,0,.038,.155,.030,.006,.004,0,0,.48,'metal');
   for(const side of [-1,1]){
     m.poly(0x7b8e91,side*.096,.032,.035,[[-.087,.043],[.075,.044],[.095,.015],
       [.070,-.035],[-.08,-.035]],.012,.006,0,PI/2,0,'metal');
@@ -827,6 +963,9 @@ function locomotiveReceiver(m){
   for(const side of [-1,1]){
     m.rod(0x7d8a88,[side*.067,.130,-.142],[side*.067,.130,.034],.005,.005,'metal',6);
     for(const z of [-.143,.035])rivet(m,side*.054,.134,z,STEEL,.009,true);
+  }
+  for(let i=-1;i<=1;i++){
+    m.poly(0x384d55,i*.022,.137,-.009,clippedPlate(.005,.016,.003),.002,.001,-PI/2,0,0,'metal');
   }
 }
 function hiveCell(m,args){
@@ -894,7 +1033,7 @@ function finishWeaponDetails(id,name,m,p){
   }else if(id==='maquinista'&&name==='body'){
     locomotiveReceiver(m);
   }else if(id==='maquinista'&&name==='steam-barrels'){
-    for(const x of [-.062,.062]){
+    for(const x of steamBores){
       m.ring(0x9eabad,x,.060,-.314,.057,.006,0,0,0,'metal');
       for(const s of [-1,1])m.rod(0x9fb3b4,[x+s*.031,.101,-.454],[x+s*.031,.101,-.295],.0045,.0045,'metal',6);
     }
@@ -904,21 +1043,25 @@ function finishWeaponDetails(id,name,m,p){
 }
 
 function bowRiser(m){
-  const rings=[[-.151,.039],[-.139,.045],[-.116,.048],[-.067,.044],[-.005,.045],
-    [.059,.047],[.103,.044],[.137,.045],[.153,.037]];
+  const rings=[[-.151,.039,0],[-.139,.045,0],[-.116,.048,0],[-.067,.044,0],[-.005,.045,0],
+    [.016,.042,-.023],[.027,.033,-.057],[.063,.033,-.060],[.090,.036,-.047],
+    [.113,.044,-.014],[.137,.045,0],[.153,.037,0]];
   const geometry=new THREE.LatheGeometry(rings.map(([y,r])=>new THREE.Vector2(r,y)),24);
+  const pos=geometry.attributes.position;
+  for(let i=0;i<pos.count;i++)pos.setX(i,pos.getX(i)+rings[i%rings.length][2]);
+  geometry.computeVertexNormals();
   m.add(geometry,0x74523e,0,0,-.26,0,0,0,1,1,.84);
   // The leather has a single helical overlap cut and a sewn join. It lies
   // flat around the grip and leaves the adjoining wood shoulders exposed.
   const grip=[];
-  for(let i=0;i<=56;i++){
-    const a=2*PI*i/9,y=-.113+i*.0037;
+  for(let i=0;i<=36;i++){
+    const a=2*PI*i/9,y=-.113+i*.0030;
     grip.push([.046*Math.cos(a),y,-.26+.040*Math.sin(a)]);
   }
-  m.tube(0x493b34,grip,.006,'normal',56);
+  m.tube(0x493b34,grip,.006,'normal',44);
   m.pieces.get('normal').at(-1).attributes.surface.array.fill(7);
-  for(const y of [-.123,.101])m.ring(0xc29d66,0,y,-.26,.045,.005,PI/2,0,0,'metal');
-  for(let i=0;i<4;i++){
+  for(const y of [-.123,.135])m.ring(0xc29d66,0,y,-.26,.045,.005,PI/2,0,0,'metal');
+  for(let i=0;i<3;i++){
     const y=-.094+i*.048;
     m.rod(0xba996e,[-.041,y,-.244],[-.046,y+.010,-.248],.0025,.0025,'normal',5);
     m.pieces.get('normal').at(-1).attributes.surface.array.fill(7);
@@ -960,32 +1103,66 @@ function bowLimb(m,points){
   }
 }
 
+const receiverGrips=new Set(['cuspidor','bomba','maquinista','medico','apicultor','cartografo']);
+
 // A tapered sweep is smaller at the fingertips and slightly larger around
 // the joints. The root sits inside the palm so no visible seam opens when the
 // whole hand travels with its reload pivot.
-function fittedFinger(m,color,points,r,p,nailDirection=[0,0,1]){
-  const curve=new THREE.CatmullRomCurve3(points.map(V)),steps=weaponId==='roqueiro'?20:10,sides=10;
-  if(m.world){m.tube(color,points,r,'normal',6);return;}
+function fittedFinger(m,color,points,r,p,nailDirection=[0,0,1],thumb=false){
+  const padded=weaponId==='mergulhador';
+  const shaped=receiverGrips.has(weaponId)||weaponId==='geada'||weaponId==='roqueiro';
+  if(m.world&&!padded&&!shaped){m.tube(color,points,r,'normal',6);return;}
+  const curve=new THREE.CatmullRomCurve3(points.map(V));
+  const steps=padded||shaped?(m.world?16:20):10,sides=m.world&&shaped?10:m.world?8:shaped?12:10;
   const frames=curve.computeFrenetFrames(steps,false),positions=[],uv=[],indices=[],colors=[];
   const c=new THREE.Color(color);
+  // Match the plate to the back of the last phalanx, even on a bent thumb.
+  const nail=shaped&&!p.glove?c.clone().lerp(new THREE.Color(0xc9d6bd),.55):null;
+  const facing=nail?V(nailDirection).normalize():null;
   for(let j=0;j<=steps;j++){
-    const t=j/steps,center=curve.getPointAt(t);
-    const radius=r*(1-.30*t+.09*Math.sin(3*PI*t));
+    // Reserve the final three rings for a rounded pad. A single shrinking
+    // ring on the low-detail world hand made the tip look like a claw.
+    const end=shaped&&j>steps-3;
+    const angle=end?(j-steps+3)*PI/7:0;
+    const t=end?1-.11*(1-Math.sin(angle)):shaped?.89*j/(steps-3):j/steps;
+    const center=curve.getPointAt(t);
+    // Broad knuckles, a crease at each joint, then a closed, rounded pad.
+    const crease=thumb?Math.exp(-(((t-.68)/.055)**2))
+      :padded||shaped?Math.exp(-(((t-.45)/.052)**2))+Math.exp(-(((t-.74)/.046)**2)):0;
+    const root=padded?.53+.47*THREE.MathUtils.smoothstep(t,0,.17):1;
+    const pad=Math.cos(angle);
+    // A thumb has a broad web, one mobile joint and a shorter nail.
+    const web=thumb?1.26-.36*THREE.MathUtils.smoothstep(t,.10,.78):1;
+    const radius=shaped?r*web*(1.10-.25*t+.075*Math.sin(3*PI*t)-.07*crease)*pad
+      :padded?r*root*(1.12-.31*t+.09*Math.sin(3*PI*t)-.08*crease)*(t>.9?1-4.1*(t-.9):1)
+      :r*(1-.30*t+.09*Math.sin(3*PI*t));
+    const shade=c.clone().multiplyScalar(shaped?
+      .78+.33*Math.sin(PI*t)**.7-.24*crease:padded?
+      .90+.52*Math.sin(PI*t)**2-.33*crease:1-.045*Math.sin(3*PI*t));
     for(let i=0;i<sides;i++){
       const a=i*2*PI/sides;
       positions.push(...center.clone().addScaledVector(frames.normals[j],radius*Math.cos(a))
         .addScaledVector(frames.binormals[j],radius*Math.sin(a)).toArray());
-      uv.push(i/sides,t); colors.push(...c.clone().multiplyScalar(1-.045*Math.sin(3*PI*t)).toArray());
+      uv.push(i/sides,t);
+      if(nail&&t>=.80){
+        const outward=frames.normals[j].dot(facing)*Math.cos(a)+frames.binormals[j].dot(facing)*Math.sin(a);
+        const border=thumb?outward-.76-22*(t-.91)**2:outward-.74-8*(t-.89)**2;
+        colors.push(...shade.clone().lerp(nail,THREE.MathUtils.smoothstep(border,0,.13)).toArray());
+      }else colors.push(...shade.toArray());
       if(j){const a=(j-1)*sides+i,b=(j-1)*sides+(i+1)%sides;
         indices.push(a,b,a+sides,b,b+sides,a+sides);}
     }
   }
-  const tip=positions.length/3,center=curve.getPointAt(1).addScaledVector(curve.getTangentAt(1),r*.48);
+  const tip=positions.length/3,center=curve.getPointAt(1).addScaledVector(curve.getTangentAt(1),r*(shaped?.006:padded?.15:.48));
   positions.push(...center.toArray());uv.push(.5,1);colors.push(...c.toArray());
   for(let i=0;i<sides;i++)indices.push(tip,tip-sides+i,tip-sides+(i+1)%sides);
   const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));
   g.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));g.setIndex(indices);g.computeVertexNormals();
   m.add(g,color);g.setAttribute('color',new THREE.Float32BufferAttribute(colors,3));
+  if(shaped){
+    if(p.glove)g.attributes.surface.array.fill(8);
+    return;
+  }
   // The nail is a small recessed patch oriented with the curved fingertip.
   if(!p.glove){
     const point=curve.getPointAt(.98),tangent=curve.getTangentAt(.98);
@@ -997,7 +1174,8 @@ function fittedFinger(m,color,points,r,p,nailDirection=[0,0,1]){
   }
 }
 function gripPalm(m,p,x,y,z,width,height,depth,tilt=0){
-  const geometry=new THREE.SphereGeometry(1,m.world?10:20,m.world?6:12),pos=geometry.attributes.position;
+  const coarse=m.world&&weaponId!=='mergulhador';
+  const geometry=new THREE.SphereGeometry(1,coarse?10:20,coarse?6:12),pos=geometry.attributes.position;
   for(let i=0;i<pos.count;i++){
     const v=pos.getY(i),u=pos.getX(i),w=pos.getZ(i);
     if(weaponId==='roqueiro'){
@@ -1008,51 +1186,78 @@ function gripPalm(m,p,x,y,z,width,height,depth,tilt=0){
       const pads=(1-Math.cos(2*PI*z/.03945))*.003*row;
       pos.setXYZ(i,u*width*flat*(1.16-.56*row)-.009*v,
         v*height+pads-.007*Math.abs(w),z);
+    }else if(weaponId==='mergulhador'){
+      // Flatten the pad where the fingers meet it and keep a rounded heel.
+      const pad=t=>Math.sign(t)*Math.abs(t)**.80;
+      pos.setXYZ(i,pad(u)*width,pad(v)*height,pad(w)*(1-.07*v)*depth);
+    }else if(receiverGrips.has(weaponId)){
+      // Flatten the palm against the stock. The heel narrows into the
+      // wrist, while the thumb pad rises on the near edge of the fore-end.
+      const pad=t=>Math.sign(t)*Math.abs(t)**.78;
+      if(x<0){
+        const thumb=Math.max(0,-u)*Math.max(0,1-w*w);
+        pos.setXYZ(i,width*pad(u)-.019*w,height*pad(v)+.032*thumb-.012*w,depth*pad(w));
+      }else if(weaponId!=='maquinista'){
+        // Carry the heel behind the sloping backstrap and fill the web of
+        // the thumb without widening the palm across the trigger.
+        const heel=Math.max(0,w)*(1-.4*v);
+        pos.setXYZ(i,width*pad(u)*(1+.10*v)-.044*heel,
+          height*pad(v)-.005*heel,depth*pad(w)-.014*v+.010*heel);
+      }else{
+        pos.setXYZ(i,width*pad(u)*(1+.10*v),height*pad(v),
+          depth*pad(w)*(1+.08*v)-.014*v);
+      }
     }else pos.setXYZ(i,u*(1+.08*v)*width,v*height,w*(1-.13*v)*depth);
   }
   geometry.computeVertexNormals();m.add(geometry,p.glove||p.skin,x,y,z,0,0,tilt);
-  if(p.glove){
+  if(weaponId==='apicultor'){
+    geometry.attributes.surface.array.fill(8);
+    // Topstitch the glove directly along the newly tapered heel.
+    const seam=new THREE.Color(p.glove).lerp(new THREE.Color(0x51362a),.54);
+    const {widthSegments,heightSegments}=geometry.parameters;
+    const row=Math.round(heightSegments*.58)*(widthSegments+1),line=[];
+    for(let i=widthSegments*.1;i<=widthSegments*.4;i++){
+      line.push([pos.getX(row+i),pos.getY(row+i),pos.getZ(row+i)]);
+    }
+    m.tube(seam,line,.0019,'normal',8);
+    m.pieces.get('normal').at(-1).attributes.surface.array.fill(8);
+  }else if(p.glove&&weaponId!=='mergulhador'){
     const seam=new THREE.Color(p.glove).lerp(new THREE.Color(0x313139),.37);
     m.tube(seam,[[x-width*.76,y-height*.23,z+depth*.57],
       [x,y-height*.30,z+depth*.99],[x+width*.76,y-height*.23,z+depth*.57]],.0027,'normal',8);
     m.pieces.get('normal').at(-1).attributes.surface.array.fill(7);
   }
 }
-triggerHand=function(m,p,{x=.042,y=-.102,z=.115}={}){
+triggerHand=function(m,p,{x=.042,y=-.102,z=.115,handle}={}){
   const c=p.glove||p.skin;
+  if(weaponId==='mergulhador'){diverTrigger(m,p);return;}
   if(weaponId==='geada'){wandHand(m,p);return;}
-  if(weaponId==='apicultor'){hiveHand(m,p);return;}
+  if(handle){pistolHand(m,p,handle);return;}
   sleeve(m,p,1,[x+.035,y-.065,z+.043],[x+.19,y-.26,z+.33],.058);
   gripPalm(m,p,x+.030,y-.032,z+.023,.051,.084,.046,-.16);
-  if(weaponId==='arqueiro'){
-    // Two drawing fingers hook around the nock at the arrow's original
-    // y=.045, z=.05. Ring and little finger remain curled into the palm.
-    fittedFinger(m,c,[[x+.043,y+.024,z+.020],[x+.038,y+.066,z-.012],
-      [x+.004,y+.071,z-.038],[x-.016,y+.059,z-.038]],.014,p);
-    fittedFinger(m,c,[[x+.046,y-.005,z+.021],[x+.041,y+.034,z-.016],
-      [x+.008,y+.052,z-.032],[x-.016,y+.047,z-.038]],.013,p);
-    for(let i=0;i<2;i++)fittedFinger(m,c,[[x+.045,y-.028-i*.023,z+.017],
-      [x+.036,y-.025-i*.023,z-.017],[x+.003,y-.035-i*.023,z-.028]],.012-i*.001,p);
-    fittedFinger(m,c,[[x-.005,y-.005,z+.037],[x-.021,y+.021,z+.021],
-      [x-.014,y+.038,z-.012]],.016,p);
-  }else{
-    for(let i=0;i<3;i++){
-      const yy=y-.012-i*.028;
-      fittedFinger(m,c,[[x+.042,yy,z+.026],[x+.040,yy,z-.002],
-        [x+.018,yy-.002,z-.023],[x-.012,yy-.008,z-.023]],.015-i*.001,p);
-    }
-    fittedFinger(m,c,[[x+.044,y+.036,z+.025],[x+.041,y+.070,z-.008],
-      [x+.012,y+.068,z-.052]],.015,p);
-    fittedFinger(m,c,[[x-.005,y-.020,z+.039],[x-.026,y+.004,z+.025],
-      [x-.021,y+.018,z-.002]],.017,p);
+  for(let i=0;i<3;i++){
+    const yy=y-.012-i*.028;
+    fittedFinger(m,c,[[x+.042,yy,z+.026],[x+.040,yy,z-.002],
+      [x+.018,yy-.002,z-.023],[x-.012,yy-.008,z-.023]],.015-i*.001,p);
   }
+  fittedFinger(m,c,[[x+.044,y+.036,z+.025],[x+.041,y+.070,z-.008],
+    [x+.012,y+.068,z-.052]],.015,p);
+  fittedFinger(m,c,[[x-.005,y-.020,z+.039],[x-.026,y+.004,z+.025],
+    [x-.021,y+.018,z-.002]],.017,p);
   if(!p.glove)woundStitch(m,x+.016,y-.038,z+.064,p.shade);
 };
 supportHand=function(m,p,{x=-.045,y=-.081,z=-.18,round=.050}={}){
   const c=p.glove||p.skin;
   if(weaponId==='roqueiro'){fretHand(m,p);return;}
-  if(weaponId==='mergulhador')z-=.023;
-  if(weaponId==='bomba'){y-=.009;round+=.009;}
+  if(weaponId==='mergulhador'){diverSupport(m,p,z);return;}
+  if(weaponId==='arqueiro'){
+    sleeve(m,p,-1,[-.090,-.106,-.181],[-.405,-.405,.002],.064);
+    bowGrip(m,p);return;
+  }
+  if(weaponId==='bomba'||weaponId==='cuspidor'||weaponId==='maquinista'||weaponId==='medico'){
+    cradle(m,p,z);
+    return;
+  }
   sleeve(m,p,-1,[x-.035,y-.05,z+.065],[x-.21,y-.24,z+.30],.053);
   gripPalm(m,p,x-.003,y-.020,z,.062,.048,.064,-.18);
   for(let i=0;i<4;i++){
@@ -1066,64 +1271,195 @@ supportHand=function(m,p,{x=-.045,y=-.081,z=-.18,round=.050}={}){
   if(!p.glove)woundStitch(m,x-.030,y-.048,z+.034,p.shade);
 };
 
+// Seat the palm against each fore-end. Fingers reach under the receiver
+// and turn up its outer face. The thumb stays on the near side.
+function cradle(m,p,z){
+  const c=p.skin,barrel=weaponId==='bomba',steam=weaponId==='maquinista';
+  const width=barrel?.146:steam?.086:weaponId==='medico'?.085:.075;
+  const floor=barrel?-.112:steam?-.113:weaponId==='medico'?-.069:-.077;
+  const x=barrel?-.103:-width-.008,y=floor-.021;
+  sleeve(m,p,-1,[x,y-.034,z+.050],[x-.326,y-.283,z+.220],barrel?.078:.070);
+  // A single cupped surface runs from the heel to the knuckles. The
+  // broader barrel seats deeper between the thumb and index finger.
+  const heel=barrel?-.051:x+.043;
+  gripPalm(m,p,heel,y-.014,z+.008,barrel?.096:.082,.042,.078,.09);
+  for(let i=0;i<4;i++){
+    const f=z+(i-1.5)*.036,r=.020-i*.0012;
+    const lift=[-.006,.002,0,-.012][i];
+    if(barrel){
+      // Follow the circular staves instead of cutting through the wood.
+      const arc=[-2.03,-1.77,-1.51,-1.23,-.97,-.74+i*.045];
+      const points=arc.map((a,j)=>[
+        .158*Math.cos(a),.034+.158*Math.sin(a),f-.002*j]);
+      fittedFinger(m,c,points,r,p,[1,-1,0]);
+    }else if(steam){
+      // Follow the cylindrical grip through the last joint. A tangent
+      // fingertip stays on the wood instead of pointing into empty space.
+      const arc=[-1.98,-1.62,-1.24,-.88,-.50,-.18+i*.028,-.05+i*.042];
+      fittedFinger(m,c,arc.map((a,j)=>{
+        const reach=.079+r*(1.05-.035*j);
+        return [reach*Math.cos(a),-.032+reach*Math.sin(a),f-.002*j];
+      }),r,p,[1,.12,0]);
+    }else{
+      const top=weaponId==='medico'?-.023:-.015;
+      fittedFinger(m,c,[[x+.041,y-.009,f],[.005,y+.003,f],
+        [width-.024,y+.006,f-.002],[width+.007,y+.022,f-.005],
+        [width+.013,top-.017+lift,f-.009],[width+.011,top+lift,f-.013]],r,p,[1,.1,0]);
+    }
+  }
+  // The thenar pad starts inside the heel and rises along the near side.
+  // Offset the last joint around the pipe and the injector's enamel plate.
+  const thumb=steam?-.037:weaponId==='medico'?-.026:-.020;
+  fittedFinger(m,c,barrel?
+    [[-.085,y-.003,z+.029],[-.112,-.084,z+.017],[-.141,-.044,z-.007],
+      [-.156,-.007,z-.036],[-.160,.009,z-.068]]:
+    [[x+.025,y-.008,z+.025],[x+.002,y+.011,z+.022],[x-.009,y+.038,z+.006],
+      [x-(steam?.008:.015),thumb-.010,z-.025],[x-(steam?.004:.013),thumb,z-.059]],steam?.028:.025,p,[-1,.43,.32],!steam);
+}
+
+// The diver's deep timber fore-end and underslung spool need a cradle,
+// not the cylindrical grip of a pistol. Both rigs use these wrist sockets.
+function diverSupport(m,p,z){
+  const c=p.glove;
+  sleeve(m,p,-1,[-.088,-.148,z+.050],[-.460,-.410,z+.212],.113);
+  gripPalm(m,p,-.025,-.114,z+.006,.089,.047,.083,.18);
+  // Four fingers start under the wood and curl up its far side. The
+  // opposing thumb lies along the camera-facing side, ahead of the clamp.
+  for(let i=0;i<4;i++){
+    const f=z+(i-1.5)*.037,r=.0215-i*.0009;
+    const top=[-.015,-.006,-.016,-.031][i];
+    fittedFinger(m,c,[[-.016,-.110,z+.74*(f-z)],[.035,-.107,f],[.073,-.081,f-.002],
+      [.082,-.046,f-.010],[.077,top,f-.022+i*.005]],r,p);
+  }
+  gripPalm(m,p,-.077,-.093,z+.025,.041,.054,.066,-.32);
+  fittedFinger(m,c,[[-.081,-.091,z+.044],[-.096,-.061,z+.014],
+    [-.093,-.042,z-.020],[-.086,-.039,z-.058],[-.081,-.035,z-.084]],.026,p);
+}
+
+function diverTrigger(m,p){
+  const c=p.glove;
+  sleeve(m,p,1,[.116,-.208,.202],[.254,-.352,.425],.113);
+  gripPalm(m,p,.083,-.190,.161,.046,.072,.058,-.16);
+  // Stagger the knuckles over the sloping grip. The little finger is
+  // shorter, with the middle and ring fingers tucked under the thumb.
+  for(let i=0;i<3;i++){
+    const y=-.182-.032*i, z=.130+.014*i, r=.0225-i*.0013;
+    fittedFinger(m,c,[[.081,y+.009,z+.020],[.079,y,z-.017],
+      [.054,y-.009,z-.043],[.013,y-.017,z-.055],
+      [-.027,y-.015,z-.048],[-.051,y-.008,z-.031],
+      [-.058+i*.003,y-.005,z+.006-.009*i]],r,p);
+  }
+  // The index reaches into the guard. The thumb wraps the backstrap
+  // below the heel rather than disappearing into the stock.
+  fittedFinger(m,c,[[.090,-.157,.156],[.085,-.135,.105],
+    [.067,-.130,.070],[.044,-.144,.039],[.014,-.151,.022],
+    [-.008,-.150,.023]],.0205,p);
+  fittedFinger(m,c,[[.084,-.171,.193],[.032,-.159,.211],
+    [-.023,-.150,.201],[-.057,-.143,.169],[-.070,-.141,.128],
+    [-.070,-.149,.090]],.027,p);
+}
+
 function fretHand(m,p){
   const c=p.skin;
   // Left hand: the index is nearest the headstock (-Z). The palm lies
   // below the neck, and the forearm rises from the player's left.
   sleeve(m,p,-1,[.070,-.062,-.342],[.174,-.226,-.477],.047);
-  gripPalm(m,p,.061,-.027,-.318,.033,.055,.084,.10);
+  gripPalm(m,p,.064,-.025,-.318,.037,.057,.087,.10);
   // The thumb stays on the back of the neck while the fingers change chords.
-  fittedFinger(m,c,[[.065,-.037,-.355],[.036,-.039,-.350],
-    [.016,-.033,-.329],[-.011,-.031,-.322],[-.034,-.012,-.317],
-    [-.038,.003,-.315]],.025,p,[.15,-.74,.86]);
+  fittedFinger(m,c,[[.065,-.040,-.356],[.042,-.047,-.350],
+    [.012,-.041,-.333],[-.019,-.034,-.324],[-.042,-.019,-.320],
+    [-.051,.003,-.322],[-.050,.020,-.327]],.026,p,[-1,-.22,.45]);
 }
 
 function fretFingers(b,p){
-  const fingers=[[-.376,-.018,.0167],[-.337,.018,.0175],[-.297,.030,.016],[-.257,.006,.0144]];
-  for(let i=0;i<fingers.length;i++){
-    const [z,x,r]=fingers[i],arch=[.116,.128,.122,.109][i];
-    // Start inside the left side of the palm, clear the edge of the neck,
-    // then bend down onto an actual string, just behind its fret.
+  // Fret position, string, knuckle height and finger radius. The strings
+  // rise from the nut to the bridge, so the pads follow the same incline.
+  const fingers=[[-.376,.018,.127,.0178],[-.337,-.018,.142,.0185],
+    [-.297,-.030,.135,.017],[-.257,-.006,.120,.0153]];
+  for(const [i,[z,x,arch,r]] of fingers.entries()){
     const spread=(i-1.5)*.007;
     const joint=[.058,.002,z-spread];
-    b.add('fret-'+i,m=>fittedFinger(m,p.skin,[joint,[.069,.036,z-spread*.8],
-      [.062,arch-.034,z-.003],[.046,arch-.008,z-.002],
-      [-x+.012,arch,z],[-x,.087+r*.58,z]],r,p,[.7,.85,.25]),joint);
+    const contact=.084+.018*(z+.557)/.722+r*.09;
+    b.add('fret-'+i,m=>fittedFinger(m,p.skin,[joint,[.074,.035,z-spread*.8],
+      [.070,arch-.042,z-.003],[.052,arch-.009,z-.002],
+      [x+.014,arch,z],[x+.003,contact+.014,z],[x,contact,z]],r,p,[.9,.4,.22]),joint);
   }
 }
-function hiveHand(m,p){
-  const c=p.glove;
-  sleeve(m,p,1,[.067,-.191,.129],[.202,-.320,.321],.058);
-  gripPalm(m,p,.057,-.145,.112,.035,.067,.041,-.04);
-  const gripCenter=y=>.067+(.118-.067)*(-y-.012)/.208;
-  const gripRadius=y=>.055-(.055-.041)*(-y-.012)/.208;
+
+function pickHand(m,p){
+  sleeve(m,p,1,[.127,-.006,.18],[.28,-.24,.36],.060);
+  gripPalm(m,p,.096,.055,.144,.042,.071,.073,.91);
+  // Pinch the pick between the thumb and the curled index. Leave the
+  // point exposed to sweep the strings with the original strum pivot.
+  m.poly(0xffe0a3,.013,.089,.065,[[-.013,.012],[.018,.012],[.004,-.022]],.01,.004,-PI/2);
+  fittedFinger(m,p.skin,[[.101,.050,.114],[.083,.066,.092],[.062,.074,.072],
+    [.040,.073,.060],[.016,.068,.061]],.021,p,[0,-1,0]);
+  fittedFinger(m,p.skin,[[.075,.068,.101],[.048,.105,.096],[.024,.116,.085],
+    [.012,.111,.069],[.023,.108,.061]],.0175,p,[0,.9,-.5]);
   for(let i=0;i<3;i++){
-    const y=-.119-i*.033,z=gripCenter(y),r=gripRadius(y)+.010;
-    // The fingers surround the front of the sloped pistol grip. Their
-    // tips emerge on the camera-facing side of the wooden handle.
-    const points=[.08,-.60,-1.45,-2.25,-3.04,-3.42].map((a,j)=>[
-      r*Math.cos(a),y-j*.0009,z+r*Math.sin(a)]);
-    fittedFinger(m,c,points,.016-i*.001,p);
+    const z=.130+i*.031,x=.040+.008*i;
+    fittedFinger(m,p.skin,[[.079,.070,z],[.053,.103,z],[x,.128,z],
+      [x+.016,.138,z-.004],[x+.039,.126,z-.009]],.0165-i*.0015,p,[.45,.9,0]);
   }
-  // The index passes through the guard's opening to rest against the
-  // trigger. The thumb meets the left side from behind the grip.
-  fittedFinger(m,c,[[.057,-.091,.106],[.041,-.076,.057],
-    [.015,-.086,.025],[.002,-.102,.029]],.015,p);
-  fittedFinger(m,c,[[.046,-.117,.143],[.018,-.091,.145],
-    [-.023,-.090,.131],[-.049,-.102,.103]],.018,p);
+}
+function pistolHand(m,p,handle){
+  const c=p.glove||p.skin,back=handle.z;
+  sleeve(m,p,1,[.067,-.184,back+.043],[.248,-.352,back+.254],.068);
+  const steam=weaponId==='maquinista';
+  gripPalm(m,p,.068,-.159,back+.019,.040,.065,steam?.065:.060,-.06);
+  for(let i=0;i<3;i++){
+    // Stagger the knuckles along the grip's slope, then fold each distal
+    // joint back towards the heel. The little finger has a shorter reach.
+    const y=-.137-i*.033,t=(handle.y+.068-y)/.208;
+    const z=back-.026+.051*t,r=.055-.014*t+.015;
+    // Clear the brass guard with the middle joint and tuck the pinky
+    // against the ferrule. The steam gun has a deeper, straighter grip.
+    const drop=[.003,.007,.014,.029,.026,.017,.006];
+    const spread=[0,0,0,0,-.008-i*.002,-.004,.007];
+    const points=[.22,-.49,-1.22,-2.02,-2.84,-3.47,-3.94+i*.16].map((a,j)=>{
+      const bend=Math.sin(PI*j/6);
+      const jointY=y-.008*bend-.001*j;
+      if(steam)return [r*Math.cos(a),jointY,z+r*Math.sin(a)];
+      return [r*Math.cos(a)+spread[j],jointY-drop[j]*(1-.19*i),
+        z+r*Math.sin(a)+(i===2?.012*bend:0)+(j===6?.004:0)];
+    });
+    fittedFinger(m,c,points,(steam?.0205:.0185)-i*.0012,p,[-.8,.14,.7]);
+  }
+  // Curl the index over the trigger and leave the brass guard exposed.
+  const trigger=handle.guard-.009;
+  fittedFinger(m,c,[[.072,-.120,back+.017],[.074,-.112,back-.028],
+    [.052,-.105,trigger-.009],[.019,-.102,trigger-.019],
+    [-.008,-.103,trigger-.015],[-.027,-.107,trigger+.001]],.0185,p,[-1,.2,-.5]);
+  // Keep the web of the thumb below the deep stock. The thumb crosses
+  // the backstrap and presses against the grip above the middle finger.
+  const y=weaponId==='bomba'||weaponId==='maquinista'?-.133:weaponId==='cuspidor'?-.123:-.113;
+  if(!steam){
+    fittedFinger(m,c,[[.054,-.162,back+.056],[.023,y-.032,back+.069],
+      [-.008,y-.013,back+.067],[-.037,y-.004,back+.054],
+      [-.055,y-.005,back+.035],[-.061,y-.010,back+.013]],.024,p,[-1,.45,.30],true);
+    return;
+  }
+  fittedFinger(m,c,[[.066,-.152,back+.052],[.035,y-.016,back+.068],
+    [-.009,y-.008,back+.072],[-.047,y,back+.055],
+    [-.063,y-.004,back+.024],[-.065,y-.009,back-.003]],.025,p,[-1,.20,0]);
 }
 function wandHand(m,p){
   const c=p.skin;
   sleeve(m,p,1,[.060,-.120,.110],[.197,-.262,.304],.057);
-  gripPalm(m,p,.044,-.084,.071,.037,.045,.067,.08);
-  for(let i=0;i<4;i++){
-    const z=.018+i*.031,r=.065;
-    const points=[-.68,-1.45,-2.13,-2.74,-3.28].map(a=>[
-      r*Math.cos(a),-.027+r*Math.sin(a),z]);
-    fittedFinger(m,c,points,.0147-i*.0008,p,[-.7,.5,.2]);
+  gripPalm(m,p,.047,-.089,.069,.042,.045,.075,.17);
+  // Stagger the four knuckles between the silver bands and curl the
+  // fingertips over the braid. The little finger stops lower on the grip.
+  const fingers=[[.021,.0177,4.12],[.054,.018,4.28],[.086,.0166,4.15],[.115,.0147,3.91]];
+  for(const [z,r,curl] of fingers){
+    const points=[1.02,1.50,2.06,2.53,3.05,3.48,curl-.23,curl].map((a,j)=>{
+      const reach=.058+r*[1,1.13,1.15,1.02,1.04,.97,.89,.73][j];
+      return [reach*Math.cos(a),-.027-reach*Math.sin(a),z+.004-.007*Math.sin(PI*j/7)];
+    });
+    fittedFinger(m,c,points,r,p,[-.48,.87,.20]);
   }
-  fittedFinger(m,c,[[.068,-.077,.110],[.072,-.038,.115],
-    [.036,.016,.116],[.001,.030,.108]],.017,p);
+  fittedFinger(m,c,[[.066,-.086,.105],[.079,-.058,.118],
+    [.081,-.016,.113],[.064,.018,.103],[.037,.042,.090],
+    [.008,.049,.078]],.023,p,[.15,1,.28]);
 }
 function guitarHead(m){
   // The tapered nut leads into a shaped lacquered headstock with a softly
@@ -1173,13 +1509,17 @@ export function equipWeapon(actor,id){
     wrist.position.set(-side*.005,-.169,.049);
     actor.root.getObjectByName((side>0?'right':'left')+'Fore').add(wrist);
   }
-  const toWorld=([x,y,z])=>[x,y,-z];
-  const fixed=new Sculpture(true), spear=new Sculpture(true);
+  // Preserve handedness on the rifles when changing from -Z to +Z.
+  const rifle=id==='mergulhador'||id==='maquinista';
+  const toWorld=([x,y,z])=>[rifle?-x:x,y,-z];
+  const fixed=new Sculpture(true), attachment=new Sculpture(true);
   const mount={add(name,draw){
     if(name==='support'&&['geada','apicultor'].includes(id))return;
-    const part=name==='harpoon'?spear:fixed;
+    const removable=name==='harpoon'||name.startsWith('steam-');
+    const part=removable?attachment:fixed;
     part.wrist=null;
-    draw(part);
+    if(rifle)refineWeaponPart(id,name,part,draw,weaponPalette);
+    else draw(part);
     if(part.wrist){
       const wrist=new THREE.Object3D();
       wrist.name=name==='support'?'support-wrist':'trigger-wrist';
@@ -1198,15 +1538,18 @@ export function equipWeapon(actor,id){
     const meshes=part.finish();
     if(!meshes.length)return;
     const geometry=mergeGeometries(meshes.map(m=>m.geometry),false);
-    geometry.scale(1,1,-1);
-    const index=geometry.index.array;
-    for(let i=0;i<index.length;i+=3)[index[i],index[i+1]]=[index[i+1],index[i]];
+    if(rifle)geometry.rotateY(PI);
+    else{
+      geometry.scale(1,1,-1);
+      const index=geometry.index.array;
+      for(let i=0;i<index.length;i+=3)[index[i],index[i+1]]=[index[i+1],index[i]];
+    }
     const mesh=new THREE.Mesh(geometry,material());
     mesh.name=name;
     weapon.add(mesh);
   }
   attach(fixed,'npc-receiver');
-  attach(spear,'npc-harpoon');
+  attach(attachment,id==='maquinista'?'npc-steam':'npc-harpoon');
   if(id==='bomba'){
     // Seat the removable payload in the launcher. Its separate pivot still
     // follows release and recovery, independent of the stock and fingers.

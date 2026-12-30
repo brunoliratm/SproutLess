@@ -4,6 +4,7 @@
 import * as T from 'three';
 import {Kit} from './details.mjs';
 import {soloDoMapa,tufo} from './folhagem.mjs';
+import {bankLook,drawLookout} from './relevo.mjs';
 
 const {PI,sin,cos}=Math;
 const rock=new T.IcosahedronGeometry(1,0);
@@ -125,8 +126,8 @@ function lanes(k,plan,p){
         }else if(i%3===0){
             for(let j=-1;j<2;j++)k.part(tufo,[x+j*.08,0,z],[.54,k.rand(.43,.70),.52],
                 j?p[6]:p[1],[.04,a0+j,j*-.12],'ground');
-        }else if(plan.id==='fungos'&&i%5===0){
-            k.rod([x,0,z],[x,.145,z],.031,p[2]);
+        }else if(plan.id==='fungos'&&i%5===0&&k.canPlant(x,z,.12)){
+            k.rod([x,-.08,z],[x,.145,z],.031,p[2]);
             k.ball([x,.16,z],[.1,.056,.1],i%2?p[4]:p[7],[0,0,0],'light');
         }else{
             k.part(rock,[x,.024,z],[k.rand(.08,.21),k.rand(.023,.07),k.rand(.04,.12)],
@@ -138,41 +139,10 @@ function lanes(k,plan,p){
 // These rises have the exact same treads as the movement and shot geometry.
 // The varied shoulders frame a continuous path between the two low ends.
 function embankments(k,plan,p){
-    const timber=plan.id==='farol',metal=plan.id==='porto';
-    const paved=timber||metal||plan.id==='canais'||plan.id==='outono';
-    const side=timber?'#725846':p[5],cap=timber?'#bd936a':paved?p[2]:p[1];
-    for(const {alongX,boxes,steps} of plan.banks){
-        for(const [i,o] of boxes.entries()){
-            const len=alongX?o.w:o.d,span=alongX?o.d:o.w;
-            const pos=(u,v,h)=>[o.x+(alongX?u:v),h,o.z+(alongX?v:u)];
-            const slab=(u,v,h,w,d,t,c)=>k.box(pos(u,v,h),[alongX?w:d,t,alongX?d:w],c);
-            slab(0,0,o.h*.5,len,span,o.h,side);
-            const divided=i===steps?4:1;
-            for(let j=0;j<divided;j++){
-                const u=len*((j+.5)/divided-.5);
-                slab(u,0,o.h-.009,len/divided-.022,span-.04,.044,cap);
-                if(!paved)slab(u,0,o.h+.009,len/divided-.026,k.rand(2.1,2.57),.019,p[0]);
-            }
-            for(const sign of [-1,1]){
-                const edge=sign*(span*.5-.27);
-                if(paved){
-                    slab(0,edge,o.h+.007,len-.06,.18,.044,p[3]);
-                    slab(0,edge-sign*.2,o.h+.009,len*.63,.075,.03,p[4]);
-                    for(const h of [.18,.92,1.58]){
-                        if(h<o.h-.09)slab(0,sign*(span*.5),h,len-.04,.09,.13,p[3]);
-                    }
-                }else{
-                    // Tufts and small pieces of rock on the exposed strata.
-                    for(let j=0;j<2;j++){
-                        const v=sign*(span*.5-.075);
-                        k.part(rock,pos(k.rand(-.23,.23)*len,v,o.h*.48),[.39,o.h*.61,.39],
-                            k.choose([p[3],p[5],p[1]]),[0,k.rand(),0]);
-                    }
-                    if(i%3!==1)for(let j=-1;j<=1;j++)k.part(tufo,pos(0,edge+j*.078,o.h),
-                        [.54,k.rand(.5,.76),.61],j?p[6]:p[7],[.06,j*1.01,j*.12],'ground');
-                }
-            }
-        }
+    const cap=plan.id==='farol'?'#bd936a':p[2];
+    for(const bank of plan.banks){
+        drawLookout(k,bank,{cap,trim:p[5]});
+        bankLook(k,bank,{soil:[p[3],p[5],p[0]],turf:[p[1],p[6],p[0]],cap,accent:p[7]},plan.id);
     }
 }
 
@@ -441,11 +411,11 @@ function panorama(k,plan,p,asset,animate){
 
 export function drawDistrict(asset,plan,animate){
     const p=palettes[plan.id];
-    const k=new Kit(9241+plan.id.charCodeAt(0));
+    const k=new Kit(9241+plan.id.charCodeAt(0),null,plan.canPlant);
     ground(asset,plan,p);
     railway(asset,plan,p);
     lanes(k,plan,p);
     embankments(k,plan,p);
     panorama(k,plan,p,asset,animate);
-    k.flush(asset);
+    k.flush(asset,soloDoMapa(plan.id));
 }

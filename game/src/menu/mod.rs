@@ -11,7 +11,7 @@ use crate::{
     profile::{hero, mode, side_choice, undead, world, Profile, Settings, Summary, KEYS},
     scene::{Backdrop, Figure},
 };
-use broto_sim::{ballistics, data, Game};
+use broto_sim::{ballistics, data, Game, Skin};
 use glam::Vec2;
 use std::collections::HashMap;
 
@@ -95,6 +95,8 @@ pub enum Act {
     ToggleClip,
     Lineup(bool),
     Pick(usize),
+    Looks(bool),
+    Skin(Skin),
     Side(bool),
     #[cfg(not(target_arch = "wasm32"))]
     Try,
@@ -149,6 +151,7 @@ pub struct Menu {
     pub tab: Tab,
     pub mode_preview: Option<ModePreview>,
     pub show_rivals: bool,
+    pub show_skins: bool,
     pub option: usize,
     pub bind: Option<usize>,
     pub book_zombie: bool,
@@ -188,6 +191,7 @@ impl Default for Menu {
             tab: Tab::Mode,
             mode_preview: None,
             show_rivals: false,
+            show_skins: false,
             option: 0,
             bind: None,
             book_zombie: false,
@@ -227,6 +231,7 @@ impl Menu {
             self.toast_until = 0.;
         }
         self.page = page;
+        self.show_skins = false;
         self.mode_preview = None;
         self.show_rivals = false;
         self.bind = None;
@@ -671,6 +676,7 @@ impl Menu {
                 foe.state.attack = ((t * 1.1).sin() - 0.77).max(0.) * 3.3;
                 plan.figures.push(foe);
                 let mut lead = featured(&p_plant(p).id, 783., 348., 642., 534., -0.42);
+                lead.skin = p.skin_for(lead.id);
                 lead.state.special = (t * 0.87).sin().max(0.) * 0.36;
                 plan.figures.push(lead);
             }
@@ -681,6 +687,9 @@ impl Menu {
                 let scale = 0.78 + plan.pan * 0.22;
                 let height = if id == "medico" { 384. } else { 419. };
                 let mut model = featured(id, room::FOCUS_X, 0., 385., height, -0.18);
+                if !self.lan.is_editing() {
+                    model.skin = c.skin.for_hero(id);
+                }
                 // The same ground contact is used during selection, rotation
                 // and Surge. Only the gallery needs the full sideways entrance.
                 // Pan out with the transforming silhouette. Tall plumes and
@@ -691,10 +700,11 @@ impl Menu {
                     "geada" | "roqueiro" | "apicultor" | "pimenta" | "dioneia" => 0.09,
                     _ => 0.058,
                 };
+                let floor = 558.;
                 let size = scale * (1. - pop * 0.045 - model.state.surge * margin);
                 model.area = r(
                     room::FOCUS_X - 190. * size,
-                    558. - height * size,
+                    floor - height * size,
                     380. * size,
                     height * size,
                 );
@@ -721,6 +731,7 @@ impl Menu {
                 plan.map = "sala";
                 plan.pan = self.room_zoom();
                 let mut model = Figure::at(&h.id, 897., 365., 404., 362., -0.29);
+                model.skin = c.skin.for_hero(&h.id);
                 model.state.ranged = matches!(h.id.as_str(), "medico" | "cartografo");
                 plan.figures.push(model);
             }
@@ -741,6 +752,7 @@ impl Menu {
                 } else {
                     featured(id, 897., 236., 410., 310., -0.29)
                 };
+                f.skin = p.skin_for(id);
                 if !self.reduced {
                     if let Some(demo) = &self.book_demo {
                         let wind = book_windup(id);
@@ -994,6 +1006,63 @@ fn p_plant(p: &Profile) -> &'static broto_sim::Hero {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn focus_does_not_change_the_selected_look_or_another_seats_choice() {
+        let mut p = Profile::default();
+        p.config.plant = "maracuja".into();
+        p.config.mode = "equipes".into();
+        p.equip("maracuja", Skin::Aurora);
+        let mut menu = Menu::default();
+        menu.open(Page::Setup);
+        menu.tab = Tab::Character;
+        menu.focus = Some(Act::Skin(Skin::Original));
+        assert_eq!(menu.backdrop(&p).figures[0].skin, Skin::Aurora);
+        menu.show_skins = true;
+        assert_eq!(menu.backdrop(&p).figures[0].skin, Skin::Aurora);
+        menu.focus = Some(Act::Skin(Skin::Aviator));
+        assert_eq!(menu.backdrop(&p).figures[0].skin, Skin::Aurora);
+        menu.focus = Some(Act::Skin(Skin::Cosmonaut));
+        assert_eq!(menu.backdrop(&p).figures[0].skin, Skin::Aurora);
+        menu.focus = None;
+        assert_eq!(menu.backdrop(&p).figures[0].skin, Skin::Aurora);
+        let mut other = p.config.clone();
+        other.skin = Skin::Original;
+        menu.open(Page::Lan);
+        menu.lan = Lobby::new(&p.config);
+        menu.lan.guests.push(Some(other.clone()));
+        menu.lan.seats.push((0, 0));
+        menu.lan.view = LanView::Ready;
+        let choices = |m: &Menu| {
+            m.backdrop(&p)
+                .figures
+                .iter()
+                .map(|f| (f.id, f.skin))
+                .collect::<Vec<_>>()
+        };
+        let expected = [("maracuja", Skin::Aurora), ("maracuja", Skin::Original)];
+        assert_eq!(choices(&menu), expected);
+        menu.lan.view = LanView::Waiting;
+        menu.lan.friend = Some(p.config.clone());
+        menu.lan.config = other;
+        menu.lan.guest_index = Some(0);
+        assert_eq!(choices(&menu), expected);
+    }
+
+    #[test]
+    fn costume_card_and_surge_preview_have_distinct_hover_targets() {
+        let mut menu = Menu::default();
+        let p = Profile::default();
+        menu.open(Page::Setup);
+        menu.tab = Tab::Character;
+        menu.show_skins = true;
+        menu.pointer(Vec2::new(1090., 475.));
+        menu.update(0.4, &p.settings);
+        assert_eq!(menu.surge_progress, 0.);
+        menu.pointer(Vec2::new(1090., 578.));
+        menu.update(0.4, &p.settings);
+        assert_eq!(menu.surge_progress, 1.);
+    }
+
     #[test]
     fn surge_preview_follows_hover_rebinding_and_reduced_motion() {
         use crate::controls::Scancode as Key;

@@ -418,9 +418,28 @@ mod tests {
         None
     }
 
+    fn outfits(
+        ids: impl IntoIterator<Item = &'static str>,
+    ) -> impl Iterator<Item = (&'static str, Model)> {
+        ids.into_iter().flat_map(|id| {
+            let original = actor(id);
+            let dressed = crate::UNDEAD_WEAPON_IDS.contains(&id).then(|| {
+                let mut model = original.clone();
+                model.apply_costume();
+                (id, model)
+            });
+            std::iter::once((id, original)).chain(dressed)
+        })
+    }
+
     #[test]
     fn bow_limbs_and_string_clear_the_costume() {
-        let model = actor("arqueiro");
+        for (_, model) in outfits(["arqueiro"]) {
+            check_bow(model);
+        }
+    }
+
+    fn check_bow(model: Model) {
         let mut errors = std::collections::BTreeMap::new();
         for pitch in [-0.65, 0., 0.65] {
             for yaw in [-0.45, 0., 0.45] {
@@ -474,8 +493,7 @@ mod tests {
 
     #[test]
     fn all_zombie_forearms_clear_face_and_jacket_across_actions() {
-        for id in crate::ZOMBIE_IDS {
-            let model = actor(id);
+        for (id, model) in outfits(crate::ZOMBIE_IDS) {
             for i in 0..32 {
                 let state = State {
                     movement: if (1..=4).contains(&i) { 1. } else { 0. },
@@ -637,15 +655,7 @@ mod tests {
 
     #[test]
     fn hive_mount_rests_on_the_animated_costume_after_upload() {
-        for id in [
-            "marujo",
-            "apicultor",
-            "maquinista",
-            "bomba",
-            "arqueiro",
-            "ferreiro",
-        ] {
-            let mut model = actor(id);
+        for (id, mut model) in outfits(crate::UNDEAD_WEAPON_IDS) {
             let b = model.back.clone().unwrap();
             let node = model.parts[b.part].node;
             let jacket = model
@@ -671,6 +681,12 @@ mod tests {
                 let contact = local.w_axis.truncate();
                 assert!(local.z_axis.truncate().dot(Vec3::Z) > 0.999);
                 assert!(
+                    jacket.iter().all(|p| (p.x - contact.x).abs() > 0.155
+                        || (p.y - contact.y).abs() > 0.16
+                        || p.z + 0.001 >= contact.z),
+                    "{id}: hive embedded in the back of the jacket at {contact:?}"
+                );
+                assert!(
                     jacket.iter().any(|p| (p.z - contact.z).abs() < 0.001
                         && (p.x - contact.x).abs() < 0.16
                         && (p.y - contact.y).abs() < 0.17),
@@ -682,7 +698,7 @@ mod tests {
 
     #[test]
     fn guns_clear_both_jacket_and_face() {
-        for id in [
+        for (id, model) in outfits([
             "mergulhador",
             "bomba",
             "medico",
@@ -690,8 +706,7 @@ mod tests {
             "geada",
             "apicultor",
             "cartografo",
-        ] {
-            let model = actor(id);
+        ]) {
             for (i, (raise, pitch, yaw)) in [
                 (0., 0., 0.),
                 (0.16, 0.32, 0.),

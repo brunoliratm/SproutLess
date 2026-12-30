@@ -64,13 +64,17 @@ class Sculpture {
       bevelSize:bevel,bevelThickness:bevel,bevelSegments:2,steps:1,curveSegments:12});
     g.translate(0,0,d-thickness/2);this.add(g,color,glow);
   }
-  finish(root) {
+  finish(root,surface,name) {
     for(const [glow,pieces] of this.parts){
       const g=mergeGeometries(pieces,false);
       pieces.forEach(p=>p.dispose());
+      if(surface!==undefined){
+        const tags=new Uint8Array(g.attributes.position.count).fill(surface);
+        g.setAttribute('surface',new THREE.Uint8BufferAttribute(tags,1));
+      }
       const material=new THREE.MeshStandardMaterial({vertexColors:true,roughness:.65,
         emissive:glow?0xff681d:0,emissiveIntensity:glow?.77:0});
-      const mesh=new THREE.Mesh(g,material);mesh.name=glow?'brasas':'escultura';
+      const mesh=new THREE.Mesh(g,material);mesh.name=name??(glow?'brasas':'escultura');
       root.add(mesh);
     }
   }
@@ -118,7 +122,7 @@ function stem(m,color,light,end,pitaya=false) {
     ?[local([.22,-.25,.43]),local([.12,-.135,.25]),[-.006,-.075,.015],[0,.065,0],end]
     :[local(lilyWrist),[.007,-.023,.007],[0,.085,0],[0,.265,0],end];
   const curve=new THREE.CatmullRomCurve3(points.map(V)),n=52,sides=60,frames=curve.computeFrenetFrames(n,false);
-  const radii=pitaya?[.046,.054,.046,.043,.033]:[.052,.058,.051,.064,.039];
+  const radii=pitaya?[.046,.054,.046,.043,.033]:[.054,.065,.057,.068,.042];
   const positions=[],indices=[],colors=[];
   const front=V([0,0,1]),foldColor=pitaya?0xb9ca64:0x8cad66;
   const shade=pitaya?0x1e4f3a:0x284c42,edge=pitaya?0x8f9d45:0x9f706c;
@@ -280,7 +284,7 @@ function lilyArm(root) {
     const angle=Math.atan2(axis.y*y+normal.y*z,x);
     return mix(0x215344,0x72b96b,.45+.32*Math.cos(5*angle));
   },
-    [[0,0,0],[0,0,.14],[.012,.014,.29],arm.userData.tip].map(local),[.046,.055,.064,.074]);
+    [[0,0,0],[0,0,.14],[.012,.014,.29],arm.userData.tip].map(local),[.050,.061,.073,.083]);
   // Overlapping sepals clasp the wrist, with a pink lip like the blade.
   for(let i=0;i<6;i++){
     const a=i*PI/3;
@@ -336,9 +340,93 @@ function vitoria(m) {
   return [0,.64,0];
 }
 
-// Fingers curl around the same handle that extends through the palm. Each
-// phalanx has a softer crease near the knuckle and a small, discolored nail.
-function anchorHand(m) {
+// Sweep the finger and round off the last joint on the same surface.
+// A bare nail is a patch of vertex colour on the back of the fingertip.
+function finger(m,color,points,radii,nail=false) {
+  const curve=new THREE.CatmullRomCurve3(points.map(V));
+  const steps=20,sides=16,frames=curve.computeFrenetFrames(steps,false);
+  const positions=[],colors=[],indices=[];
+  const base=new THREE.Color(color),plate=mix(color,0xb4c8af,.46);
+  const end=radii.at(-1),axis=curve.getTangentAt(1);
+  for(let j=0;j<=steps+3;j++){
+    const t=Math.min(1,j/steps),k=t*(radii.length-1),i=Math.floor(k);
+    const angle=Math.max(0,j-steps)*PI/8;
+    const centre=curve.getPointAt(t).addScaledVector(axis,end*Math.sin(angle));
+    const radius=THREE.MathUtils.lerp(radii[i],radii[Math.min(i+1,radii.length-1)],k-i)*Math.cos(angle);
+    const row=Math.min(j,steps);
+    for(let a=0;a<sides;a++){
+      const phi=2*PI*a/sides;
+      const dir=frames.normals[row].clone().multiplyScalar(Math.cos(phi))
+        .addScaledVector(frames.binormals[row],Math.sin(phi));
+      positions.push(...centre.clone().addScaledVector(dir,radius).toArray());
+      const c=base.clone().multiplyScalar(.94+.06*Math.sin(PI*t));
+      if(nail&&j>=steps-2){
+        const border=dir.z-.70-.16*(j-steps)**2;
+        c.lerp(plate,THREE.MathUtils.smoothstep(border,0,.18));
+      }
+      colors.push(...c.toArray());
+      if(j){
+        const p=(j-1)*sides+a,q=(j-1)*sides+(a+1)%sides;
+        indices.push(p,q,p+sides,q,q+sides,p+sides);
+      }
+    }
+  }
+  const tip=positions.length/3;
+  positions.push(...curve.getPointAt(1).addScaledVector(axis,end).toArray());
+  colors.push(...base.toArray());
+  for(let a=0;a<sides;a++)indices.push(tip,tip-sides+a,tip-sides+(a+1)%sides);
+  const g=new THREE.BufferGeometry();
+  g.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));
+  g.setAttribute('color',new THREE.Float32BufferAttribute(colors,3));
+  g.setIndex(indices);g.computeVertexNormals();m.add(g);
+}
+
+// The anchor and knives have nearly identical grip diameters. Keep the
+// palm clear of the shaft and fold the fingertips back under the thumb.
+function closedHand(m,color,wrist,gloved) {
+  const [wx,wy,wz]=wrist;
+  const rings=[ // y, centre x/z, radii across/deep
+    [wy-.050,wx,wz,0,0],[wy-.041,wx,wz,.031,.031],
+    [wy-.024,wx,wz,.045,.045],[wy,wx,wz,.051,.051],
+    [-.062,.075,.018,.052,.052],[-.039,.067,.012,.046,.054],
+    [-.010,.064,.005,.038,.057],[.025,.064,.001,.034,.056],
+    [.048,.061,.000,.032,.051],[.062,.058,0,.026,.038],
+    [.073,.055,0,.015,.021],[.077,.055,0,0,0]
+  ];
+  ribbon(m,(t,u,v)=>{
+    const [y,x,z,w,h]=rings[Math.round(t*(rings.length-1))];
+    return [x+w*u,y,z+h*v];
+  },(t,u,v)=>mix(color,gloved?0x51415f:0x79b9bb,.26+.16*v+.10*u),false,rings.length-1,24);
+
+  // Round the pads into the palm. The shorter little finger turns in early.
+  for(const [y,r,reach] of [[.049,.017,.005],[.016,.018,.009],[-.016,.016,.003],[-.045,.014,-.007]]){
+    const tip=[-.026+reach,y-.008,.045-reach*.3];
+    const joints=[[.066,y-.005,-.012],[.044,y,-.043],[.008,y,-.055],
+      [-.031,y+.003,-.045],[-.054,y+.002,-.012],[-.048,y,.024],tip];
+    const radii=[r*1.25,r*1.13,r,r*.98,r,r*.92,r*.76];
+    if(gloved){
+      m.tube(color,joints,radii,false,20);
+      m.ball(color,tip,[r*.84,r*.78,r*.80]);
+    } else {
+      finger(m,color,joints,radii,true);
+    }
+  }
+  if(gloved){
+    m.tube(color,[[.077,-.025,.018],[.068,.015,.035],[.053,.059,.042],
+      [.022,.067,.059],[-.008,.044,.069],[-.025,.026,.067]],
+      [.034,.031,.025,.021,.018,.014],false,24);
+    m.ball(color,[-.025,.026,.067],[.014,.014,.014]);
+    m.tube(0x514359,[[.044,.079,.046],[.021,.084,.061],[.004,.069,.073],[-.013,.049,.080]],
+      .0023,false,10);
+  } else {
+    finger(m,color,[[.077,-.025,.018],[.069,.015,.036],[.052,.055,.046],
+      [.027,.063,.059],[.003,.051,.067],[-.012,.029,.067]],
+      [.034,.031,.025,.020,.019,.015],true);
+  }
+}
+
+function anchorHand(root) {
+  const m=new Sculpture();
   const skin=0x5999a4,shade=0x386b7f;
   const coat=0x29465f;
   const wrist=[.091,-.088,.024],elbow=local([.22,-.25,.43]);
@@ -350,57 +438,49 @@ function anchorHand(m) {
     const a=V(wrist).addScaledVector(d,t),b=a.clone().addScaledVector(d,.008);
     m.rod(0xf7e7c3,a.toArray(),b.toArray(),.070,.071);
   }
-  m.tube(skin,[wrist,cuff.toArray(),sleeve.toArray()],[.047,.055,.047],false,12);
-  m.ball(skin,[.054,-.013,.022],[.057,.074,.048]);
-  for(let i=0;i<4;i++){
-    const y=.049-i*.029,length=1-i*.06;
-    m.tube(skin,[[.078,y,.012],[.054,y+.002,.042],[.014,y,.056],[-.022*length,y-.002,.045],
-      [-.043*length,y-.006,.014]],[.016,.015,.016,.014,.0115],false,14);
-    m.ball(skin,[.049,y,.039],[.018,.017,.018]);
-    m.ball(0xbdd4ba,[-.038*length,y-.006,.025],[.007,.009,.004]);
-    m.tube(shade,[[.028,y+.010,.058],[.018,y+.009,.064],[.007,y+.008,.065]],.0017,false,6);
-  }
-  m.tube(skin,[[.089,.018,.005],[.080,.071,.020],[.038,.092,.044],[-.005,.070,.048]],
-    [.024,.021,.017,.014],false,14);
-  m.ball(0xc1d0af,[-.004,.071,.056],[.012,.009,.005]);
-  // A short seam on the back of the zombie's hand.
-  m.tube(shade,[[.084,-.058,.058],[.098,-.038,.054],[.097,-.016,.052]],.0026,false,8);
-  for(let i=0;i<3;i++)m.rod(shade,[.089,-.058+i*.014,.058],[.104,-.055+i*.014,.054],.0018);
   const p=V(wrist).addScaledVector(d,.084);
   m.ball(0xeabf69,[p.x+.019,p.y,p.z+.060],[.012,.012,.006]);
+  m.finish(root);
+  const hand=new Sculpture();
+  hand.tube(skin,[wrist,cuff.toArray(),sleeve.toArray()],[.046,.055,.047],false,12);
+  closedHand(hand,skin,wrist,false);
+  // A short seam on the back of the zombie's hand.
+  hand.tube(shade,[[.083,-.062,.069],[.091,-.040,.059],[.091,-.016,.046]],.0026,false,8);
+  for(const [y,z] of [[-.056,.066],[-.043,.060],[-.030,.053]]){
+    hand.rod(shade,[.080,y,z+.004],[.098,y+.004,z-.007],.0018);
+  }
+  hand.finish(root,3,'anchor-hand');
 }
 
 // A right hand in a leather smith's mitt. The hammer strikes along -X,
 // +Y is the length of the handle and +Z is its inward (thumb) side.
-function hammerGlove(m){
-  const hide=0x774332, shadow=0x422b2b, edge=0xb67647, brass=0xe2a053;
-  // Heel, metacarpals and wrist form one continuous padded leather palm.
-  const palm=new THREE.SphereGeometry(1,30,22),a=palm.attributes.position;
-  for(let i=0;i<a.count;i++){
-    const u=a.getX(i),v=a.getY(i),w=a.getZ(i);
-    a.setXYZ(i,.032+.073*u-.016*v,.076*v-.013,-.053+.034*w-.006*u);
+function hammerGlove(root){
+  const m=new Sculpture(),hide=0x774332,edge=0xb67647;
+  // Bring the heel of the glove through the forearm pivot, then taper
+  // towards the knuckles. The two brass hoops sit outside this padded grip.
+  const rings=[
+    [-.100,.100,-.042,0,0],[-.091,.100,-.042,.031,.031],
+    [-.069,.100,-.042,.048,.048],[-.049,.100,-.042,.053,.053],
+    [-.031,.074,-.049,.070,.048],[-.012,.047,-.057,.076,.038],
+    [.019,.030,-.058,.070,.036],[.045,.018,-.059,.061,.033],
+    [.059,.013,-.057,.046,.028],[.070,.011,-.055,.029,.016],[.075,.010,-.054,0,0]
+  ];
+  ribbon(m,(t,u,v)=>{
+    const [y,x,z,w,h]=rings[Math.round(t*(rings.length-1))];
+    return [x+w*u,y,z+h*v];
+  },(t,u,v)=>mix(hide,edge,.16+.12*u-.10*v),false,rings.length-1,24);
+  for(const [y,r,reach] of [[.050,.019,.021],[.014,.019,.025],[-.020,.018,.018],[-.052,.016,.009]]){
+    const tip=[reach,y-.009,.052-reach*.31];
+    finger(m,hide,[[.021,y-.009,-.056],[-.023,y,-.053],[-.051,y,-.026],
+      [-.056,y+.002,.009],[-.035,y+.002,.043],[0,y-.004,.055],tip],
+      [r*1.24,r*1.12,r,r,r*.95,r*.88,r*.78]);
   }
-  palm.computeVertexNormals();m.add(palm,hide);
-  m.tube(hide,[[.042,-.011,-.054],[.077,-.03,-.046],[.101,-.055,-.038]],[.047,.056,.044]);
-  m.tube(edge,[[.060,.014,-.060],[.089,.004,-.031],[.097,-.048,-.003]],.004);
-  // The proximal knuckles sit on the far side. Fingertips close around the
-  // grip before the thumb crosses the top two fingers on the camera side.
-  for(let i=0;i<4;i++){
-    const y=.048-.033*i,z=.042-.003*i;
-    m.tube(i%2?0x714032:0x814a34,[[.016,y-.007,-.058],[-.028,y,-.048],[-.053,y,-.019],
-      [-.050,y+.002,.016],[-.026,y,z],[.003,y-.005,z+.008],[.022,y-.012,z+.005]],
-      [.020,.020,.019,.018,.017,.016,.009],false,20);
-    m.ball(0x70412f,[.018,y-.011,z+.005],[.009,.012,.011]);
-    m.tube(shadow,[[-.029,y-.009,z+.010],[-.020,y,z+.017],[-.015,y+.008,z+.020]],.0015,false,6);
-  }
-  m.tube(0x895139,[[.054,-.018,-.052],[.063,.024,-.032],[.061,.047,.005],
-    [.045,.049,.038],[.015,.025,.062],[-.010,.018,.062]],
-    [.033,.031,.027,.023,.020,.009],false,24);
-  m.ball(0x895139,[-.010,.018,.062],[.010,.009,.010]);
-  m.tube(edge,[[.047,.064,.027],[.038,.065,.042],[.018,.044,.06],[.006,.036,.061]],.0023);
-  // The bracer starts at the wrist. It swivels with the forearm.
-  m.rod(shadow,[.076,-.036,-.044],[.123,-.057,-.040],.059,.055);
-  m.ball(brass,[.087,-.044,.011],[.009,.009,.005]);
+  // The reinforced web broadens into the palm, then the thumb folds
+  // across the index and rests its pad against the middle finger.
+  finger(m,0x895139,[[.070,-.031,-.042],[.070,.012,-.017],[.059,.046,.011],
+    [.041,.050,.048],[.018,.035,.072],[-.009,.013,.075]],
+    [.039,.036,.028,.023,.021,.016]);
+  m.finish(root,8,'forge-glove');
 }
 
 // Author along camera +Z. Runtime keeps the elbow at the screen edge as
@@ -408,7 +488,9 @@ function hammerGlove(m){
 function hammerSleeve(root) {
   const joint=new THREE.Group();joint.name='forge-arm';
   const m=new Sculpture(),at=z=>local([0,0,z]);
-  m.rod(0x4a3330,at(-.026),at(.058),.048,.067);
+  const lining=new Sculpture();
+  lining.rod(0x4a3330,at(-.008),at(.058),.048,.067);
+  lining.finish(joint,8,'forge-lining');
   m.rod(0x946142,at(.019),at(.112),.066,.074);
   m.rod(0x573842,at(.108),at(.41),.074,.099);
   for(const z of [.023,.094])m.rod(0xe9a14b,at(z),at(z+.012),.077,.077,24);
@@ -474,7 +556,6 @@ function grip(m,forge) {
     m.rod(forge?0x6c6e72:0xa87343,[0,y-.010,0],[0,y+.010,0],.041,.041);
     m.ring(forge?0xca9665:0xe0b575,[0,y,0],.042,.004,true);
   }
-  if(forge)hammerGlove(m);else anchorHand(m);
 }
 
 function marujo(m) {
@@ -610,28 +691,6 @@ function ninja(m) {
     m.tube(0x7896a6,[[s*.002,.192,s*.017],[-.018,.320,s*.017],
       [-.015,.468,s*.017],[.030,.612,s*.014]], [.0022,.0031,.0022,.001],false,24);
   }
-  // One closed glove from the knuckles through the heel of the palm.
-  // The cuff swings around the padded wrist instead of orbiting the blade.
-  const rings=[ // y, centre x/z, radii across/deep
-    [-.136,.078,.022,0,0],[-.127,.078,.022,.031,.031],
-    [-.110,.078,.022,.046,.046],[-.086,.078,.022,.054,.053],
-    [-.062,.070,.021,.055,.052],[-.039,.060,.018,.054,.047],
-    [-.010,.055,.014,.052,.047],[.026,.055,.012,.051,.047],
-    [.048,.053,.011,.045,.043],[.061,.048,.009,.034,.029],
-    [.071,.045,.009,.016,.015],[.074,.045,.009,0,0]
-  ];
-  ribbon(m,(t,u,v)=>{
-    const [y,x,z,w,h]=rings[Math.round(t*(rings.length-1))];
-    return [x+w*u,y,z+h*v];
-  },(t,u,v)=>mix(wrap,0x51415f,.34+.16*v+.10*u),false,rings.length-1,20);
-  for(let i=0;i<4;i++){
-    const y=.046-i*.028;
-    m.tube(wrap,[[.075,y,.014],[.045,y,.041],[.010,y,.052],[-.026,y,.040],[-.039,y-.008,.012]],
-      [.017,.016,.015,.013,.011],false,14);
-    m.tube(0x514359,[[.052,y+.008,.042],[.026,y+.008,.056],[.006,y+.006,.057]],.0024,false,8);
-  }
-  m.tube(wrap,[[.079,-.011,.017],[.071,.053,.027],[.027,.083,.046],[-.005,.064,.042]],
-    [.023,.022,.018,.012],false,16);
   return [.151,.787,0];
 }
 
@@ -667,11 +726,17 @@ export function makeMelee(id) {
   root.userData.weaponPose=[.36,-.33,-.77,.2,0,.04];
   const m=new Sculpture(),tip=sculptors[id](m);
   m.finish(root);
+  if(id==='marujo')anchorHand(root);
+  if(id==='ninja'){
+    const glove=new Sculpture();
+    closedHand(glove,0x302640,[.078,-.086,.022],true);
+    glove.finish(root,4,'knife-glove');
+  }
   if(id==='ninja'||id==='pitaya'){
     const left=new THREE.Group();left.name=id+'-left';
     for(const mesh of root.children){
       const mirror=new THREE.Mesh(leftHand(mesh.geometry.clone()),mesh.material);
-      if(id==='ninja')mirror.name='knife-left';
+      if(id==='ninja')mirror.name=mesh.name==='knife-glove'?'knife-glove-left':'knife-left';
       left.add(mirror);
     }
     root.add(left);
@@ -680,7 +745,10 @@ export function makeMelee(id) {
       knifeSleeve(left,-1);
     }
   }
-  if(id==='ferreiro')hammerSleeve(root);
+  if(id==='ferreiro'){
+    hammerGlove(root);
+    hammerSleeve(root);
+  }
   if(id==='vitoria')lilyArm(root);
   if(id==='vitoria'||id==='ferreiro')shieldArm(root,id==='ferreiro');
   const muzzle=new THREE.Object3D();muzzle.name='muzzle';

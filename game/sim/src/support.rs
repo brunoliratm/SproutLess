@@ -74,6 +74,7 @@ impl Game {
                 dist(from + movement * k, point) < radius
             };
             if !(1.1..=11.).contains(&travel)
+                || self.abandons_objective(z, Some(p))
                 || !self
                     .world
                     .can_stand_height(p, z.d.radius + 0.12, z.d.height)
@@ -141,6 +142,11 @@ impl Game {
         }
     }
     pub(crate) fn exposed_target(&self, t: Target) -> bool {
+        // A bot can focus a destructible object as well as a character.
+        // Only player bodies can be hidden, protected or receive support.
+        if matches!(t, Target::Core | Target::Defense(_)) {
+            return false;
+        }
         if !self.target_alive(t) || self.protected(t) || self.target_pos(t).y < 0. {
             return false;
         }
@@ -197,6 +203,13 @@ impl Game {
             if self.bot(actor).kind == "hortela" && self.target_alive(actor) {
                 self.heal_target(actor, (before - after) * MINT_DRAIN);
             }
+            if !matches!(victim, Target::Core | Target::Defense(_)) {
+                match self.bot(actor).kind.as_str() {
+                    "geada" => self.ice_round(actor, victim, damage, shot_color("ice")),
+                    "maracuja" => self.pollen_round(victim),
+                    _ => {}
+                }
+            }
             if self.bot(actor).kind == "lirio"
                 && !matches!(victim, Target::Core | Target::Defense(_))
                 && self.target_alive(victim)
@@ -236,7 +249,7 @@ impl Game {
                         self.beam_from(
                             from,
                             self.target_body(friend),
-                            "spark",
+                            "lavender_aid",
                             "#88efb7",
                             false,
                             Some(self.actor_id(actor)),
@@ -287,6 +300,134 @@ mod tests {
     use crate::aid::tests::{add_bot, team_arena};
 
     #[test]
+    fn nival_shatters_only_the_second_damaging_hit_and_respects_cover() {
+        let mut g = team_arena();
+        let shooter = add_bot(&mut g, "geada", false, Vec3::ZERO);
+        let at = Vec3::Z * 5.;
+        let target = add_bot(&mut g, "coco", true, at);
+        let near = add_bot(&mut g, "abacaxi", true, at + Vec3::X * 1.8);
+        let hidden = add_bot(&mut g, "lirio", true, at - Vec3::X * 1.8);
+        g.world.obstacles.push(Obstacle {
+            x: -0.9,
+            z: 5.,
+            w: 0.15,
+            d: 2.,
+            h: 3.,
+            base: 0.,
+            shape: 0,
+        });
+        g.bot_mut(target).spawn_protection = 1.;
+        g.weapon_damage(shooter, target, 10., Vec3::ZERO);
+        assert_eq!(g.bot(target).slow, 0.);
+        g.bot_mut(target).spawn_protection = 0.;
+        g.weapon_damage(shooter, target, 10., Vec3::ZERO);
+        assert_eq!(g.bot(target).slow, 1.2);
+        assert_eq!(g.bot(near).hp, g.bot(near).hp_max);
+        let after_first = g.bot(target).hp;
+        g.weapon_damage(shooter, target, 10., Vec3::ZERO);
+        assert!((g.bot(target).hp - (2. * after_first - g.bot(target).hp_max)).abs() < 0.001);
+        assert!(g.bot(near).hp < g.bot(near).hp_max);
+        assert_eq!(g.bot(near).slow, 0., "shards cannot prime another blast");
+        assert_eq!(g.bot(hidden).hp, g.bot(hidden).hp_max);
+        let after_shatter = g.bot(near).hp;
+        g.weapon_damage(shooter, target, 10., Vec3::ZERO);
+        g.clear_slow(target);
+        g.weapon_damage(shooter, target, 10., Vec3::ZERO);
+        assert_eq!(g.bot(near).hp, after_shatter);
+    }
+
+    #[test]
+    fn nival_cannot_reuse_an_expired_mark_during_another_slow() {
+        let mut g = team_arena();
+        let shooter = add_bot(&mut g, "geada", false, Vec3::ZERO);
+        let target = add_bot(&mut g, "coco", true, Vec3::Z * 5.);
+        g.weapon_damage(shooter, target, 10., Vec3::ZERO);
+        g.time += 1.3;
+        g.bot_mut(target).slow = 0.;
+        g.bot_peel_hit(target);
+        assert!(g.bot(target).slow > 0.);
+        g.weapon_damage(shooter, target, 10., Vec3::ZERO);
+        assert_eq!(g.bot(target).slow, 1.2);
+        assert_eq!(g.bot(target).frost, 1);
+    }
+
+    #[test]
+    fn nival_cannot_reuse_a_mark_after_a_dash_and_a_peel() {
+        let mut g = team_arena();
+        let shooter = add_bot(&mut g, "geada", false, Vec3::ZERO);
+        g.player.spawn_protection = 0.;
+        g.weapon_damage(shooter, Target::Player, 10., Vec3::ZERO);
+        assert_eq!(g.player.slow, 1.2);
+        g.move_player(
+            0.02,
+            &Input {
+                dash: true,
+                ..Default::default()
+            },
+        );
+        assert_eq!(g.player.slow, 0.);
+        g.time += 0.4;
+        g.player.invulnerable = 0.;
+        g.bot_peel_hit(Target::Player);
+        assert!(g.player.slow > 0.);
+        g.weapon_damage(shooter, Target::Player, 10., Vec3::ZERO);
+        assert_eq!(g.player.slow, 1.2);
+        assert_eq!(g.player.frost, 1);
+    }
+
+    #[test]
+    fn nival_keeps_the_mark_across_guest_views_but_ignores_other_ice() {
+        let host = Config {
+            mode: "equipes".into(),
+            ..Default::default()
+        };
+        let guest = Config {
+            plant: "milho".into(),
+            ..host.clone()
+        };
+        let mut g = Game::new_lan(host, guest, 58).unwrap();
+        let victim = g.source_actor(g.guest_id(0).unwrap(), true).unwrap();
+        let shooter = add_bot(&mut g, "geada", false, Vec3::ZERO);
+        g.ice_round(shooter, victim, 10., "#ffffff");
+        g.guest_snapshot(0).unwrap();
+        g.ice_round(shooter, victim, 10., "#ffffff");
+        assert_eq!(g.bot(victim).frost, 0);
+        g.ice_round(shooter, victim, 10., "#ffffff");
+        g.guest_snapshot(0).unwrap();
+        g.time += 1.3;
+        g.bot_mut(victim).slow = 2.;
+        g.bot_mut(victim).conditions.ice_until = g.time + 2.;
+        g.ice_round(shooter, victim, 10., "#ffffff");
+        assert_eq!(g.bot(victim).frost, 1);
+    }
+
+    #[test]
+    fn serena_tracks_each_victim_without_consuming_ice() {
+        let mut g = team_arena();
+        let shooter = add_bot(&mut g, "maracuja", true, Vec3::ZERO);
+        let one = add_bot(&mut g, "marujo", false, Vec3::Z * 5.);
+        let two = add_bot(&mut g, "medico", false, Vec3::X * 4.);
+        g.bot_mut(one).frost = 1;
+        g.bot_mut(one).spawn_protection = 1.;
+        g.weapon_damage(shooter, one, 2., Vec3::ZERO);
+        g.bot_mut(one).spawn_protection = 0.;
+        for _ in 0..5 {
+            for t in [one, two] {
+                g.weapon_damage(shooter, t, 2., Vec3::ZERO);
+                assert_eq!(g.bot(t).frozen, 0.);
+                assert_eq!(g.bot(t).slow, 0.);
+            }
+        }
+        g.weapon_damage(shooter, one, 2., Vec3::ZERO);
+        assert_eq!(g.bot(one).frozen, 0.58);
+        assert_eq!(g.bot(one).frost, 1);
+        assert!(g.bot(one).conditions.pollen_until > g.time);
+        g.weapon_damage(shooter, two, 2., Vec3::ZERO);
+        assert_eq!(g.bot(two).frozen, 0.58);
+        assert!(g.bot(two).conditions.pollen_until > g.time);
+    }
+
+    #[test]
     fn polar_needles_count_four_damaging_hits_per_bot_and_respect_recovery() {
         let mut g = team_arena();
         let lily = add_bot(&mut g, "lirio", true, Vec3::ZERO);
@@ -311,6 +452,23 @@ mod tests {
             g.weapon_damage(lily, one, 3., Vec3::ZERO);
         }
         assert_eq!(g.bot(one).frozen, 0.);
+    }
+
+    #[test]
+    fn last_cart_medic_holds_position_until_a_teammate_takes_over() {
+        let mut g = team_arena();
+        g.mode = "escolta".into();
+        g.mission.cart.attacking = false;
+        g.mission.cart.pos = -Vec3::Z * 2.;
+        let medic = add_bot(&mut g, "medico", false, Vec3::ZERO);
+        let patient = add_bot(&mut g, "marujo", false, Vec3::Z * 11.);
+        g.bot_mut(patient).hp *= 0.2;
+        g.bot_mut(medic).ability = 0.;
+        assert!(g.last_escort(g.bot(medic)));
+        assert_eq!(g.bot_support_goal(medic, patient, None), None);
+        add_bot(&mut g, "ferreiro", false, -Vec3::Z * 3.5);
+        assert!(!g.last_escort(g.bot(medic)));
+        assert!(g.bot_support_goal(medic, patient, None).is_some());
     }
 
     #[test]

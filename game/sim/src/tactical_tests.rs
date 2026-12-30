@@ -64,6 +64,44 @@ fn training() -> Game {
     )
 }
 #[test]
+fn flanking_gunner_changes_sides_only_after_a_shared_sighting() {
+    let mut g = teams();
+    arena(&mut g, vec![]);
+    g.player.pos = Vec3::ZERO;
+    let mut z = bot("arqueiro", false, Vec3::Z * 5.5);
+    z.d.range = 13.;
+    z.awareness = Awareness {
+        has_visual: true,
+        last_seen: Some(g.player.pos),
+        contact: Some(Target::Player),
+        seen_at: g.time,
+        ..Default::default()
+    };
+    let choose = |g: &Game| {
+        g.tactical_position(&z, g.player.pos, Tactic::Flank)
+            .unwrap()
+    };
+    let first = choose(&g);
+    assert!(first.x.abs() > 2., "{first:?}");
+    let mut other = z.clone();
+    other.id += 1;
+    other.pos = first.normalize() * 5.;
+    other.awareness.react_at = g.time + 0.1;
+    g.enemies.push(other);
+    assert_eq!(choose(&g), first);
+    g.time += 0.15;
+    assert!(choose(&g).x * first.x < 0., "{first:?} -> {:?}", choose(&g));
+    g.enemies[0].awareness.seen_at -= 1.;
+    assert_eq!(choose(&g), first);
+    g.enemies[0].awareness.seen_at = g.time;
+    g.enemies[0].kind = "marujo".into();
+    assert_eq!(choose(&g), first);
+    g.enemies[0].kind = z.kind.clone();
+    g.enemies[0].awareness.has_visual = false;
+    assert_eq!(choose(&g), first);
+}
+
+#[test]
 fn focus_cue_requires_zoom_and_does_not_repeat_while_held() {
     for (hero, expected) in [("abacaxi", 1), ("hortela", 0), ("milho", 0), ("vitoria", 0)] {
         let mut g = Game::new(Config {
@@ -974,13 +1012,50 @@ fn mobility_retreat_uses_solid_cover_for_melee_and_shooters() {
         let i = alert(&mut g, kind, Vec3::ZERO);
         g.hit(i, g.enemies[i].hp_max * 0.72, false, "gun");
         let mut concealed = false;
-        for _ in 0..76 {
+        // Allow the same travel distance to the fixed wall at the new pace.
+        for _ in 0..(76. / movement::WALK_PACE).ceil() as usize {
             g.step(1. / 60., &Input::default());
             let z = &g.enemies[i];
             concealed |= !visible_segment(&g.world.obstacles, g.eye(), z.center(), 0.01);
         }
         assert!(concealed, "{kind} não chegou atrás da cobertura");
     }
+}
+#[test]
+fn mobility_yields_a_crossing_jump_then_tries_again_without_a_cooldown() {
+    let mut g = horde_lane(vec![]);
+    let step = 1. / 45.;
+    let speed = 6.;
+    let x = alert(&mut g, "sprinter", Vec3::NEG_X * 1.65);
+    let z = alert(&mut g, "sprinter", Vec3::NEG_Z * 1.65);
+    for (i, dir) in [(x, Vec3::X), (z, Vec3::Z)] {
+        let a = &mut g.enemies[i];
+        a.angle = dir.x.atan2(dir.z);
+        a.plan = Some(a.pos + dir * 5.);
+        a.tactic = Tactic::Retreat;
+        a.motion.evade_until = g.time + 1.;
+        a.velocity = dir * speed;
+    }
+    let advance = |game: &mut Game, i, dir: Vec3| {
+        game.travel(Target::Enemy(i), dir * speed, speed, true, step);
+    };
+    advance(&mut g, x, Vec3::X);
+    advance(&mut g, z, Vec3::Z);
+    assert!(g.enemies[x].motion.jump.is_some());
+    assert!(g.enemies[z].motion.jump.is_none());
+    assert!(
+        g.enemies[z].pos.z > -1.65,
+        "the second runner must keep moving"
+    );
+
+    // The paths still intersect on the map, but the first runner has
+    // already crossed the intersection when the second can get there.
+    for _ in 0..12 {
+        advance(&mut g, x, Vec3::X);
+    }
+    advance(&mut g, z, Vec3::Z);
+    assert!(g.enemies[x].motion.jump.is_some());
+    assert!(g.enemies[z].motion.jump.is_some());
 }
 #[test]
 fn mobility_evasive_jump_requires_turn_and_respects_takeoff_speed() {

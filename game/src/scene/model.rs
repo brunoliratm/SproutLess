@@ -11,7 +11,6 @@ pub(super) const VERTEX: &str = concat!(
 
 // Store all four neighbouring values in a single texel. Wrapping at the
 // pixel boundary keeps interpolation and its derivatives continuous.
-#[cfg(not(target_arch = "wasm32"))]
 pub(super) fn grain(g: &Device) -> crate::gpu::Texture {
     const D: usize = 512;
     let mut grid = vec![0u8; D * D];
@@ -20,7 +19,7 @@ pub(super) fn grain(g: &Device) -> crate::gpu::Texture {
     for (i, sample) in grid.iter_mut().enumerate() {
         let x = signed(i % D);
         let y = signed(i / D);
-        // Match hash() in scene.frag for the centre of the noise field.
+        // Match hash() in grain.glsl for the centre of the noise field.
         let a = fract(x * 0.1031);
         let b = fract(y * 0.1030);
         let c = fract(x * 0.0973);
@@ -38,10 +37,17 @@ pub(super) fn grain(g: &Device) -> crate::gpu::Texture {
 }
 
 pub(super) fn shader(g: &Device) -> Result<Shader, String> {
-    let solid = Shader::new(g, VERTEX, include_str!("../shaders/scene.frag"))?;
+    let solid = Shader::new(
+        g,
+        VERTEX,
+        concat!(
+            "#version 330 core\n",
+            include_str!("../shaders/grain.glsl"),
+            include_str!("../shaders/scene.frag")
+        ),
+    )?;
     // Different GLSL sampler types must use distinct units, even in studio mode.
     solid.bind();
-    #[cfg(not(target_arch = "wasm32"))]
     solid.int("grainAtlas", 5);
     solid.int("shadowMap", 1);
     solid.int("mobileShadow", 2);

@@ -9,10 +9,11 @@ import { planTactics, planGarden, planTeam, exportLayout, buildTacticalMeshes } 
 import { planLong, longIds, drawTerraces } from './longas.mjs';
 import { drawDistrict } from './paisagem-longa.mjs';
 import { gardenIds } from './guardians.mjs';
-import { drawHeights } from './relevo.mjs';
+import { connectTrails, drawHeights } from './relevo.mjs';
 import { drawBoundary } from './perimetro.mjs';
 import { separateFaces } from './faces.mjs';
 import { buildClearing } from './sala.mjs';
+import { plantingArea } from './canteiros.mjs';
 
 const destination = new URL('./assets/', import.meta.url);
 const vec = value => value.toArray();
@@ -29,13 +30,17 @@ function preparedBuilder(){
     const vertex='this.p.push(this.v.x,this.v.y,this.v.z);';
     const panorama='const distanceBatch = new Batch(staticGroup,material,false,false);';
     const landscape='decorate(w,key);';
-    if(![importLine,hook,vertex,panorama,landscape].every(s=>original.includes(s)))
+    const cloudTone='tone=theme.cloud';
+    if(![importLine,hook,vertex,panorama,landscape,cloudTone].every(s=>original.includes(s)))
         throw new Error('O formato da malha original foi alterado');
     // Keep the complete clusters outside the fence, including the widest
     // hill, rock and mushroom cap. Preserve the seeded stream and all props.
     const objects=/function (\w+)\((w,)?x,z(?=[,)])/g;
     const modified=original
         .replace('../game/stage/folhagem.mjs',new URL('./folhagem.mjs',import.meta.url).href)
+        // sky.frag paints the whole cloud layer. Keep the original placement
+        // calls (and their RNG draws), but omit the static ellipsoids.
+        .replace(cloudTone,'tone=null')
         .replace(objects,(signature,name,world)=>{
             if(['free','obstacle','patch','shadow','plaza'].includes(name))return signature;
             return `function ${name}(...args){ return place(${name}Parts,args,${world?1:0}); }
@@ -101,9 +106,6 @@ function clearBuildings(plan,shift){
         const within=region=>Math.abs(center.x-region.x)<region.w/2+Math.min(.50,size.x*.19)
             && Math.abs(center.z-region.z)<region.d/2+Math.min(.50,size.z*.19);
         if(bounds.max.y<.135){
-            // The defense arena lays three new roads along its actual gates.
-            // Suppress the old road tiles (.007/.021) and round joints (.023).
-            if(plan.garden && [0.007,0.021,0.023].some(h=>Math.abs(bounds.max.y-h)<.0001))return true;
             // Roads and other flat artwork will be covered by the new floor,
             // but pre-painted building shadows are removed with the buildings.
             return bounds.max.y<.022&&geometry.attributes.position.count===72
@@ -277,13 +279,15 @@ function animateLandscape(asset, id, runtime) {
 function exportMap(id) {
     const original=buildWorld(new T.Scene(),id);
     const plan=planner(id,original);
+    connectTrails(plan);
+    plan.canPlant=plantingArea(plan,original.paving);
     const scene = new T.Scene();
     // Leave room for overhanging foliage, and keep the old canal and
     // lava banks close to the new fence. Ripples, sparks and plants follow.
     const shift=plan.half[0]-(id==='vulcao'||id==='canais'?22:id==='vila'?19:20.5);
     // Large districts use the theme's sky and daylight, with their own terrain.
     if (!long) prepared.setStageFilter(clearBuildings(plan,shift),plan.half[0]);
-    const runtime = long ? buildWorld(scene,id) : prepared.buildWorld(scene,id);
+    const runtime = long ? buildWorld(scene,id) : prepared.buildWorld(scene,id,plan.canPlant);
     prepared.setStageFilter(null);
     scene.updateMatrixWorld(true);
     const skies = scene.children.find(mesh=>mesh.material?.isShaderMaterial).material.uniforms;
@@ -298,6 +302,9 @@ function exportMap(id) {
     runtime.update(1,1);
     scene.updateMatrixWorld(true);
     for (const [mesh,matrix] of start){
+        // Guardiões builds its own routes. Omit the original street as a
+        // unit, including raised curbs that would otherwise cross the pond.
+        if(plan.garden && mesh.userData.road)continue;
         const motion = { casts: mesh.castShadow };
         if(mesh.userData.soil)motion.soil=mesh.userData.soil;
         if(!matrix.equals(mesh.matrixWorld)){
@@ -315,7 +322,7 @@ function exportMap(id) {
         }
         if(!animatedBatches(asset,mesh,matrix,id,motion,shift)) asset.add(mesh.geometry,matrix,mesh.material,motion);
     }
-    const retained={...runtime,shift,obstacles:plan.retained,excluded:plan.clearRegions,garden:plan.garden};
+    const retained={...runtime,shift,obstacles:plan.retained,excluded:plan.clearRegions,garden:plan.garden,canPlant:plan.canPlant};
     if(long){
         drawDistrict(asset,plan,decoration);
         drawTerraces(asset,plan);

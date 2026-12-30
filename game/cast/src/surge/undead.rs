@@ -286,6 +286,7 @@ impl Kit {
             node,
             surge_root: Some(Vec3::from_array(origin)),
             surge_accent: false,
+            swing: None,
         });
     }
 }
@@ -549,18 +550,38 @@ fn mergulhador(model: &mut Model) {
     // Twin pressure valves outside the face opening and a raised diving lamp.
     for side in [-1., 1.] {
         helmet.profile(
-            v(side * 0.345, 0.17, -0.026),
+            v(side * 0.345, 0.17, -0.076),
             side * X,
             Y,
-            12,
+            24,
             &[
                 (-0.01, 0.16, 0.15, copper),
                 (0.03, 0.195, 0.175, brass),
                 (0.10, 0.18, 0.17, yellow),
                 (0.15, 0.145, 0.135, dark),
-                (0.17, 0.116, 0.102, light),
+                (0.159, 0.14, 0.13, brass),
+                (0.16, 0.124, 0.114, yellow),
+                (0.153, 0.118, 0.108, dark),
+                (0.155, 0.093, 0.083, light),
+                (0.17, 0.064, 0.056, light),
             ],
         );
+        for i in 0..6 {
+            let angle = TAU * i as f32 / 6.;
+            let offset = v(
+                side * 0.345,
+                0.17 + 0.131 * angle.cos(),
+                -0.076 + 0.121 * angle.sin(),
+            );
+            helmet.cylinder(
+                offset + side * X * 0.154,
+                offset + side * X * 0.166,
+                0.009,
+                0.008,
+                6,
+                copper,
+            );
+        }
         // Broad, round-backed stabilizers rather than a naked fin.
         helmet.plate(
             v(side * 0.365, 0.26, -0.17),
@@ -582,7 +603,7 @@ fn mergulhador(model: &mut Model) {
         v(0., 0.48, 0.017),
         Y,
         X,
-        12,
+        20,
         &[
             (0., 0.13, 0.13, copper),
             (0.10, 0.16, 0.149, brass),
@@ -593,12 +614,14 @@ fn mergulhador(model: &mut Model) {
         v(0., 0.604, 0.055),
         Z,
         X,
-        12,
+        24,
         &[
             (0., 0.115, 0.105, copper),
             (0.092, 0.143, 0.12, brass),
             (0.119, 0.128, 0.109, yellow),
-            (0.132, 0.105, 0.091, light),
+            (0.12, 0.111, 0.096, dark),
+            (0.115, 0.105, 0.091, light),
+            (0.132, 0.058, 0.052, light),
         ],
     );
     helmet.attach(model, "head", [0., 0.18, -0.025]);
@@ -645,11 +668,15 @@ fn mergulhador(model: &mut Model) {
             v(s * 0.045, 0., 0.),
             Y,
             X,
-            10,
+            20,
             &[
                 (-0.145, 0.152, 0.14, dark),
+                (-0.125, 0.191, 0.176, dark),
+                (-0.116, 0.202, 0.186, yellow),
                 (-0.10, 0.2, 0.184, brass),
+                (-0.086, 0.196, 0.18, copper),
                 (-0.02, 0.2, 0.184, copper),
+                (-0.01, 0.199, 0.183, yellow),
                 (0.075, 0.16, 0.15, brass),
                 (0.114, 0.10, 0.09, yellow),
             ],
@@ -1636,25 +1663,73 @@ fn medico(model: &mut Model) {
     let jade = lamp(0x63f4c6, 0.24);
     let silver = metal(0xa5c9bd);
     let teal = metal(0x396969);
+    let porcelain = metal(0xeaf8eb);
     let mut emblem = Kit::default();
     emblem.badge([0., 1.18, 0.26], 0.111, 12, false, silver, teal);
-    for (w, h) in [(0.035, 0.147), (0.147, 0.035)] {
-        emblem.plate(
-            v(0., 1.18, 0.292),
-            X,
+    let cross = |kit: &mut Kit, center: Vec3, right: Vec3, size: f32, face| {
+        let w = size * 0.32;
+        kit.plate(
+            center,
+            right,
             Y,
             &[
-                [-w / 2., -h / 2.],
-                [w / 2., -h / 2.],
-                [w / 2., h / 2.],
-                [-w / 2., h / 2.],
+                [-w, size],
+                [w, size],
+                [w, w],
+                [size, w],
+                [size, -w],
+                [w, -w],
+                [w, -size],
+                [-w, -size],
+                [-w, -w],
+                [-size, -w],
+                [-size, w],
+                [-w, w],
             ],
             0.018,
-            jade,
-            jade,
+            face,
+            face,
+        );
+    };
+    cross(&mut emblem, v(0., 1.18, 0.298), X, 0.074, jade);
+    emblem.attach(model, "body", [0., 1.18, 0.19]);
+
+    // Emergency treats two allies. One ampoule on either side of the clasp.
+    let mut pack = Kit::default();
+    for side in [-1., 1.] {
+        pack.profile(
+            v(side * 0.166, 1.16, -0.248),
+            Y,
+            X,
+            10,
+            &[
+                (-0.193, 0.074, 0.074, teal),
+                (-0.161, 0.098, 0.098, silver),
+                (-0.131, 0.098, 0.098, teal),
+                (-0.12, 0.086, 0.086, jade),
+                (0.115, 0.086, 0.086, jade),
+                (0.128, 0.098, 0.098, teal),
+                (0.164, 0.098, 0.098, silver),
+                (0.187, 0.062, 0.062, porcelain),
+                (0.216, 0.053, 0.053, teal),
+            ],
         );
     }
-    emblem.attach(model, "body", [0., 1.18, 0.19]);
+    pack.profile(
+        v(0., 1.16, -0.235),
+        Y,
+        X,
+        8,
+        &[
+            (-0.16, 0.135, 0.078, teal),
+            (-0.10, 0.175, 0.09, silver),
+            (0.10, 0.175, 0.09, silver),
+            (0.16, 0.135, 0.078, teal),
+        ],
+    );
+    pack.badge([0., 1.16, -0.328], 0.155, 16, true, silver, teal);
+    cross(&mut pack, v(0., 1.16, -0.366), -X, 0.104, porcelain);
+    pack.attach(model, "body", [0., 1.16, -0.205]);
     shoulders(model, |kit, side| {
         kit.profile(
             v(side * 0.04, 0., 0.),
@@ -1668,12 +1743,8 @@ fn medico(model: &mut Model) {
                 (0.080, 0.100, 0.103, teal),
             ],
         );
-        kit.rod(
-            [side * 0.04, -0.060, 0.139],
-            [side * 0.04, 0.04, 0.140],
-            0.010,
-            jade,
-        );
+        kit.badge([side * 0.04, -0.018, 0.140], 0.068, 8, false, teal, teal);
+        cross(kit, v(side * 0.04, -0.018, 0.178), X, 0.051, jade);
     });
 }
 
@@ -1681,23 +1752,56 @@ fn cartografo(model: &mut Model) {
     let brass = metal(0xc2a06a);
     let dark = metal(0x44646a);
     let gold = lamp(0xffd267, 0.17);
-    let mut emblem = Kit::default();
-    emblem.badge([0., 1.14, 0.276], 0.118, 12, false, brass, dark);
-    for i in 0..4 {
-        let angle = PI * i as f32 * 0.5;
-        let direction = v(angle.sin(), angle.cos(), 0.);
-        let across = v(direction.y, -direction.x, 0.);
-        let center = v(0., 1.14, 0.302);
-        emblem.triangle(
-            [
-                center + direction * 0.101,
-                center + across * 0.024,
-                center - across * 0.024,
-            ],
-            [gold, brass, brass],
+    let ivory = lamp(0xfff4c4, 0.13);
+    let north = lamp(0x6cf8de, 0.28);
+    let compass = |kit: &mut Kit, mount: Vec3, radius: f32, back: bool| {
+        let right = if back { -X } else { X };
+        let normal = right.cross(Y);
+        kit.badge(mount.to_array(), radius, 16, back, brass, dark);
+        // A folded ridge on each point stands proud of the recessed dial.
+        let dial = mount + normal * 0.034;
+        for i in 0..8 {
+            let angle = PI * i as f32 * 0.25;
+            let direction = right * angle.sin() + Y * angle.cos();
+            let across = direction.cross(normal);
+            let length = if i % 2 == 0 { 0.84 } else { 0.51 };
+            let tip = dial + direction * (length * radius);
+            let edge = across * (0.135 * radius);
+            let peak = dial + normal * 0.018;
+            let light = if i == 0 { north } else { ivory };
+            kit.triangle([tip, dial - edge, peak], [light, light, gold]);
+            kit.triangle([tip, peak, dial + edge], [gold, gold, brass]);
+        }
+        kit.cylinder(
+            dial,
+            dial + normal * 0.025,
+            radius * 0.21,
+            radius * 0.14,
+            8,
+            brass,
         );
-    }
+    };
+    let mut emblem = Kit::default();
+    compass(&mut emblem, v(0., 1.14, 0.276), 0.118, false);
     emblem.attach(model, "body", [0., 1.14, 0.21]);
+
+    // The compass case clamps to the sloping leather band on the map roll.
+    let mut roll = Kit::default();
+    let band = v(0.172, 1.12, -0.31);
+    roll.profile(
+        band,
+        v(0.19, 1., 0.).normalize(),
+        Z,
+        12,
+        &[
+            (-0.055, 0.124, 0.133, dark),
+            (-0.038, 0.146, 0.149, brass),
+            (0.038, 0.146, 0.149, brass),
+            (0.055, 0.124, 0.133, dark),
+        ],
+    );
+    compass(&mut roll, band - 0.129 * Z, 0.202, true);
+    roll.attach(model, "body", band.to_array());
     shoulders(model, |kit, side| {
         kit.profile(
             v(side * 0.04, 0., 0.),
@@ -1718,6 +1822,67 @@ fn ninja(model: &mut Model) {
     let purple = lamp(0xc695ff, 0.24);
     let dark = metal(0x514361);
     let steel = metal(0x99afc9);
+    let ink = metal(0x292040);
+    let violet = metal(0x8956b2);
+
+    // Sweep the blades around a single pin between the hood and the belt.
+    let mut star = Kit::default();
+    let pin = v(0., 1.176, -0.257);
+    star.cylinder(pin + Z * 0.055, pin - Z * 0.04, 0.105, 0.083, 10, ink);
+    for i in 0..4 {
+        let angle = PI * (0.15 + 0.5 * i as f32);
+        let direction = v(angle.sin(), angle.cos(), 0.);
+        let across = direction.cross(-Z);
+        let center = pin + direction * 0.097 - Z * 0.017;
+        star.plate(
+            center,
+            across,
+            direction,
+            &[
+                [-0.073, -0.052],
+                [0.072, -0.055],
+                [0.05, 0.054],
+                [-0.08, 0.152],
+            ],
+            0.035,
+            steel,
+            violet,
+        );
+        star.plate(
+            center - Z * 0.018,
+            across,
+            direction,
+            &[[-0.051, -0.015], [0.017, -0.012], [-0.058, 0.098]],
+            0.012,
+            purple,
+            purple,
+        );
+    }
+    star.badge([pin.x, pin.y, -0.298], 0.103, 8, true, ink, purple);
+    star.cylinder(pin - Z * 0.071, pin - Z * 0.085, 0.051, 0.031, 8, ink);
+    star.attach(model, "body", pin.to_array());
+
+    let mut crest = Kit::default();
+    crest.plate(
+        v(0., 0.35, 0.267),
+        X,
+        Y,
+        &[[0., 0.105], [0.113, 0.008], [0., -0.052], [-0.113, 0.008]],
+        0.043,
+        steel,
+        dark,
+    );
+    crest.plate(
+        v(0., 0.36, 0.289),
+        X,
+        Y,
+        &[[0., 0.064], [0.034, 0.], [0., -0.042], [-0.034, 0.]],
+        0.026,
+        violet,
+        purple,
+    );
+    crest.attach(model, "head", [0., 0.326, 0.246]);
+
     for (socket, side) in [("rightFore", 1.), ("leftFore", -1.)] {
         let mut guard = Kit::default();
         guard.profile(
@@ -1732,10 +1897,28 @@ fn ninja(model: &mut Model) {
                 (0.006, 0.087, 0.094, steel),
             ],
         );
-        guard.rod(
-            [side * 0.018, -0.17, 0.149],
-            [side * 0.018, -0.055, 0.149],
+        // Keep the luminous cutting edge on the outside of each forearm.
+        guard.plate(
+            v(side * 0.118, -0.1, 0.032),
+            -side * Z,
+            Y,
+            &[
+                [-0.073, -0.07],
+                [0.054, -0.101],
+                [0.081, 0.13],
+                [-0.061, 0.055],
+            ],
+            0.054,
+            steel,
+            violet,
+        );
+        guard.plate(
+            v(side * 0.145, -0.1, 0.032),
+            -side * Z,
+            Y,
+            &[[-0.036, -0.044], [0.025, -0.068], [0.05, 0.083]],
             0.012,
+            purple,
             purple,
         );
         guard.attach(model, socket, [side * 0.014, -0.095, 0.03]);

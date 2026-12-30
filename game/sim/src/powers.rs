@@ -183,6 +183,49 @@ impl Game {
         }
     }
 
+    /// Low cover can hide the ground while leaving the rival in view.
+    /// Try the feet first, then the two shoulders of the same firing lane.
+    fn bot_field_aim(
+        &self,
+        z: &Enemy,
+        victim: Target,
+        from: Vec3,
+        reach: f32,
+    ) -> Option<(Vec3, Option<f32>)> {
+        let feet = self.target_pos(victim);
+        let dir = flat(feet - from).normalize_or_zero();
+        let side = Vec3::new(dir.z, 0., -dir.x) * (techniques::BOT_HAIL_RADIUS * 0.5);
+        let points = [feet, feet + side, feet - side];
+        let count = if z.kind == "melancia" { 1 } else { points.len() };
+        points[..count].iter().find_map(|&point| {
+            let floor = self.surface(point);
+            if dist(z.pos, floor) > reach
+                || !self.world.can_stand_height(floor, 0.06, 0.35)
+                || !visible_segment(&self.world.obstacles, from, floor + Vec3::Y * 0.36, 0.015)
+            {
+                return None;
+            }
+            if z.kind == "melancia" {
+                return (self.open_sky(floor) && self.mortar_arc(from, floor).is_some())
+                    .then_some((floor, None));
+            }
+            if z.kind == "bomba" {
+                self.blast_distance(floor, techniques::KEG_BLAST_RADIUS, victim, z.ally)?;
+                return self.keg_arc(from, floor).map(|apex| (floor, Some(apex)));
+            }
+            // Use the same path as the pulse. A clear throw to the near
+            // side of a wall cannot affect someone on its far side.
+            let height = if z.kind == "bananeira" { 0.45 } else { 0.42 };
+            visible_segment(
+                &self.world.obstacles,
+                floor + Vec3::Y * height,
+                self.target_body(victim),
+                0.015,
+            )
+            .then_some((floor, None))
+        })
+    }
+
     pub(crate) fn maybe_bot_power(&mut self, target: Target) {
         let z = self.bot(target).clone();
         if z.ability > 0.
@@ -258,32 +301,15 @@ impl Game {
         // Validate before ranking. If a wall or a roof protects the
         // objective, a clear second target should still be usable.
         let from = z.pos + Vec3::Y * (z.d.height * 0.81);
-        let can_place = |t| {
-            if !field {
-                return true;
-            }
-            let floor = self.surface(self.target_pos(t));
-            self.exposed_target(t)
-                && self.world.can_stand_height(floor, 0.06, 0.35)
-                && visible_segment(&self.world.obstacles, from, floor + Vec3::Y * 0.36, 0.015)
-                && (id != "melancia" || self.open_sky(floor))
-        };
         let seen: Vec<_> = self
             .team_targets(!z.ally)
             .into_iter()
-            .filter(|&t| self.sees(&z, t, sight) && can_place(t))
+            .filter(|&t| self.sees(&z, t, sight) && (!field || self.exposed_target(t)))
             .filter_map(|t| {
-                if matches!(id, "bomba" | "melancia") {
-                    let floor = self.surface(self.target_pos(t));
-                    let apex = if id == "bomba" {
-                        self.keg_arc(from, floor)
-                    } else {
-                        self.mortar_arc(from, floor)
-                    };
-                    apex.map(|a| (t, Some(a)))
-                } else {
-                    Some((t, None))
+                if !field {
+                    return Some((t, (self.target_pos(t), None)));
                 }
+                self.bot_field_aim(&z, t, from, sight).map(|aim| (t, aim))
             })
             .collect();
         let nearest = seen.iter().map(|&(t, _)| t).min_by(|&a, &b| {
@@ -415,7 +441,9 @@ impl Game {
         }
         // Powers are telegraphed via the same special poses and palette as
         // their playable counterparts. Effects apply only to the other team.
-        let at = aim.unwrap_or(pos);
+        let (at, apex) = seen.iter()
+            .find(|(t, _)| Some(*t) == selected)
+            .map_or((pos, None), |&(_, cast)| cast);
         if let Some(kind) = DefenseKind::for_hero(id) {
             let dir = flat(at - pos).normalize_or_zero();
             let mut placements = Vec::with_capacity(3);
@@ -512,16 +540,7 @@ impl Game {
                 self.bot_field(&z, "keg", at, techniques::KEG_BLAST_RADIUS, 1.4, 74., color);
                 let barrel = self.fields.last_mut().unwrap();
                 barrel.thrown = Some(from);
-                barrel.keg_apex =
-                    seen.iter().find_map(
-                        |&(t, apex)| {
-                            if Some(t) == selected {
-                                apex
-                            } else {
-                                None
-                            }
-                        },
-                    );
+                barrel.keg_apex = apex;
             }
             "bananeira" => self.bot_field(&z, "peel", at, techniques::PEEL_RADIUS, 5.4, 13., color),
             _ => {}
@@ -757,6 +776,60 @@ mod tests {
         g.bot_mut(target).awareness = awareness;
         g.time += 1.;
         (g, target)
+    }
+
+    #[test]
+    fn sole_occupant_keeps_the_point_instead_of_rushing_out() {
+        for id in ["ferreiro", "ninja"] {
+            for mode in ["escolta", "dominio"] {
+                let (mut g, actor) = arena(id, false, 6.);
+                g.mode = mode.into();
+                g.mission.cart.attacking = false;
+                g.mission.cart.pos = Vec3::ZERO;
+                g.mission.zones = vec![Zone::default()];
+                let mut mate = fighter("geada", false, Vec3::X * 5.);
+                mate.id = 55;
+                g.enemies.push(mate);
+                assert!(g.last_on_objective(g.bot(actor)));
+                assert!(!g.vanguard_bot(actor), "{id} {mode}");
+                g.enemies[1].pos = Vec3::X;
+                assert!(g.vanguard_bot(actor), "{id} {mode} with backup");
+            }
+        }
+    }
+
+    #[test]
+    fn sole_occupant_can_guard_without_abandoning_the_cart() {
+        for (id, ally) in [("vitoria", true), ("ferreiro", false)] {
+            let (mut g, actor) = arena(id, ally, 10.);
+            g.mode = "escolta".into();
+            g.mission.cart.attacking = ally;
+            g.mission.cart.pos = Vec3::ZERO;
+            g.bot_mut(actor).d.range = 3.45;
+            let mut friend = fighter(
+                if ally { "milho" } else { "geada" },
+                ally,
+                Vec3::NEG_Z * 5.5,
+            );
+            friend.id = 61;
+            friend.hp = 110.;
+            if ally {
+                g.allies.push(friend)
+            } else {
+                g.enemies.push(friend)
+            }
+            let patient = if ally {
+                Target::Ally(1)
+            } else {
+                Target::Enemy(1)
+            };
+            g.set_shield(actor, true);
+            assert!(g.last_on_objective(g.bot(actor)));
+            assert!(g.artifact_guard_goal(actor).is_none(), "{id}");
+            g.bot_mut(patient).pos = Vec3::NEG_Z * 4.;
+            let p = g.artifact_guard_goal(actor).unwrap();
+            assert!(g.at_cart(p, g.bot(actor).d.height));
+        }
     }
 
     #[test]
@@ -1092,6 +1165,45 @@ mod tests {
             .iter()
             .any(|e| e.kind == "explosion" && (e.pos.y - 2.325).abs() < 0.015));
         assert_eq!(g.allies[0].hp, below);
+    }
+
+    #[test]
+    fn fields_reach_a_visible_escort_beyond_the_cart_without_crossing_cover() {
+        for id in ["geada", "bomba"] {
+            let (mut g, actor) = arena(id, false, 7.);
+            g.mode = "escolta".into();
+            g.mission.cart.pos = Vec3::Z * 5.6;
+            g.world.obstacles.push(g.mission.cart.body());
+            let victim = Target::Ally(0);
+            let from = Game::observer_eye(g.bot(actor));
+            let floor = g.target_pos(victim);
+            assert!(g.sees(g.bot(actor), victim, 17.));
+            assert!(!visible_segment(&g.world.obstacles, from, floor + Vec3::Y * 0.36, 0.015));
+            g.maybe_bot_power(actor);
+            assert_eq!(g.fields.len(), 1, "{id}");
+            let field = &g.fields[0];
+            assert!(dist(field.pos, floor) < field.r);
+            if id == "bomba" {
+                assert!(field.keg_apex.is_some());
+                assert_eq!(field.keg_apex, g.keg_arc(from, field.pos));
+                assert!(g.blast_distance(field.pos, field.r, victim, false).is_some());
+            } else {
+                assert!(visible_segment(&g.world.obstacles, from, field.pos + Vec3::Y * 0.36, 0.015));
+                assert!(visible_segment(
+                    &g.world.obstacles,
+                    field.pos + Vec3::Y * 0.42,
+                    g.target_body(victim),
+                    0.015,
+                ));
+            }
+
+            // A past sighting behind a tall wall cannot justify a fresh cast.
+            g.fields.clear();
+            g.bot_mut(actor).ability = 0.;
+            g.world.obstacles[0].h = 5.;
+            g.maybe_bot_power(actor);
+            assert!(g.fields.is_empty(), "{id}");
+        }
     }
 
     #[test]

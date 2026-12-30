@@ -371,7 +371,7 @@ impl Menu {
             _ if self.lan.editing.is_some() => self.bot_picker(p, &profile.settings),
             _ if self.room_setup_enabled() => self.setup(p, profile),
             LanView::Join | LanView::Connecting => self.lan_join(p),
-            LanView::Pick => self.lan_pick(p, &profile.settings),
+            LanView::Pick => self.lan_pick(p, profile),
             _ => self.room_wait(p),
         }
     }
@@ -498,12 +498,22 @@ impl Menu {
         }
     }
 
-    fn lan_pick(&mut self, p: &mut Paint, s: &Settings) {
+    fn lan_pick(&mut self, p: &mut Paint, profile: &Profile) {
         let config = self.lan.config.clone();
         let selected = hero(&config);
         self.room_drawer(p, 509., true);
         self.back(p);
-        p.fit_title("Escolha seu personagem", 181., 44., 24., 338., CREAM);
+        // Keep the host visible beside Back. The right drawer belongs to
+        // the guest's Abilities and Skins tabs.
+        if let Some(host) = &self.lan.friend {
+            let h = hero(host);
+            p.slant(r(190., 16., 282., 63.), 5., DEEP.a(0.70));
+            p.sprite(host.skin.portrait(&h.id), r(200., 18., 59., 59.), WHITE);
+            p.body("Anfitrião", 271., 34., 16., PALE);
+            p.fit_title(&h.name, 270., 58., 23., 183., CREAM);
+        } else {
+            p.fit_title("Escolha seu personagem", 181., 44., 24., 338., CREAM);
+        }
         let ally = self
             .lan
             .friend
@@ -522,6 +532,7 @@ impl Menu {
         };
         self.roster(
             p,
+            Some(profile),
             entries.iter().map(|h| (h.id.as_str(), h.name.as_str())),
             &selected.id,
             165.,
@@ -536,7 +547,7 @@ impl Menu {
             p.slant(r(425., 112., 90., 44.), 4., color);
             p.center(label, 470., 134., 21., INK);
         }
-        self.room_hero(p, selected, s);
+        self.room_hero(p, selected, &profile.settings, Some(config.skin));
         p.body("Partida escolhida pelo anfitrião", 45., 637., 17., PALE);
         p.fit_title(
             &format!(
@@ -555,12 +566,6 @@ impl Menu {
             464.,
             CREAM,
         );
-        if let Some(host) = &self.lan.friend {
-            p.slant(r(960., 16., 282., 63.), 5., DEEP.a(0.70));
-            p.sprite(&hero(host).id, r(970., 18., 59., 59.), WHITE);
-            p.body("Anfitrião", 1041., 34., 16., PALE);
-            p.fit_title(&hero(host).name, 1040., 58., 23., 183., CREAM);
-        }
         self.button(
             p,
             r(943., 631., 304., 67.),

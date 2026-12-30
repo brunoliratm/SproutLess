@@ -2,6 +2,7 @@
 //! and the barriers use the temporary directory. The game uses real TCP.
 use super::*;
 use crate::menu::{LanAct, LanView};
+use broto_sim::Skin;
 use std::{
     fs,
     path::Path,
@@ -25,12 +26,19 @@ pub fn run(a: &mut App, g: &Device) -> Result<(), String> {
     }
     let participants = &["host", "guest", "guest2", "guest3"][..total];
     let ally = side == "ally" || who == "guest2";
+    // Four-player Battle can display all three versions of Serena together.
+    let host_hero = if mode == "equipes" {
+        "maracuja"
+    } else {
+        "abacaxi"
+    };
     let guest_hero = match (who.as_str(), ally, mode.as_str()) {
         ("guest2", _, _) => "maracuja",
         ("guest3", true, _) => "cebola",
         ("guest3", false, _) => "cuspidor",
+        (_, true, "equipes") => "maracuja",
         (_, true, _) => "milho",
-        (_, false, "equipes") => "medico",
+        (_, false, "equipes") => "mergulhador",
         (_, false, "dominio") => "cartografo",
         (_, false, "escolta") => "ninja",
         _ => return Err("Convidado inválido.".into()),
@@ -100,7 +108,14 @@ pub fn run(a: &mut App, g: &Device) -> Result<(), String> {
         shot(a, "modos")?;
         button(a, Act::Tab(Tab::Mode))?;
         button(a, Act::Tab(Tab::Character))?;
-        button(a, Act::Pick(0))?;
+        let hero = broto_sim::data()
+            .plants
+            .iter()
+            .position(|h| h.id == host_hero)
+            .unwrap();
+        button(a, Act::Pick(hero))?;
+        button(a, Act::Looks(true))?;
+        button(a, Act::Skin(Skin::costume(host_hero).unwrap()))?;
         button(a, Act::Tab(Tab::Arena))?;
         let map = broto_sim::data()
             .maps
@@ -242,6 +257,15 @@ pub fn run(a: &mut App, g: &Device) -> Result<(), String> {
         }
         .unwrap();
         button(a, Act::Lan(LanAct::Pick(hero)))?;
+        if guest_hero != host_hero || who == "guest2" {
+            let skin = if who == "guest2" {
+                Skin::alternate(guest_hero)
+            } else {
+                Skin::costume(guest_hero)
+            };
+            button(a, Act::Looks(true))?;
+            button(a, Act::Skin(skin.unwrap()))?;
+        }
         shot(a, "equipe")?;
         button(a, Act::Lan(LanAct::Ready))?;
         wait(a, &|a| {
@@ -296,13 +320,43 @@ pub fn run(a: &mut App, g: &Device) -> Result<(), String> {
     key(a, Key::W, false);
     a.controls.mouse(MouseButton::Left, false);
     let v = a.game.as_ref().unwrap();
-    let hero = if host { "abacaxi" } else { guest_hero };
-    let peers = v
+    let hero = if host { host_hero } else { guest_hero };
+    let expected = if who == "guest2" {
+        Skin::alternate(hero).unwrap()
+    } else if !host && hero == host_hero {
+        Skin::Original
+    } else {
+        Skin::costume(hero).unwrap()
+    };
+    ensure(
+        v.config.skin == expected,
+        "o visual local depois da troca de modo",
+    )?;
+    let mut peers = 0;
+    let mut host_outfit = usize::from(host);
+    let mut guest_paint = usize::from(who == "guest2");
+    for z in v
         .allies
         .iter()
         .chain(&v.enemies)
         .filter(|z| v.is_human_id(z.id))
-        .count();
+    {
+        peers += 1;
+        if z.kind == host_hero && z.skin == Skin::Original {
+            continue;
+        }
+        if z.kind == "maracuja" && Skin::alternate(&z.kind) == Some(z.skin) {
+            guest_paint += 1;
+            continue;
+        }
+        ensure(
+            Skin::costume(&z.kind) == Some(z.skin),
+            "o visual de cada jogador depois da largada",
+        )?;
+        host_outfit += usize::from(z.kind == host_hero);
+    }
+    ensure(host_outfit == 1, "o visual exclusivo do anfitrião")?;
+    ensure(guest_paint == usize::from(total > 2), "a pintura da segunda convidada")?;
     ensure(peers + 1 == total, "os outros jogadores visíveis")?;
     if v.teams {
         ensure(
@@ -322,10 +376,11 @@ pub fn run(a: &mut App, g: &Device) -> Result<(), String> {
         )?;
     }
     println!(
-        "{mode} {side} {who} {} + {peers} | {:.1} m | {} tiros",
+        "{mode} {side} {who} {} + {peers} | {:.1} m | {} tiros | {}",
         v.hero.id,
         first.distance(v.player.pos),
-        v.stats.shots
+        v.stats.shots,
+        v.config.skin.id()
     );
     ensure(
         v.mode == *mode

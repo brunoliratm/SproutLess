@@ -37,11 +37,11 @@ impl Scene {
         let mut models = Vec::with_capacity(plan.figures.len());
         let mut shade = [[0.; 4]; 4];
         for (slot, item) in plan.figures.iter().enumerate() {
-            self.require(item.id);
+            self.require(item.id, item.skin);
             let area = item.area;
             let (foot, pixel) = position(area, eye, forward);
-            let model = &self.cast[item.id].model;
-            let size = (area.h / model.size.y).min(area.w / model.size.x);
+            let model = &self.cast[item.id][&item.skin].model;
+            let size = (area.h / model.display_height).min(area.w / model.size.x);
             let yaw = (eye.x - foot.x).atan2(eye.z - foot.z)
                 + item.yaw
                 + (self.time * 0.80 + item.state.phase).sin() * 0.082
@@ -59,13 +59,18 @@ impl Scene {
                 area.h * 0.075 / view.h,
             ];
             let pose = self.gallery_pose(item, slot, yaw, dt, reduced);
-            models.push((item.id, root, pose));
+            models.push((item, root, pose));
         }
         let shadows = self.quality > 0 && !models.is_empty();
         if shadows {
             self.project_shadows(|light| {
-                for (id, root, pose) in &models {
-                    self.cast[*id].draw_depth(&self.depth, "mvp", light * *root, pose);
+                for (item, root, pose) in &models {
+                    self.cast[item.id][&item.skin].draw_depth(
+                        &self.depth,
+                        "mvp",
+                        light * *root,
+                        pose,
+                    );
                 }
             });
         }
@@ -82,8 +87,8 @@ impl Scene {
         self.solid.v3("eye", eye);
         self.solid.v3("keyLight", Vec3::new(2.85, 2.22, 1.77));
         self.solid.v3("hemi", Vec3::new(0.87, 0.9, 1.25));
-        for (id, root, pose) in models {
-            self.cast[id].draw(&self.solid, root, &pose);
+        for (item, root, pose) in models {
+            self.cast[item.id][&item.skin].draw(&self.solid, root, &pose);
         }
         self.finish_world(0., 0., None, true);
     }

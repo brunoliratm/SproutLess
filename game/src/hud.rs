@@ -1262,7 +1262,7 @@ impl Hud {
             let y = top + 30.;
             p.disc(x, y + 2., 30., DEEP.a(0.85));
             p.disc(x, y, 30., rgb(0x333738));
-            p.gray_portrait(&ally.kind, x, y, 28.);
+            p.gray_portrait(ally.skin.portrait(&ally.kind), x, y, 28.);
             p.ring(x, y, 30., 1.8, 1., rgb(0xb8c4c3));
             caption(p, &seconds.to_string(), x, y + 15., 21., WHITE);
         }
@@ -1363,16 +1363,13 @@ impl Hud {
         p.slant(r(left, bottom - 76., 278., 76.), 6., DEEP.a(0.76));
         let (form, surge) = PortraitForm::current(g);
         let suffix = form.suffix(surge);
+        let base = g.config.skin.portrait(&g.hero.id);
         let portrait = r(left - 4., bottom - 93., 96., 96.);
         if suffix.is_empty() {
-            p.sprite(&g.hero.id, portrait, WHITE);
+            p.sprite(base, portrait, WHITE);
         } else {
-            let active = format!("{}{suffix}", g.hero.id);
-            let id = if p.has_sprite(&active) {
-                &active
-            } else {
-                &g.hero.id
-            };
+            let active = format!("{base}{suffix}");
+            let id = if p.has_sprite(&active) { &active } else { base };
             p.sprite(id, portrait, WHITE);
         }
         let life = if a.hp / a.hp_max < 0.3 { RED } else { LIME };

@@ -194,7 +194,6 @@ const zombies = await load('zombies.js', original => {
   if(!frets)throw new Error('Missing guitar fretboard');
   code = patch(code,frets[0],'fretboard(p,d,y);');
   // Seat the fittings against their curved surfaces in the desktop rig.
-  code = patch(code, '.113,0xf7d47c,.025', '.099,0xf7d47c,.025');
   code = patch(code, '-.20,-.27,.14,.032,.11,.025', '-.159,-.247,.100,.032,.094,.025');
   code = patch(code, 'p.rod(STEEL,[.02,y+.21,.52],[.02,y+.28,.62],.025,.004);',
     `p.rod(0x436675,[.02,y+.167,.471],[.02,y+.211,.528],.050,.027);
@@ -243,6 +242,7 @@ const zombies = await load('zombies.js', original => {
   return code;
 });
 const undead = await load('undead-weapons.js', code => {
+  code += "\nimport { bowGrip, drawGrip, drawHook } from '" + new URL('./arqueiro.mjs', import.meta.url) + "';";
   code = patch(code, 'const end=builders[id](b,appearance[id]);', 'const end=builders[id](b,appearance[id]);weaponEnergy(b,id,end);');
   return patch(code, 'animate(0,0,{});\n  return {root,muzzle,animate};',
     "root.name='fps';model.name='weapon-body';root.userData.weaponPose=poses[name];return {root,muzzle,animate};");
@@ -255,7 +255,7 @@ const undead = await load('undead-weapons.js', code => {
 // animated pivot. Keep the hardware's original metal response after merging.
 const fittings={
   escudo: [0x415262, 0x586a7b, 0x53616d, 0x7f8b8c, 0x6e6c69],
-  mergulhador: [0x8aada7, 0x425e65, 0x819796, 0x7b96a2],
+  mergulhador: [0x8aada7, 0x425e65, 0x819796, 0x7b96a2, 0x976336, 0xbd8749, 0xf7d47c],
   cuspidor: [0x435963, 0x647879, 0xb4c3a2, 0x52636a],
   mineiro: [0x77737b, 0x5f626d, 0x9fabb1, 0x5d6672],
   maquinista: [0x545964, 0x788d94, 0x536c80, 0x647e8c],

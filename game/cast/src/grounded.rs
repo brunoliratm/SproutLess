@@ -4,12 +4,24 @@ use super::{Mat4, Node, Quat, State, Vec3, PI};
 
 const BURROW: f32 = 1.46;
 
+// The crown leans back from the jaw hinge. Bring the same rosette around
+// its oval footprint only after the folded spines have passed the sockets.
+// The longer Surge spines need that clearance even when fully buried.
+fn settle(t: f32, surge: f32) -> f32 {
+    super::smoothstep(0.85, 1., t) * (1. - surge)
+}
+
 fn collar_scale(t: f32, surge: f32) -> Vec3 {
     // Open a path for the wider lobes before they reach ground level.
     let spread = super::smoothstep(0., 0.46, t);
     let open = super::smoothstep(0.16, 0.45, t) * (1. - super::smoothstep(0.80, 1., t));
     let claws = (0.50 * spread + 0.48 * open) * surge;
-    Vec3::new(1. + 1.40 * spread + 0.96 * open + claws, 1., 1. + 1.62 * spread + 0.74 * open + claws)
+    let clearance = Vec3::new(
+        1. + 1.40 * spread + 0.96 * open + claws,
+        1.,
+        1. + 1.62 * spread + 0.74 * open + claws,
+    );
+    clearance.lerp(Vec3::new(2.13, 1., 1.75), settle(t, surge))
 }
 
 pub(super) fn pose(node: &Node, state: &State, corn: bool, local: Mat4) -> Mat4 {
@@ -38,14 +50,19 @@ pub(super) fn pose(node: &Node, state: &State, corn: bool, local: Mat4) -> Mat4 
         }
         "trap-collar" => {
             // Keep the sockets seated just above the roots as the head sinks.
-            Mat4::from_translation(Vec3::Y * ((BURROW - 0.05) * t))
+            Mat4::from_translation(Vec3::new(0., (BURROW - 0.05) * t, -0.31 * settle(t, state.surge)))
                 * Mat4::from_scale(collar_scale(t, state.surge))
                 * local
         }
         "rosette-leaf" => {
             let hinge = node.position;
             let radial = hinge.with_y(0.).normalize_or_zero();
-            let lift = if corn { -0.09 * t } else { 0.84 * super::smoothstep(0.74, 1., t) };
+            // Lay the back blades over the roots and cup the sides of the face.
+            let lift = if corn {
+                -0.09 * t
+            } else {
+                (0.21 - 0.30 * radial.z) * settle(t, state.surge)
+            };
             // Undo the stretch at the petiole tip to keep the blade's length.
             let scale = if corn { Vec3::ONE } else { collar_scale(t, state.surge).recip() };
             Mat4::from_translation(hinge)
@@ -84,5 +101,36 @@ pub(super) fn pose(node: &Node, state: &State, corn: bool, local: Mat4) -> Mat4 
             )
         }
         _ => local,
+    }
+}
+
+#[test]
+fn buried_trap_has_a_low_fan_at_the_back_of_the_crown() {
+    let model = super::actor("dioneia");
+    let nodes = &model.rig.nodes;
+    let parent = |i: usize| usize::try_from(nodes[i].parent).ok();
+    for surge in [0., 1.] {
+        let state = State {
+            grounded_pose: 1.,
+            surge,
+            ..Default::default()
+        };
+        let pose = model.pose(0., &state);
+        let mut sides = [false; 2];
+        for (i, part) in model.parts.iter().enumerate() {
+            let Some(hinge) = parent(part.node).and_then(parent) else {
+                continue;
+            };
+            if nodes[hinge].name != "rosette-leaf" {
+                continue;
+            }
+            for p in pose.points(&model, i) {
+                let p = pose.matrices[i].transform_point3(p);
+                if p.z > 0.28 && p.y < 0.16 && p.x.abs() > 0.30 {
+                    sides[usize::from(p.x > 0.)] = true;
+                }
+            }
+        }
+        assert_eq!(sides, [true, true], "bare rear edge in surge {surge}");
     }
 }

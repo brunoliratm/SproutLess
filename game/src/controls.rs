@@ -132,6 +132,41 @@ impl Controls {
 mod tests {
     use super::*;
     #[test]
+    fn keyboard_strafe_uses_full_input_and_only_shift_sprints() {
+        let mut controls = Controls::default();
+        let settings = Settings::default();
+        let mut game = broto_sim::Game::new(
+            broto_sim::Config {
+                mode: "treino".into(),
+                side: "zombie".into(),
+                fighter: "marujo".into(),
+                ..Default::default()
+            },
+            37,
+        );
+        game.world.obstacles.clear();
+        game.enemies.clear();
+        game.player.pos = glam::Vec3::ZERO;
+        game.player.yaw = 0.;
+        let dt = 1. / 60.;
+        controls.key(&settings, Scancode::D, true);
+        for sprint in [false, true] {
+            controls.key(&settings, Scancode::LShift, sprint);
+            for _ in 0..60 {
+                let input = controls.step(dt);
+                assert_eq!((input.side, input.sprint, input.dash), (1., sprint, false));
+                game.step(dt, &input);
+            }
+            let expected = if sprint { 6.66 } else { 4.5 };
+            assert!(
+                (game.player.velocity.x - expected).abs() < 0.002,
+                "{:?}",
+                game.player.velocity
+            );
+        }
+    }
+
+    #[test]
     fn a_pause_or_preview_cancels_instead_of_releasing_a_drawn_arrow() {
         let mut c = Controls::default();
         c.cancel_fire();

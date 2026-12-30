@@ -94,7 +94,7 @@ fn tracks(take: Take) -> [Mark; 7] {
         ],
         Clash => [
             mark((-3.7, -3.8), (-3.25, -2.99), 4, 4, 0),
-            mark((-2.9, -1.3), (-1.87, -0.9), 5, 11, 0),
+            mark((-2.9, -1.3), (-1.87, -1.28), 5, 11, 0),
             mark((-3.2, 0.94), (-2.95, 2.0), 6, 7, 0),
             mark((5.1, -3.9), (3.1, -3.1), 1, 9, 45),
             mark((4.7, -1.9), (1.3, -0.92), 2, 26, 0),
@@ -332,7 +332,8 @@ fn direct(g: &mut Game, take: Take, n: usize, dt: f32) {
         }
         Clash => {
             input.surge = n == 13;
-            input.forward = 0.648 * (1. - ramp(n, 9, 21));
+            // Close to firing range at the regular keyboard pace.
+            input.forward = 1. - ramp(n, 9, 21);
             input.fire = n > 30;
         }
     }

@@ -74,7 +74,7 @@ function plantSurface(m,fallback) {
   fit.contains=(x,y)=>Number.isFinite(sampledFront(x,y));
   return fit;
 }
-function fruitProfile(m,rows,c,rib=0){
+function fruitProfile(m,rows,c,rib=0,pigment=null){
   const positions=[],uv=[],indices=[],sides=24;
   for(let i=0;i<rows.length;i++){
     const [y,x,z,rx,rz]=rows[i];
@@ -180,6 +180,12 @@ function organicFace(m,p,y,z,spacing=.34,rx=.088,ry=.126,expression='warm',cente
       }
     });
     let bx=x-sign*rx*.05, by=yy+eyeR*1.07+ry*lift*.8, browRx=rx*.78;
+    // The old pineapple scales hid the outer half of the brows. Keep
+    // the same short arc clear of the new rind as the expression moves.
+    if(expression==='stern'){
+      bx-=sign*rx*.34;
+      browRx=rx*.41;
+    }
     // Leave room for the arch to move over a small raised flower centre
     // or a tapering fruit shoulder. A fallback Z outside the silhouette
     // is useful for other decorative geometry but cannot support a brow.
@@ -244,27 +250,17 @@ function mouth(m,p,x,y,z,width=.12,shape='firm',fit=null) {
 }
 `);
 
-  // Pineapple: shallow rounded lozenges read as overlapping rind scales.
-  change('function pineappleScales(m,cx,cy,cz,sx,sy,sz,skipFace=false,rows=8,count=14){',String.raw`const rindShape=new THREE.Shape();
-rindShape.moveTo(0,.96);rindShape.quadraticCurveTo(.14,.94,.86,.11);
-rindShape.quadraticCurveTo(.97,0,.85,-.11);rindShape.quadraticCurveTo(.11,-.94,0,-.96);
-rindShape.quadraticCurveTo(-.11,-.94,-.85,-.11);rindShape.quadraticCurveTo(-.97,0,-.86,.11);
-rindShape.quadraticCurveTo(-.14,.94,0,.96);rindShape.closePath();
-const rindScaleGeometry=new THREE.ExtrudeGeometry(rindShape,{depth:.17,bevelEnabled:true,
-  bevelThickness:.12,bevelSize:.065,bevelSegments:2,steps:1,curveSegments:3});
-rindScaleGeometry.translate(0,0,-.095);
-function pineappleScales(m,cx,cy,cz,sx,sy,sz,skipFace=false,rows=8,count=14){`);
-  change("  ball(m,cx,cy,cz,sx,sy,sz,'#e4a239','skin');",
-    "  ball(m,cx,cy,cz,sx,sy,sz,'#e4a239','skin');\n  const fit=skipFace?plantSurface(m,cz+sz):null;");
-  change("  }\n}\n\nfunction pineapple(m,p) {","  }\n  return fit;\n}\n\nfunction pineapple(m,p) {");
+  replaceFunction('pineappleScales','pineapple',String.raw`
+function pineappleScales(m,cx,cy,cz,sx,sy,sz,skipFace=false,rows=8,count=14){
+  ball(m,cx,cy,cz,sx,sy,sz,'#e7a137','skin');
+  const fit=skipFace?plantSurface(m,cz+sz):null;
+  const rind=pineappleScutes(sx,sy,sz,rows,count,skipFace);
+  m.add(rind,'#ffffff',V(cx,cy,cz),V(1,1,1),quat(),'skin');
+  rind.dispose();
+  return fit;
+}`);
   change("  pineappleScales(m,0,1.13,0,.48,.61,.40,true);",
     "  const fit=pineappleScales(m,0,1.13,0,.48,.61,.40,true);");
-  change('const w=sx*.32*rr+.014, h=sy*.19, d=sz*.17;','const w=sx*.275*rr+.012, h=sy*.157, d=sz*.14;');
-  change("m.add(scaleGeometry,c,V(x,y,z),V(w,h,d),new THREE.Quaternion().setFromUnitVectors(Z,normal),'skin');\n      ball(m,x+(x-cx)*.045,y-h*.45,z+(z-cz)*.095,w*.19,h*.13,d*.28,'#a96e2e','skin',quat(0,a,0),true);",
-    `const rotation=new THREE.Quaternion().setFromUnitVectors(Z,normal);
-      m.add(rindScaleGeometry,c,V(x,y,z),V(w,h,d),rotation,'skin');
-      const pore=V(0,-h*.34,d*.15).applyQuaternion(rotation).add(V(x,y,z));
-      ball(m,...pore.toArray(),w*.17,h*.12,d*.24,'#a96e2e','skin',rotation,true);`);
   change(`  organicFace(m,{...p,eye:'#432c20'},1.30,.411,.35,.121,.133,'fierce',0,0,true);
   const grin=new THREE.Shape();
   grin.moveTo(-.15,.025);grin.quadraticCurveTo(0,-.032,.15,.036);
@@ -277,7 +273,8 @@ function pineappleScales(m,cx,cy,cz,sx,sy,sz,skipFace=false,rows=8,count=14){`);
   mouth(m,{...p,eye:'#543a28'},0,1.10,.434,.142,'gruff',fit);`);
   change("  for(const side of [-1,1]) foliage(m,p,[side*.045,1.40,.446],[side*.30,1.52,.375],.050,.11,p.dark);","");
 
-  // Pepper: a single ripe, curved fruit with a small green pedicel.
+  // Preserve the mouth and eye seats on the smooth upper cheek. Farther down,
+  // the five chambers twist into the same amber points as the held pepper.
   change(`  growth(m,[[.22,1.69,0],[.20,1.44,.04],[.22,1.08,.10],[.40,.80,.22],[.68,.75,.30],[.73,1.00,.31]],
     [.14,.325,.28,.18,.09,.006],p.body,'skin',.035);
   ball(m,.20,1.44,.02,.32,.32,.26,p.body,'skin');
@@ -285,6 +282,27 @@ function pineappleScales(m,cx,cy,cz,sx,sy,sz,skipFace=false,rows=8,count=14){`);
   mouth(m,p,.205,1.25,.402,.102,'fierce');`,
     `  growth(m,[[.22,1.73,-.005],[.20,1.51,.035],[.21,1.23,.065],[.36,.88,.18],[.63,.78,.285],[.75,1.03,.32]],
     [.045,.285,.295,.19,.105,.008],p.body,'skin',.025,true);
+  const rind=m.batches.skin.at(-1), {position,uv,color:paint}=rind.attributes;
+  const scar=color('#80122a'),flame=color('#ffab34');
+  // The first U step is one sector of the sweep. The two cap centres
+  // have no neighbours on a ring, so keep them at the authored sockets.
+  const sides=Math.round(1/uv.getX(1));
+  for(let first=0;first<position.count-2;first+=sides){
+    const t=uv.getY(first),center=V(0,0,0);
+    for(let j=0;j<sides;j++)center.addScaledVector(V().fromBufferAttribute(position,first+j),1/sides);
+    for(let j=0;j<sides;j++){
+      const i=first+j,a=j*2*PI/sides+.33*Math.sin(2*PI*t);
+      const crease=(.5+.5*Math.cos(5*a))**4;
+      const strength=THREE.MathUtils.smoothstep(t,.50,.68);
+      const point=V().fromBufferAttribute(position,i).lerp(center,.065*strength*crease);
+      position.setXYZ(i,...point.toArray());
+      const tongue=THREE.MathUtils.smoothstep(t,.49+.11*Math.sin(2*a),.83);
+      const dye=color(p.body).lerp(scar,.47*crease*(.14+.86*strength))
+        .lerp(flame,.82*tongue*(1-.74*crease));
+      paint.setXYZ(i,dye.r,dye.g,dye.b);
+    }
+  }
+  rind.computeVertexNormals();
   const fit=plantSurface(m,.30);
   organicFace(m,p,1.41,.356,.247,.083,.109,'fiery',.20,.010,false,fit);
   mouth(m,p,.205,1.235,.402,.102,'stern',fit);
@@ -300,6 +318,17 @@ function pineappleScales(m,cx,cy,cz,sx,sy,sz,skipFace=false,rows=8,count=14){`);
   change('const n=Math.round(height/.31), base=.17;', 'const n=Math.round(height/.31), base=.17; let faceSurface;');
   change("rod(m,a,b,r*(1-t*.25),i%2===0?p.body:'#a7cc60','skin',r*(1-u*.25));",
     `rod(m,a,b,r*(1-t*.25),i%2===0?p.body:'#a7cc60','skin',r*(1-u*.25));
+      // Longitudinal bundles run through each section, ending at the
+      // darker growth scar behind the pale node.
+      const {uv,color:paint}=m.batches.skin.at(-1).attributes;
+      const wax=color('#dfeb93'),shade=color('#456432');
+      for(let j=0;j<paint.count;j++){
+        const a=uv.getX(j)*2*PI,top=uv.getY(j);
+        const fibre=(.5+.5*Math.cos(7*a+.28*Math.cos(y0*15)))**4;
+        const dye=new THREE.Color().fromBufferAttribute(paint,j);
+        dye.lerp(wax,.26*fibre).lerp(shade,.18*(1-fibre)+.26*(1-top));
+        paint.setXYZ(j,dye.r,dye.g,dye.b);
+      }
       if(main && y0<=height-.43 && y1>height-.43) faceSurface=plantSurface(m,z+r*.8);`);
   change(`      ball(m,xx,yy,z+r*.27,r*.97,.22,r*.81,p.body,'skin');
       organicFace(m,p,yy+.04,z+r*.96,.23,.065,.09,'sleepy',xx);
@@ -362,7 +391,12 @@ function pineappleScales(m,cx,cy,cz,sx,sy,sz,skipFace=false,rows=8,count=14){`);
     [1.38,.249,.066,.304,.268],[1.23,.247,.079,.362,.305],
     [1.10,.236,.083,.385,.329],[1.00,.219,.079,.344,.285],
     [.936,.192,.069,.25,.220],[.897,.179,.06,.154,.145],
-    [.865,.178,.056,.096,.094]],p.body,.020);
+    [.865,.178,.056,.096,.094]],p.body,.020,(a,t)=>{
+      const shoulder=Math.sin(PI*t);
+      const blush=(.5+.5*Math.cos(5*a+.25*t))**2*shoulder;
+      return color(p.body).lerp(color('#fdec7a'),.31*(1-t)+.12*blush)
+        .lerp(color('#c62e21'),.53*t**3+.21*shoulder*(1-blush));
+    });
   const fit=plantSurface(m,.38);
   organicFace(m,p,1.36,.38,.28,.091,.108,'wary',.23,.007,false,fit);
   mouth(m,p,.23,1.16,.445,.100,'slant',fit);
@@ -370,6 +404,16 @@ function pineappleScales(m,cx,cy,cz,sx,sy,sz,skipFace=false,rows=8,count=14){`);
     [.113,.137,.155,.141,.107,.055,.009],'#a87545','skin',.025,true);
   pipe(m,[[.24,.81,.177],[.33,.68,.239],[.28,.55,.268],[.16,.55,.26]],.022,'#d7a75d','skin');`);
   change("[.059,.075,.06,.013],'#8f6948','skin');","[.059,.075,.06,.013],'#8f6948','skin',.025,true);");
+
+  // Give each flower a fluted calyx behind the existing facial disc.
+  change("ball(m,0,cy,.07,.29,.27,.235,'#70b6da','skin');",
+    "flowerCentre(m,0,cy,.07,.29,.27,.235,'#70b6da','#c2f8fb','#38508a',6);");
+  change("ball(m,0,cy,.216,.244,.225,.133,'#8ed1e9','skin');",
+    "flowerCentre(m,0,cy,.216,.244,.225,.133,'#8ed1e9','#d7fafa','#5788c9',6);");
+  change("ball(m,0,c,.09,.31,.26,.25,'#b84a99','skin');",
+    "flowerCentre(m,0,c,.09,.31,.26,.25,'#b84a99','#ffbcdf','#702062',5);");
+  change("ball(m,0,c,.225,.25,.215,.139,'#f291c6','skin');",
+    "flowerCentre(m,0,c,.225,.25,.215,.139,'#f291c6','#ffd7d8','#bb4389',5);");
 
   // Orchid: its lip is attached to the flower centre, rather than hanging.
   change("leaf(b,[0,c-.10,.07],[.02,c-.59,.29],.27,'#e975bd',.20,.32,[0,0,1],'skin',true,.16);",
@@ -380,14 +424,56 @@ function pineappleScales(m,cx,cy,cz,sx,sy,sz,skipFace=false,rows=8,count=14){`);
   organicFace(m,p,c+.025,.357,.221,.079,.088,'curious',0,0,false,fit);
   mouth(m,p,0,c-.115,.36,.075,'parted',fit);`);
 
-  // The cocoa rind is ribbed on the flanks, with a shallow front shoulder
-  // where the eye sockets can move without their shapes inheriting a furrow.
-  change("function stripFruit(m,x,y,z,sx,sy,sz,c1,c2,ribs=10,ripple=.01) {",
-    "function stripFruit(m,x,y,z,sx,sy,sz,c1,c2,ribs=10,ripple=.01,smoothFace=false) {");
-  change("const scale=1+ripple*groove*(1-vy*vy);",`const faceBlend=smoothFace?
+  // Match the number of meridians to each rind. Even spacing keeps
+  // fine longitudinal folds from breaking into steps on the far cheek.
+  replaceFunction('stripFruit','seed',String.raw`
+function stripFruit(m,x,y,z,sx,sy,sz,c1,c2,ribs=10,ripple=.01,smoothFace=false) {
+  const bulb=m.plantId==='cebola',pod=m.plantId==='cacau';
+  const g=new THREE.SphereGeometry(1,ribs*(sx>.4?8:6),sx>.4?32:20);
+  const a=g.attributes.position,colors=[];
+  const light=color(c1),dark=color(c2);
+  for(let i=0;i<a.count;i++){
+    const vx=a.getX(i),vy=a.getY(i),vz=a.getZ(i),theta=Math.atan2(vx,vz);
+    const equator=1-vy*vy;
+    const faceBlend=smoothFace?
       (1-THREE.MathUtils.smoothstep(Math.abs(theta),.56,.96))*
       (1-THREE.MathUtils.smoothstep(Math.abs(vy-.20),.31,.55)):0;
-    const scale=1+ripple*groove*(1-vy*vy)*(1-.94*faceBlend);`);
+    const relief=equator*(1-.94*faceBlend);
+    const pigment=light.clone();
+    let groove;
+    if(bulb){
+      // Translucent shoulder and narrow, slightly twisted papery folds.
+      const phase=ribs*(theta-.12*vy-.03*Math.sin(4*vy));
+      const seam=(.5-.5*Math.cos(phase))**4;
+      groove=.32-1.45*seam;
+      pigment.lerp(dark,.16+.78*seam*equator)
+        .lerp(color('#643383'),.43*seam*equator+.24*(1-vy)**2*.25)
+        .lerp(color('#efd4fa'),.28*Math.max(0,vy)+.16*equator*(.5+.5*Math.sin(phase))**5);
+    }else if(pod){
+      // Main seams alternate with the smaller shoulders of the pod.
+      const phase=theta*ribs+.46*Math.sin(4*vy);
+      groove=Math.cos(phase);
+      const seam=(.5-.5*groove)**4, shoulder=(.5+.5*groove)**3;
+      pigment.lerp(dark,.48-.33*groove)
+        .lerp(color('#f5b86b'),(.31*shoulder+.09*Math.cos(.5*phase)**2)*relief)
+        .lerp(color('#532725'),.76*seam*relief);
+    }else{
+      // The broad stripe and its lighter flanks converge at both poles.
+      const phase=theta*ribs+.94*Math.sin(5*vy)+.22*Math.sin(11*vy+theta*3);
+      groove=Math.cos(phase);
+      const stripe=THREE.MathUtils.smoothstep(groove,-.03,.49);
+      const lip=Math.exp(-((groove/.43)**2));
+      pigment.lerp(dark,.93*stripe).lerp(color('#b9da68'),.24*lip*equator)
+        .multiplyScalar(.92+.10*vy+.065*Math.sin(phase*2+.33*vy)*equator);
+    }
+    colors.push(pigment.r,pigment.g,pigment.b);
+    const scale=1+ripple*groove*relief;
+    a.setXYZ(i,vx*scale,vy,vz*scale);
+  }
+  g.setAttribute('color',new THREE.Float32BufferAttribute(colors,3));rindNormals(g);
+  m.add(g,'#ffffff',V(x,y,z),V(sx,sy,sz),quat(),'skin');g.dispose();
+}
+`);
   change("stripFruit(m,-.025,1.02,.08,.51,.75,.38,'#aa6941','#78452f',10,.10);",
     "stripFruit(m,-.025,1.02,.08,.51,.75,.38,'#aa6941','#78452f',10,.10,true);");
   // Cocoa: a broad, finely ribbed pod with features seated at the furrows.
@@ -433,7 +519,7 @@ function mint(m,p) {
     stalk([lowerJoint,at(.25,.47),at(front?.42:.345,.49),low],[.034,.027,.019,.013]);
     blade(low,at(front?.78:.80,.87+(i%2)*.055),.161,i%2?'#7ed7a5':'#3aa782',
       [x*.17,.53,.75+z*.18],'mint-leaf',.13);
-    blade(high,at(front?.69:.76,h+.53),.182,i%2?'#b5f3b7':'#70cba1',
+    blade(high,at(front?.69:.76,h+(front?.38:.53)),.182,i%2?'#b5f3b7':'#70cba1',
       z<-.5?[x*.90,.55,z*.90]:[x*.75,.65,z*.75+.45],'mint-leaf',.14);
   }
   // The face is a single central leaf with a vascular split above and below
@@ -442,15 +528,15 @@ function mint(m,p) {
     [.082,.069,.046,.027]);
   leaf(m,[0,.91,.08],[.00,2.02,.08],.36,'#7bd9ad',.17,.32,[0,0,1],'skin',false,.24,true);
   const fit=plantSurface(m,.34);
-  pipe(m,facePath(fit,[[0,1.04],[0,1.13],[0,1.20]],.005),.011,'#a4edbb','skin');
-  pipe(m,facePath(fit,[[0,1.65],[0,1.82],[0,1.96]],.005),.009,'#a4edbb','skin');
   organicFace(m,p,1.47,.365,.228,.078,.089,'alert',0,0,false,fit);
   mouth(m,p,0,1.28,.377,.076,'purse',fit);
-  // Frost buds on the forward shoots also support the two shot nozzles.
-  // Their roots remain on the same body manifold as the nozzle sockets.
+  // Fork below the front pair of leaves. The buds curve up through the
+  // gap between the blades and open just beyond their moving tips.
   for(const s of [-1,1]){
-    stalk([[s*.146,.665,.201],[s*.248,.67,.245],[s*.38,.69,.29]],[.035,.025,.017]);
-    icy(m,s*.38,.69,.29,.053,'#b7f0ba',s*.45);
+    const tip=[s*.160,.727,.678];
+    stalk([[s*.103,.45,.142],[s*.094,.51,.256],[s*.10,.56,.443],
+      [s*.12,.647,.578],tip],[.042,.037,.03,.027,.032]);
+    icy(m,...tip,.068,'#b7f0ba',s*.45);
   }
 }
 `);
@@ -470,7 +556,7 @@ function mint(m,p) {
   mouth(m,p,0,1.062,.454,.105,'smile');`,
     `  growth(m,[[0,.086,0],[-.024,.26,.015],[.015,.44,.012],[0,.59,.03]],
     [.136,.115,.146,.16],p.leaf,'skin',.08,true);
-  ball(m,0,1.07,.03,.48,.63,.40,p.body,'skin');
+  botanicalBerry(m,0,1.07,.03,.48,.63,.40,p.body,'#ff8fbc','#8c1550',.011);
   const fit=plantSurface(m,.405);
   const radius=y=>Math.sqrt(Math.max(.025,1-((y-1.07)/.63)**2));
   for(let row=0;row<5;row++){
@@ -518,12 +604,36 @@ function mint(m,p) {
     `  organicFace(m,p,.91,.421,.326,.09,.125,'sad',0,0,false,fit);
   mouth(m,p,0,.685,.447,.103,'frown',fit);`);
 
+  // A shared kernel with broad shoulders, a pale crown and a narrow,
+  // amber germ. Keep the existing low-detail mesh budget for the whole ear.
+  change('  for(let row=0;row<10;row++){',`  const kernel=lowSphereGeometry.clone();
+  const pos=kernel.attributes.position,dyes=[];
+  for(let i=0;i<pos.count;i++){
+    const x=pos.getX(i),y=pos.getY(i),z=pos.getZ(i);
+    const shoulder=1+.09*z+.065*(1-x*x);
+    pos.setXYZ(i,x*shoulder,y*(1+.14*z),z*(1+.10*(1-z*z)));
+    const germ=Math.exp(-12*x*x-7*(y+.55)**2)*Math.max(0,z);
+    const dye=color('#ffffff').lerp(color('#bc5412'),.38*(1-z)+.44*germ)
+      .multiplyScalar(1+.20*y);
+    dyes.push(...dye.toArray());
+  }
+  kernel.setAttribute('color',new THREE.Float32BufferAttribute(dyes,3));
+  kernel.computeVertexNormals();
+  for(let row=0;row<10;row++){`);
+  change(`      ball(m,xx,1.16+.68*yy,z,.087*r+.014,.072,.065,
+        ['#f7da62','#f6c94e','#ebb93e'][(i+row)%3],'skin',quat(0,a,0),true);`,
+    `      // Leave the outer corners of the moving eyebrows uncovered.
+      const temple=row===7&&Math.cos(a)>.6;
+      const offset=temple?Math.sign(Math.sin(a))*.035:0;
+      m.add(kernel,['#f7da62','#f6c94e','#ebb93e'][(i+row)%3],
+        V(xx+offset,1.16+.68*yy,z-Math.abs(offset)),V((.087*r+.014)*(temple?.77:1),.072,.065),quat(0,a,0),'skin');`);
+
   // The ear and its husks turn together. Leave the stalk and the low rosette
   // planted when the player lowers the cob into a firing position.
   change("  ball(m,.045,1.16,0,.35,.66,.30,'#dda03a','skin',quat(0,0,-.08));",
     "  const ear=new Model(); ear.root.name='corn-head'; m.root.add(ear.root);\n  { const m=ear;\n  ball(m,.045,1.16,0,.35,.66,.30,'#dda03a','skin',quat(0,0,-.08));");
   // Corn: the face is an exposed patch of the cob with contiguous kernels.
-  change("popcorn(m,.06,1.92,0,.102);","popcorn(m,.09,1.835,0,.102);\n  } ear.finish();");
+  change("popcorn(m,.06,1.92,0,.102);","popcorn(m,.09,1.835,0,.102);\n  kernel.dispose(); } ear.finish();");
   change("  ball(m,.045,1.16,0,.35,.66,.30,'#dda03a','skin',quat(0,0,-.08));",
     "  ball(m,.045,1.16,0,.35,.66,.30,'#dda03a','skin',quat(0,0,-.08));\n  const fit=plantSurface(m,.31);");
   change("if(Math.cos(a)>.86&&row>=5&&row<=7)continue;",
@@ -568,8 +678,8 @@ function mint(m,p) {
     "leaf(m,[.55,.79,.365],[.84,1.12,.365],.105,'#f8813c',.075,.58);");
   change("leaf(m,[.56,.80,.29],[.72,1.03,.42],.059,'#fbc457',.05,.34);",
     "leaf(m,[.60,.82,.38],[.75,1.04,.47],.059,'#fbc457',.06,.34);");
-  change("leaf(m,[.20,1.72,.00],[.20+Math.sin(a)*.21,1.60,.18*Math.cos(a)],.07,",
-    "leaf(m,[.20,1.747,.00],[.20+Math.sin(a)*.225,1.65,.205*Math.cos(a)],.068,");
+  change("leaf(m,[.20,1.72,.00],[.20+Math.sin(a)*.21,1.60,.18*Math.cos(a)],.07,'#477f44',.13,.26,[Math.sin(a),1,Math.cos(a)]);",
+    "leaf(m,[.22,1.735,-.005],[.21+Math.sin(a)*.238,1.585,.035+.225*Math.cos(a)],.071,i%2?'#5c963b':'#397344',.084,.29,[Math.sin(a),1,Math.cos(a)],'skin',true);");
 
   change(`  flutter(m,[-.26,1.21,-.1],b=>{
     foliage(b,p,[-.31,1.12,-.1],[-.75,1.51,-.06],.175,.12,'#6dae4f');
@@ -592,8 +702,8 @@ function mint(m,p) {
   },.04,1.4);`,
     `  for(const [socket,root,tip,w,serration,paint,normal] of [
     [[.113,1.72,-.13],[.015,1.80,-.215],[-.48,2.02,-.24],.18,.06,'#739e4c',[0,0,-1]],
-    [[.113,1.72,-.13],[.215,1.78,-.17],[.65,1.99,-.09],.18,.06,'#97b15b',[0,0,1]],
-    [[.151,1.59,-.14],[.245,1.68,-.205],[.50,1.89,.06],.125,.04,'#7c9a49',[0,1,0]],
+    [[.113,1.72,-.13],[.215,1.81,-.17],[.60,2.065,-.09],.172,.06,'#97b15b',[0,0,1]],
+    [[.151,1.59,-.14],[.245,1.67,-.079],[.65,1.716,.157],.118,.04,'#7c9a49',[.12,.35,1]],
   ]){
     growth(m,[socket,V(...socket).lerp(V(...root),.58).toArray(),root],
       [.029,.020,.010],'#739e4c','skin',.025,true);

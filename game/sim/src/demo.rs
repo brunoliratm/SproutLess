@@ -26,6 +26,7 @@ pub(super) fn initial_config() -> Config {
         plant: "milho".into(),
         side: "plant".into(),
         fighter: "ferreiro".into(),
+        skin: Default::default(),
         map: "vila".into(),
         difficulty: 1,
     }
@@ -48,6 +49,7 @@ pub fn normalize(config: &mut Config) {
     if !map_allowed(&config.mode, &config.map) {
         config.map = MAPS[0].into();
     }
+    config.skin = config.skin.for_hero(config.hero_id());
 }
 
 pub(super) fn restrict(data: &mut Data) {
@@ -126,6 +128,7 @@ mod tests {
             side: "zombie".into(),
             plant: "dioneia".into(),
             fighter: "arqueiro".into(),
+            skin: Default::default(),
             difficulty: 2,
         };
         normalize(&mut config);

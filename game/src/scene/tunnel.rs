@@ -236,7 +236,7 @@ impl Scene {
             rotation,
             p.pos - Vec3::Y * (1.96 * depth),
         );
-        let actor = &self.cast["dioneia"];
+        let actor = &self.cast["dioneia"][&g.config.skin];
         let pose = actor.model.pose(
             g.time,
             &State {

@@ -195,7 +195,7 @@ impl Strategy {
             }
         }
         for o in map.walkable.iter().filter_map(|&i| map.obstacles.get(i)) {
-            if o.h > 1. && o.w.min(o.d) > 3. {
+            if o.firing_platform() {
                 add(Vec3::new(o.x, o.h, o.z), false);
             }
         }
@@ -435,6 +435,9 @@ impl Game {
         if !habit.near(rival) {
             return None;
         }
+        let sees_lane = |eye| {
+            visible_segment(&self.world.obstacles, eye, rival + Vec3::Y * 1.25, 0.03)
+        };
         let valid = |p: Vec3| {
             let eye = p + Vec3::Y * z.d.height * 0.68;
             !crowded(p)
@@ -444,7 +447,7 @@ impl Game {
                     .can_stand_height(p, z.d.radius + 0.025, z.d.height)
                 && !self.in_base(p)
                 && objective.is_none_or(|c| dist(c, p) <= 10.5)
-                && visible_segment(&self.world.obstacles, eye, rival + Vec3::Y * 1.25, 0.03)
+                && sees_lane(eye)
                 && objective.is_none_or(|c| {
                     visible_segment(&self.world.obstacles, eye, c + Vec3::Y * 1.35, 0.02)
                 })
@@ -455,6 +458,57 @@ impl Game {
         {
             return Some(order);
         }
+        // A long detour can still end directly behind the other gunner.
+        // Compare reserved lines at the reported lane, in either order.
+        let reserved = |a: &Enemy| {
+            let w = a.watch?;
+            (w.active(self.time)
+                && habit.near(w.lane)
+                && melee(&a.kind).is_none()
+                && dist(w.post, rival) <= a.d.range
+                && sees_lane(w.post + Vec3::Y * a.d.height * 0.68))
+            .then_some(w.post)
+        };
+        // The teammate holding the objective has no watch order. Cover a
+        // second angle when they can already fire down this lane.
+        let anchor = || {
+            let point = objective?;
+            let cart = self.mode == "escolta";
+            let on_point = |pos, height| {
+                if cart {
+                    self.at_cart(pos, height)
+                } else {
+                    self.at_zone(pos, height, point)
+                }
+            };
+            if player
+                && melee(&self.hero.id).is_none()
+                && on_point(self.player.pos, 1.8)
+                && dist(self.player.pos, rival)
+                    <= ballistics::range(ballistics::profile(&self.hero.id, self.player.alternate))
+                        .far
+                && sees_lane(self.eye())
+            {
+                return Some(self.player.pos);
+            }
+            mates.iter().filter(active).find_map(|a| {
+                (melee(&a.kind).is_none()
+                    && dist(a.pos, rival) <= a.d.range
+                    && on_point(a.pos, self.objective_height(a)?)
+                    && sees_lane(Self::observer_eye(a)))
+                .then_some(a.pos)
+            })
+        };
+        let supporting_line = if ranged {
+            mates
+                .iter()
+                .filter(active)
+                .find_map(reserved)
+                .or_else(anchor)
+                .map(|p| flat(p - rival).normalize_or_zero())
+        } else {
+            None
+        };
         let approach = flat(z.pos - rival).normalize_or_zero();
         let ideal = if ranged {
             z.d.range * (0.63 + 0.12 * habit.pressure)
@@ -475,14 +529,16 @@ impl Game {
             {
                 return;
             }
-            let angle = approach.dot(flat(p - rival).normalize_or_zero());
+            let direction = flat(p - rival).normalize_or_zero();
+            let angle = approach.dot(direction);
             if flank && angle > 0.64 {
                 return;
             }
-            let value = -0.35 * (distance - ideal).abs() - 0.21 * walk
+            let overlap = supporting_line.map_or(0., |line| line.dot(direction).max(0.));
+            let value = -0.35 * (distance - ideal).abs() - 0.21 * walk - 2.25 * overlap
                 + if post.cover { 1.45 } else { 0. }
                 + if post.doorway { 0.8 } else { 0. }
-                + if p.y > 1.8 && ranged { 1.65 } else { 0. }
+                + if p.y > 1. && ranged { 1.65 } else { 0. }
                 + if flank { (1. - angle) * 1.55 } else { 0. };
             if value <= score || !valid(p) {
                 return;
@@ -783,6 +839,101 @@ mod tests {
     }
 
     #[test]
+    fn crossfire_covers_the_point_without_displacing_the_anchor() {
+        for mode in ["dominio", "escolta"] {
+            let mut g = game(mode);
+            let point = Vec3::X * 6.;
+            g.mission.remaining = 60.;
+            g.mission.cart.countdown = 0.;
+            g.mission.cart.pos = point;
+            if mode == "dominio" {
+                g.mission.zones[0].owner = -1;
+                g.mission.zones[0].pos = point;
+            }
+            for now in [6., 8., 10.] {
+                g.strategy.reports[0].record(Vec3::ZERO, now, Some(Vec3::Z * 6.));
+            }
+            let behind = Vec3::X * 10.;
+            let side = Vec3::new(8., 0., 6.);
+            g.strategy.posts = [behind, side]
+                .map(|p| Post {
+                    p,
+                    cover: true,
+                    doorway: false,
+                })
+                .to_vec();
+            g.enemies[0].pos = Vec3::Z * 6.;
+            g.enemies[0].focus = Focus::Flank;
+            g.enemies[1].pos = point;
+            g.enemies[2].pos = -Vec3::X * 4.;
+            g.enemies[3].pos = -Vec3::X * 8.;
+            let goal = if mode == "dominio" {
+                point
+            } else {
+                Vec3::Z * 6.
+            };
+            let order = |g: &Game, i: usize| {
+                let z = &g.enemies[i];
+                g.response(z, &z.awareness, Tactic::Defend, goal)
+                    .map(|w| w.post)
+            };
+            assert_eq!(order(&g, 1), None, "{mode}");
+            assert_eq!(order(&g, 0), Some(side), "{mode}");
+            g.enemies[1].d.range = 5.;
+            assert_eq!(order(&g, 0), Some(behind), "{mode}");
+            g.enemies[1].hp = 0.;
+            assert_eq!(order(&g, 0), None, "{mode}");
+        }
+    }
+
+    #[test]
+    fn crossfire_prefers_a_second_angle_only_for_a_shared_lane() {
+        let mut g = game("equipes");
+        for now in [6., 8., 10.] {
+            g.strategy.reports[0].record(Vec3::ZERO, now, Some(Vec3::Z * 6.));
+        }
+        let behind = Vec3::X * 10.;
+        let side = Vec3::new(8., 0., 6.);
+        g.strategy.posts = [behind, side]
+            .map(|p| Post {
+                p,
+                cover: true,
+                doorway: false,
+            })
+            .to_vec();
+        g.enemies[0].pos = Vec3::Z * 6.;
+        g.enemies[0].focus = Focus::Flank;
+        // The fourth bot starts at (8, 0, 0), within 2 m of the rear post.
+        g.enemies[3].pos = -Vec3::X * 8.;
+        g.enemies[1].watch = Some(Watch {
+            post: Vec3::X * 6.,
+            lane: -Vec3::Z * 10.,
+            flank: false,
+            until: g.time + 2.,
+        });
+        let decide = |g: &Game| {
+            let bot = &g.enemies[0];
+            g.response(bot, &bot.awareness, Tactic::Patrol, Vec3::ZERO)
+                .unwrap()
+                .post
+        };
+        assert_eq!(decide(&g), behind);
+        g.enemies[1].watch.as_mut().unwrap().lane = Vec3::ZERO;
+        assert_eq!(decide(&g), side);
+        // A barrier across the side shot leaves the original post usable.
+        g.world.obstacles.push(Obstacle {
+            x: 4.,
+            z: 3.,
+            w: 2.,
+            d: 0.4,
+            base: 0.,
+            h: 4.,
+            shape: 0,
+        });
+        assert_eq!(decide(&g), behind);
+    }
+
+    #[test]
     fn crossing_the_cart_does_not_promote_a_watcher_over_its_escort() {
         let mut g = game("escolta");
         g.mission.remaining = 60.;
@@ -1006,7 +1157,7 @@ mod tests {
                 assert!(posts.iter().all(|p| !g.in_base(p.p)));
                 let platforms = g.world.walkable.iter()
                     .filter_map(|&i| g.world.obstacles.get(i))
-                    .filter(|o| o.h > 1. && o.w.min(o.d) > 3.);
+                    .filter(|o| o.h > 1. && o.w.min(o.d) >= 3.);
                 let highest = platforms.map(|o| o.h).fold(0., f32::max);
                 if highest > 1. {
                     // Guardiões includes broad lower landings as well as

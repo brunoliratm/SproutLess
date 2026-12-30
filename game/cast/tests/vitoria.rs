@@ -1,4 +1,4 @@
-//! Triangle contacts on Iara's actual packed, wind-deformed corolla.
+//! Triangle contacts on the packed, wind-deformed plant models.
 use broto_cast::{actor, FlexMotion, Model, Pose, State};
 use glam::Vec3;
 
@@ -54,6 +54,61 @@ fn triangles(model: &Model, pose: &Pose, part: usize) -> Vec<Face> {
         .collect();
     faces.sort_unstable_by(|a, b| a.min.y.total_cmp(&b.min.y));
     faces
+}
+
+#[test]
+fn cacao_surge_pods_clear_the_moving_crown() {
+    let model = actor("cacau");
+    let rest = model.pose(0., &State::default());
+    let grown = model.pose(
+        0.,
+        &State {
+            surge: 1.,
+            ..State::default()
+        },
+    );
+    let leaves: Vec<_> = (0..model.parts.len())
+        .filter(|&i| model.surge_surface(i, 1.).is_some())
+        .collect();
+    let branches: Vec<_> = (0..model.parts.len())
+        .filter(|&i| {
+            rest.matrices[i].determinant().abs() < 1e-9
+                && grown.matrices[i].determinant().abs() > 0.1
+        })
+        .collect();
+    assert_eq!(branches.len(), 2);
+    assert!(leaves.len() >= 3);
+    let mut wind = FlexMotion::default();
+    for frame in 1..=48 {
+        let t = frame as f32 * 0.075;
+        let side = (t * 4.).sin();
+        let mut state = State {
+            surge: (frame % 24) as f32 / 12.,
+            form: (t * 2.).sin().max(0.),
+            movement: side.abs(),
+            strafe: side,
+            turn: side,
+            ..State::default()
+        };
+        state.surge = state.surge.min(2. - state.surge);
+        state.sway = Some(wind.step(t, 0.075, t * 2., &state, 1.));
+        let pose = model.pose(t, &state);
+        for &i in &branches {
+            let pod = triangles(&model, &pose, i);
+            for &j in &leaves {
+                let crown = triangles(&model, &pose, j);
+                for a in &pod {
+                    for b in crown.iter().take_while(|b| b.min.y <= a.max.y) {
+                        assert!(
+                            !a.intersects(b),
+                            "Cauê frame {frame}, pod {i}, leaf {j} at {:?}",
+                            a.points
+                        );
+                    }
+                }
+            }
+        }
+    }
 }
 
 #[test]

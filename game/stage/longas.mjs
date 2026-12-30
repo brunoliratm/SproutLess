@@ -2,6 +2,7 @@
 import { Kit, face, pictogram } from './details.mjs';
 import { rounded, stations } from './escolta.mjs';
 import { planLongDistrict } from './tactics.mjs';
+import { lookout } from './relevo.mjs';
 
 const room=(name,x,z,w,d,kind,roof,height,doors='NESW',props=[])=>({name,x,z,w,d,kind,roof,height,doors:[...doors].map(side=>[side,0,4.2]),props});
 const block=(name,x,z,w,d,kind,roof,height)=>({...room(name,x,z,w,d,kind,roof,height,''),solid:true});
@@ -230,6 +231,7 @@ export function planLong(id){
         plan.clearRegions.push({x,z,w,d,h:boxes[steps].h});
         return {alongX,boxes,steps};
     });
+    for(const bank of plan.banks)lookout(plan,bank);
     return plan;
 }
 

@@ -27,32 +27,31 @@ impl DrawList {
         let reduced = view.simple();
         for wire in &g.artifacts.wires {
             if wire.life > 0. {
-                self.hunting_wire(g, wire);
+                self.hunting_wire(g, wire, reduced);
             }
         }
         for m in &g.artifacts.marks {
             if m.friendly {
                 let fade = (m.life / 0.45).clamp(0., 1.);
                 let pos = m.pos + Vec3::Y * 0.14;
-                let r = 0.62 + (t * 7.).sin() * 0.05;
-                self.fade(DISC, pos, v(r, 1., r), color("#dcaa59"), fade * 0.12);
-                self.fade(
-                    RING,
-                    pos + Vec3::Y * 0.008,
-                    v(r, 1., r),
-                    color("#ffd27d"),
-                    fade * 0.92,
-                );
-                for i in 0..4 {
-                    let angle = i as f32 * TAU / 4.;
-                    let ray = v(angle.sin(), 0., angle.cos());
-                    self.line(
-                        pos + ray * (r - 0.1),
-                        pos + ray * (r + 0.08),
-                        0.025,
-                        color("#ffe8a7"),
-                        fade,
-                    );
+                // Mark the crossing, not a damage radius. The four small
+                // chevrons stay on the ground where the filament broke.
+                let r = if reduced {
+                    0.45
+                } else {
+                    0.45 + (t * 7.).sin() * 0.055
+                };
+                for ray in [Vec3::X, -Vec3::X, Vec3::Z, -Vec3::Z] {
+                    let side = Vec3::Y.cross(ray);
+                    for sign in [-1., 1.] {
+                        self.line(
+                            pos + ray * r,
+                            pos + ray * (r + 0.24) + side * sign * 0.15,
+                            0.032,
+                            color("#ffd276"),
+                            fade,
+                        );
+                    }
                 }
             }
         }
@@ -131,80 +130,83 @@ impl DrawList {
         }
     }
 
-    fn hunting_wire(&mut self, g: &Game, wire: &Wire) {
+    fn hunting_wire(&mut self, g: &Game, wire: &Wire, reduced: bool) {
         let tips = wire.tips();
         let tangent = (tips[1] - tips[0]).normalize_or_zero();
-        let side = Vec3::new(-tangent.z, 0., tangent.x);
+        let across = Vec3::new(-tangent.z, 0., tangent.x).normalize_or(Vec3::Z);
+        let along = across.cross(Vec3::Y);
+        let up = Vec3::Y;
+        // Anchor each arrow at the exact contact point. Feather vanes,
+        // binding and bronze shoes separate the shaft from pale paving.
         for (i, tip) in tips.into_iter().enumerate() {
-            let base = wire.ends[i] + Vec3::Y * 0.12;
-            let shaft = tip + Vec3::Y * 0.11;
-            self.spin(
-                BOX,
-                base + Vec3::Y * 0.025,
-                v(0.26, 0.10, 0.26),
-                "#78654d",
-                Quat::from_rotation_y(0.45),
-            );
-            self.rod_artifact(base, shaft, 0.065, "#936a44");
-            self.rod_artifact(tip - side * 0.18, tip + side * 0.16, 0.035, "#e8c998");
-            self.crystal_artifact(tip + side * 0.12, tip + side * 0.25, 0.14, "#9a9e96", 1.);
-            for sign in [-1., 1.] {
-                self.spin(
-                    BOX,
-                    tip - side * 0.15 + tangent * sign * 0.055,
-                    v(0.065, 0.13, 0.11),
-                    "#a45f35",
-                    Quat::from_rotation_arc(Vec3::X, tangent),
+            let base = wire.ends[i];
+            let axis = (up + along * if i == 0 { 0.14 } else { -0.14 }).normalize();
+            let foot = tip - axis * ((tip.y - base.y) / axis.y);
+            self.rod_artifact(foot, tip + axis * 0.38, 0.039, "#63402e");
+            self.crystal_artifact(foot, foot + axis * 0.19, 0.112, "#344553", 1.);
+            self.rod_artifact(foot + axis * 0.10, foot + axis * 0.15, 0.082, "#d09747");
+            self.rod_artifact(tip - axis * 0.07, tip + axis * 0.079, 0.067, "#283e43");
+            self.rod_artifact(tip - axis * 0.026, tip + axis * 0.026, 0.078, "#fac46d");
+            for side in [along, -along, across, -across] {
+                let from = tip + axis * 0.086;
+                let to = tip + axis * 0.31 + side * 0.102;
+                self.add(
+                    BALL,
+                    (from + to) * 0.5,
+                    v(0.044, 0.15, 0.040),
+                    device_side(wire.friendly),
+                    Quat::from_rotation_arc(up, (to - from).normalize()),
+                    1.,
                 );
             }
-            self.fade(
-                RING,
-                base + Vec3::Y * 0.035,
-                v(0.23, 1., 0.23),
-                device_side(wire.friendly),
-                0.55,
-            );
+            self.rod_artifact(tip + axis * 0.33, tip + axis * 0.38, 0.05, "#e4b057");
         }
         if g.wire_open(wire) {
-            // Match the exact triggering height. A taut low filament remains
-            // visible when the player crouches or approaches from either side.
-            self.line(tips[0], tips[1], 0.022, color("#d9b578"), 0.98);
+            self.line(tips[0], tips[1], 0.026, color("#6a4229"), 1.);
             self.line(
-                tips[0] + Vec3::Y * 0.018,
-                tips[1] + Vec3::Y * 0.018,
-                0.009,
-                color("#fff0af"),
-                0.66,
+                tips[0] + up * 0.016,
+                tips[1] + up * 0.016,
+                0.014,
+                color("#ffe097"),
+                1.,
             );
         }
-        let bell = tips[1] - tangent * 0.14 + Vec3::Y * 0.24;
-        self.rod_artifact(
-            tips[1] + Vec3::Y * 0.10,
-            bell + Vec3::Y * 0.07,
-            0.026,
-            "#8e754b",
+
+        // The bell hangs on the left, clear of Silvo's bow. Pivot it
+        // about the hook and keep the clapper and rim attached.
+        let hook = tips[0] + tangent * 0.32 + up * 0.39;
+        self.rod_artifact(tips[0] + up * 0.33 - along * 0.05, hook, 0.026, "#8c6940");
+        let k = (wire.ring / 0.8).clamp(0., 1.);
+        let swing = if reduced {
+            0.
+        } else {
+            k * 0.72 * (k * TAU * 3.).sin()
+        };
+        let rot = Quat::from_axis_angle(across, swing);
+        let axis = rot * up;
+        self.rod_artifact(hook, hook - axis * 0.15, 0.025, "#63402e");
+        self.spin(
+            CONE,
+            hook - axis * 0.18,
+            v(0.154, 0.22, 0.154),
+            "#dc943e",
+            rot,
         );
-        self.spin(CONE, bell, v(0.22, 0.24, 0.22), "#d6a34e", Quat::IDENTITY);
         self.spin(
             TORUS,
-            bell - Vec3::Y * 0.105,
-            v(0.21, 0.04, 0.21),
-            "#f6d187",
-            Quat::IDENTITY,
+            hook - axis * 0.285,
+            v(0.154, 0.18, 0.154),
+            "#ffe396",
+            rot,
         );
-        self.draw(BALL, bell - Vec3::Y * 0.13, Vec3::splat(0.067), "#6b523b");
-        if wire.ring > 0. {
-            let k = (wire.ring / 0.8).clamp(0., 1.);
-            for i in 0..3 {
-                let radius = 0.16 + i as f32 * 0.15 + 0.58 * (1. - k);
-                self.add(
-                    RING,
-                    bell,
-                    v(radius, 1., radius),
-                    color("#ffda85"),
-                    Quat::from_rotation_x(FRAC_PI_2),
-                    k * (0.86 - i as f32 * 0.2),
-                );
+        self.draw(BALL, hook - axis * 0.30, Vec3::splat(0.047), "#60412e");
+        if k > 0. {
+            for sign in [-1., 1.] {
+                for tilt in [-0.50, 0., 0.50] {
+                    let ray = (along * sign + up * tilt).normalize();
+                    let from = hook + ray * if reduced { 0.3 } else { 0.3 + 0.34 * (1. - k) };
+                    self.line(from, from + ray * 0.19, 0.023, color("#ffdb78"), k);
+                }
             }
         }
     }
@@ -627,6 +629,42 @@ impl DrawList {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hunting_wire_matches_the_trigger_and_swings_only_on_alert() {
+        let mut g = Game::new(broto_sim::Config::default(), 5);
+        g.world.obstacles.clear();
+        let draw = |ring, steady| {
+            let wire = Wire {
+                id: 1,
+                owner: 0,
+                friendly: true,
+                ends: [-Vec3::X, Vec3::X],
+                life: 1.,
+                hp: [28.; 2],
+                ring,
+            };
+            let mut list = DrawList(Vec::new());
+            list.hunting_wire(&g, &wire, steady);
+            assert!(list.0.iter().all(|p| p.transform.is_finite()));
+            let strands = list
+                .0
+                .iter()
+                .filter(|p| p.mesh == LINE && p.transform.y_axis.length() > 1.)
+                .collect::<Vec<_>>();
+            if ring == 0. {
+                let thread = strands[0].transform;
+                for (sign, end) in [-0.5, 0.5].into_iter().zip(wire.tips()) {
+                    assert!(thread.transform_point3(Vec3::Y * sign).distance(end) < 0.001);
+                }
+            } else {
+                assert!(strands.is_empty());
+            }
+            list.0.iter().find(|p| p.mesh == TORUS).unwrap().transform
+        };
+        assert_eq!(draw(0., false), draw(0.6, true));
+        assert_ne!(draw(0., false), draw(0.6, false));
+    }
 
     #[test]
     fn currents_contract_with_the_pull_in_both_motion_settings() {

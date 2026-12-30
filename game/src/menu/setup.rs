@@ -80,7 +80,7 @@ impl Menu {
                 &player.name,
             )
         };
-        let d = r(937., 23., 305., 47.);
+        let d = r(if cast { 211. } else { 937. }, 23., 305., 47.);
         let t = self.hit(d, Act::Tab(target));
         p.slant(d, 5., DEEP.a(0.58));
         p.icon(icon, d.x + 28., d.cy(), 24., LIME);
@@ -109,12 +109,13 @@ impl Menu {
             };
             self.roster(
                 p,
+                Some(profile),
                 roster.iter().map(|h| (h.id.as_str(), h.name.as_str())),
                 &player.id,
                 165.,
                 80.,
             );
-            self.room_hero(p, player, &profile.settings);
+            self.room_hero(p, player, &profile.settings, Some(c.skin));
         } else {
             self.maps(p, c);
         }
@@ -156,7 +157,101 @@ impl Menu {
         );
     }
 
-    pub(super) fn room_hero(&self, p: &mut Paint, h: &broto_sim::Hero, s: &Settings) {
+    fn look_tabs(&mut self, p: &mut Paint) {
+        for (is_skin, x, label, icon) in [
+            (false, 936., "Habilidades", "bolt"),
+            (true, 1095., "Visuais", "star"),
+        ] {
+            let d = r(x, 23., 151., 47.);
+            let hover = self.hit(d, Act::Looks(is_skin));
+            let active = self.show_skins == is_skin;
+            let ink = if active {
+                INK
+            } else if hover > 0.15 {
+                GOLD
+            } else {
+                CREAM
+            };
+            p.slant(d, 5., if active { LIME } else { DEEP.a(0.82) });
+            p.icon(icon, x + 21., d.cy(), 20., ink);
+            p.fit_title(label, x + 39., d.cy(), 21., 106., ink);
+        }
+    }
+
+    fn skin_picker(&mut self, p: &mut Paint, id: &str, selected: Skin, settings: &Settings) {
+        let Some(choices) = Skin::choices(id) else {
+            return;
+        };
+        for (i, skin) in choices.into_iter().enumerate() {
+            let d = r(940., 102. + 152. * i as f32, 300., 138.);
+            let act = Act::Skin(skin);
+            let hover = self.hit(d, act);
+            let focused = self.focus == Some(act);
+            let picked = skin == selected;
+            let ink = if picked {
+                GOLD
+            } else if focused {
+                LIME
+            } else {
+                PALE
+            };
+            let lift = if self.reduced { 0. } else { hover * 5. };
+            let d = d.offset(-lift, 0.);
+            let tint = [PALE, SKY, VIOLET][i];
+            p.slant(d, 8., ink.a(if picked || focused { 1. } else { 0.21 }));
+            p.slant(
+                d.grow(-2.),
+                8.,
+                if picked { rgb(0x304034) } else { rgb(0x102e30) },
+            );
+            // A tilted colour field separates each silhouette from its label.
+            p.slant(r(d.x + 5., d.y + 2., 114., d.h - 4.), 8., tint.a(0.18));
+            p.slant(r(d.x + 122., d.y + 2., 3., d.h - 4.), 8., tint.a(0.46));
+            let portrait = around(d.x + 63., d.cy(), 128., 128.);
+            p.sprite(skin.portrait(id), portrait.offset(0., 4.), DEEP.a(0.59));
+            p.sprite(skin.portrait(id), portrait, WHITE);
+            let tx = d.x + 140.;
+            p.fit_title(
+                skin.name(),
+                tx,
+                d.cy(),
+                27.,
+                149.,
+                if picked || focused { ink } else { CREAM },
+            );
+            if picked {
+                p.disc(d.end() - 18., d.y + 18., 13., GOLD);
+                p.icon("check", d.end() - 18., d.y + 18., 18., INK);
+            }
+        }
+        let hint = Self::surge_hint(settings);
+        let hint_width = p.width(&hint, 17., true).min(160.);
+        if self.surge_progress > 0. {
+            p.slant(
+                r(940., 554., 300., 48.),
+                6.,
+                VIOLET.a(self.surge_progress * 0.17),
+            );
+        }
+        p.icon("bolt", 954., 578., 20., VIOLET);
+        p.fit_title("Surto", 974., 578., 20., 252. - hint_width, VIOLET);
+        p.fit_title(&hint, 1236. - hint_width, 578., 17., hint_width, PALE);
+        p.mid(
+            "Arraste o personagem para girar.",
+            super::room::FOCUS_X,
+            585.,
+            16.,
+            PALE,
+        );
+    }
+
+    pub(super) fn room_hero(
+        &mut self,
+        p: &mut Paint,
+        h: &broto_sim::Hero,
+        s: &Settings,
+        equipped: Option<Skin>,
+    ) {
         use crate::controls::Ability;
         let x = super::room::FOCUS_X;
         let color = hex(&h.color);
@@ -204,6 +299,14 @@ impl Menu {
             p.icon(icon, center - width / 2. + 12., 636., 23., ink);
             p.fit_title(&value, center - width / 2. + 32., 636., 25., 92., CREAM);
             p.mid(label, center, 665., 16., PALE);
+        }
+
+        if let Some(skin) = equipped {
+            self.look_tabs(p);
+            if self.show_skins {
+                self.skin_picker(p, &h.id, skin, s);
+                return;
+            }
         }
 
         let left = 941.;
@@ -400,6 +503,7 @@ impl Menu {
     pub(super) fn roster<'a>(
         &mut self,
         p: &mut Paint,
+        profile: Option<&Profile>,
         entries: impl Iterator<Item = (&'a str, &'a str)> + Clone,
         selected: &str,
         mut y: f32,
@@ -437,12 +541,21 @@ impl Menu {
                     card_width,
                     card_height,
                 );
-                self.portrait(p, d, i, id, name, selected == id);
+                let skin = profile.map_or(Skin::Original, |player| player.skin_for(id));
+                self.portrait(p, d, i, (id, name), skin, selected == id);
             }
             y += group.len().div_ceil(columns) as f32 * (card_height + 6.) + 6.;
         }
     }
-    fn portrait(&mut self, p: &mut Paint, d: Rect, i: usize, id: &str, name: &str, picked: bool) {
+    fn portrait(
+        &mut self,
+        p: &mut Paint,
+        d: Rect,
+        i: usize,
+        (id, name): (&str, &str),
+        skin: Skin,
+        picked: bool,
+    ) {
         let t = self.hit(d, self.setup_action(Act::Pick(i)));
         let c = if picked {
             GOLD
@@ -458,7 +571,7 @@ impl Menu {
         }
         let image = (frame.h - 17.).min(frame.w);
         p.sprite(
-            id,
+            skin.portrait(id),
             around(frame.cx(), frame.y + image / 2. + 1., image, image),
             WHITE,
         );
@@ -508,6 +621,9 @@ impl Menu {
     }
     pub(super) fn surge_panel(&self) -> Option<Rect> {
         match self.page {
+            _ if self.viewing_hero() && self.show_skins && !self.lan.is_editing() => {
+                Some(r(940., 554., 300., 48.))
+            }
             _ if self.viewing_hero() => Some(r(929., 421., 326., 187.)),
             Page::Book if !self.book_zombie => Some(r(578., 541., 643., 70.)),
             Page::Book if self.book_playable() => Some(r(589., 518., 632., 70.)),
@@ -571,6 +687,7 @@ impl Menu {
         if zombie {
             self.roster(
                 p,
+                Some(profile),
                 data()
                     .zombies
                     .iter()
@@ -586,6 +703,7 @@ impl Menu {
         } else {
             self.roster(
                 p,
+                Some(profile),
                 data()
                     .plants
                     .iter()

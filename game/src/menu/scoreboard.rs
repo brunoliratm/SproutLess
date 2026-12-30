@@ -53,7 +53,11 @@ fn table(
         if row.player || friend {
             p.block(r(96., y, 4., ROW - 1.), color);
         }
-        p.sprite(&row.hero.id, around(125., cy, 34., 34.), WHITE);
+        p.sprite(
+            row.skin.portrait(&row.hero.id),
+            around(125., cy, 34., 34.),
+            WHITE,
+        );
         p.fit_title(&row.hero.name, 149., cy, 22., 173., CREAM);
         if row.player {
             p.body("Você", 334., cy, 18., color);
@@ -116,7 +120,11 @@ impl Menu {
         p.slant(r(290., 109., 700., 54.), 8., DEEP.a(0.95));
         p.slant(r(292., 109., 696., 3.), 1., GOLD);
         if let [row] = mvps.as_slice() {
-            p.sprite(&row.hero.id, around(326., 137., 47., 47.), WHITE);
+            p.sprite(
+                row.skin.portrait(&row.hero.id),
+                around(326., 137., 47., 47.),
+                WHITE,
+            );
             p.icon("star", 370., 137., 26., GOLD);
             p.title("MVP", 393., 137., 30., GOLD);
             p.fit_title(&row.hero.name, 476., 137., 30., 216., CREAM);
@@ -182,7 +190,11 @@ impl Menu {
         p.title("Sua contribuição", 137., 167., 27., SKY);
         p.title("Oponentes derrotados", 672., 167., 27., CREAM);
 
-        p.sprite(&g.hero.id, around(174., 232., 81., 81.), WHITE);
+        p.sprite(
+            g.config.skin.portrait(&g.hero.id),
+            around(174., 232., 81., 81.),
+            WHITE,
+        );
         p.title(&g.hero.name, 224., 223., 32., CREAM);
         p.body("Você", 226., 254., 18., SKY);
         let stats = &g.stats;

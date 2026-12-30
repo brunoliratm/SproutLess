@@ -70,7 +70,7 @@ pub(super) fn prepare_world_emitters(model: &mut Model) {
         "lirio" => pair(0.34, 1.21, 0.366, 0.042, 0x79b6d3, 0xd3f8f5, 0, 0.),
         "orquidea" => pair(0.21, 1.26, 0.394, 0.033, 0x83bbaf, 0xdcfff0, 0, 0.),
         "cacau" => pair(0.57, 0.62, 0.436, 0.057, 0x765137, 0xe0bd79, 0, 0.),
-        "hortela" => pair(0.38, 0.69, 0.326, 0.044, 0x73b68f, 0xd6f6af, 0, 0.),
+        "hortela" => pair(0.160, 0.727, 0.722, 0.044, 0x73b68f, 0xd6f6af, 0, 0.),
         "cebola" => pair(0.50, 0.51, 0.438, 0.041, 0xa8af64, 0xd6e9a5, 0, 0.),
         // The old point lay 9 cm behind the forward popcorn lobe.
         "milho" => center(at(0.105, 1.865, 0.178), 0.043, 0xd6b35a, 0xffedb3, 0, 0.),
@@ -114,7 +114,7 @@ pub(super) fn prepare_world_emitters(model: &mut Model) {
     }
 }
 
-fn linear(rgb: u32) -> Vec3 {
+pub(super) fn linear(rgb: u32) -> Vec3 {
     Vec3::from_array([16, 8, 0].map(|shift| {
         let s = ((rgb >> shift) & 255) as f32 / 255.;
         if s < 0.04045 {
@@ -193,6 +193,7 @@ fn outlet_mesh(node: usize, mouth: Outlet) -> Part {
         node,
         surge_root: None,
         surge_accent: false,
+        swing: None,
     }
 }
 
@@ -323,7 +324,7 @@ impl Model {
                     Vec3::new(0., 0., -0.499),
                 )),
                 "maquinista" => {
-                    [-0.062, 0.062].map(|x| point("steam-barrels", Vec3::new(x, 0.026, -0.498)))
+                    [-0.072, 0.072].map(|x| point("steam-barrels", Vec3::new(x, 0.026, -0.498)))
                 }
                 "arqueiro" => {
                     // On release the held arrow is scaled away. Its nock and
@@ -374,16 +375,16 @@ impl Model {
                 "almirante" => both(right(-0.018, -0.28, 0.642)),
                 "maquinista" if state.form >= 0.5 => both(attached(
                     "form-1",
-                    "rightFore",
-                    Vec3::new(-0.018, -0.175, 0.255),
-                    Vec3::new(0., 0., 0.497 * 1.16),
+                    "npc-weapon",
+                    Vec3::new(0., 0.06, 0.145),
+                    Vec3::new(0., 0., 0.499),
                 )),
-                "maquinista" => [-0.068, 0.032].map(|x| {
+                "maquinista" => [-0.072, 0.072].map(|x| {
                     attached(
                         "form-base",
-                        "rightFore",
+                        "npc-weapon",
                         Vec3::ZERO,
-                        Vec3::new(x, -0.175, 0.676),
+                        Vec3::new(x, 0.06, 0.628),
                     )
                 }),
                 // The IK solver owns the real arrow tip even after folding

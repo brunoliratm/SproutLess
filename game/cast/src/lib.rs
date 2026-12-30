@@ -6,6 +6,7 @@ use glam::{EulerRot, Mat4, Quat, Vec3, Vec4};
 use serde::Deserialize;
 use std::{f32::consts::PI, io::Read};
 
+mod ability;
 mod armamento;
 mod contacts;
 mod emission;
@@ -17,6 +18,8 @@ mod handling;
 mod orchid;
 mod poses;
 mod riff;
+mod skins;
+mod wardrobe;
 pub use flex::{FlexMotion, Sway};
 pub use handling::weapon_side;
 mod surge;
@@ -94,6 +97,7 @@ pub struct Part {
     node: usize,
     surge_root: Option<Vec3>,
     surge_accent: bool,
+    swing: Option<Box<wardrobe::Hinge>>,
 }
 
 #[derive(Clone, Debug)]
@@ -102,9 +106,12 @@ pub struct Model {
     pub parts: Vec<Part>,
     pub center: Vec3,
     pub size: Vec3,
+    /// Height used only to fit the hero into a selection or party slot.
+    pub display_height: f32,
     rig: Rig,
     idle_phase: f32,
     cape: Option<flex::Cape>,
+    loose_clothing: bool,
     leaves: Vec<foliage::Leaf>,
     detachable_harpoon: Vec<usize>,
     grip: Option<armamento::Grip>,
@@ -125,7 +132,7 @@ pub struct State {
     pub turn: f32,
     pub strafe: f32,
     /// Signed longitudinal travel, positive forwards. A nonzero step length
-    /// identifies a distance-driven NPC, rather than a timed menu preview.
+    /// identifies a distance-driven body, rather than a timed menu preview.
     pub forward: f32,
     /// Actual distance in metres between successive foot contacts.
     pub step_length: f32,
@@ -349,11 +356,13 @@ pub fn unpack(asset: &[u8]) -> Model {
             node: part.node,
             surge_root: None,
             surge_accent: false,
+            swing: None,
         });
     }
     assert_eq!(offset, bytes.len(), "embedded asset length");
     let mut model = Model {
         cape: None,
+        loose_clothing: false,
         leaves: Vec::new(),
         detachable_harpoon: Vec::new(),
         grip: None,
@@ -364,6 +373,7 @@ pub fn unpack(asset: &[u8]) -> Model {
         parts,
         center: meta.center,
         size: meta.size,
+        display_height: meta.size.y,
         rig: meta.rig,
     };
     surge::prepare(&mut model);
@@ -678,9 +688,16 @@ impl ZombieGait {
         // maintains support for longer instead of playing a run backwards.
         let contact_distance = 0.64 * duty_walk * (1.0 - running) + 1.47 * 0.29 * running;
         let retreat = (-travel.z * movement).max(0.0);
-        let duty = contact_distance / (0.64 + 0.83 * running) + 0.08 * retreat;
+        let mut duty = contact_distance / (0.64 + 0.83 * running) + 0.08 * retreat;
         let extent = if state.step_length > 0.0 {
-            (state.step_length * duty / (data.height * 0.5)).min(0.44)
+            // Shorten support, not just ankle displacement. Otherwise the
+            // inside boot hits the other leg and skates until toe-off.
+            // At takeoff the boot starts under the hip, not at the front
+            // of a full stride. Release it earlier while the body leans in.
+            let reach = (0.37 - 0.18 * travel.x.abs()) * travel.length().max(0.35);
+            let length = state.step_length / (data.height * 0.5);
+            duty = duty.min(reach / length);
+            length * duty
         } else if data.big {
             0.18 + 0.12 * running
         } else {
@@ -1422,16 +1439,23 @@ impl Model {
         } else {
             state.surge.clamp(0., 1.)
         };
-        if sample.sway.is_none() && (self.cape.is_some() || matches!(self.rig.kind, Kind::Plant)) {
+        if sample.sway.is_none() && (self.flexible() || matches!(self.rig.kind, Kind::Plant)) {
             sample.sway = Some(Sway::studio(time, &sample));
         }
-        let state = &sample;
-        let surge = state.surge;
+        let surge = sample.surge;
         let mut globals = Vec::with_capacity(self.rig.nodes.len());
         let mut lunge = None;
         let mut pelvis = Mat4::IDENTITY;
         let face = matches!(self.rig.kind, Kind::Plant | Kind::Zombie)
-            .then(|| expression::Face::sample(self, time, state));
+            .then(|| expression::Face::sample(self, time, &sample));
+        // Keep the expression on the original impulse. Ease the arm lift,
+        // petals and charge with the joint motion in both cameras.
+        let gesture = ability::sample(&self.id, state);
+        if let Some(cast) = gesture {
+            sample.special *= cast.weight;
+            sample.skill *= cast.weight;
+        }
+        let state = &sample;
         for (index, node) in self.rig.nodes.iter().enumerate() {
             let mut local = match node.name.as_str() {
                 "form-base" | "form-1" | "form-2" => {
@@ -1451,14 +1475,25 @@ impl Model {
                 "trap-jaw" => trap_jaw_pose(node, time, state),
                 _ => face.as_ref().and_then(|f| f.pose(node)).unwrap_or_else(|| {
                     match self.rig.kind {
-                        Kind::Plant => self.plant_pose(node, time, state),
+                        Kind::Plant => self.plant_joint(node, time, state, gesture),
                         Kind::Zombie => self.zombie_pose(node, index, time, state, pelvis),
-                        Kind::Weapon | Kind::Undead => self.weapon_pose(node, time, state),
+                        Kind::Weapon | Kind::Undead => self.weapon_pose(node, time, state, gesture),
                     }
                 }),
             };
             if node.name == "fps" {
                 local = poses::weapon_adjust(self.id.as_str(), state, local);
+            }
+            if let Some(cast) = gesture {
+                match node.name.as_str() {
+                    "upper" => local *= cast.torso(),
+                    // The onion's two independent pods share an identity root.
+                    "fps" if self.id == "cebola" => {}
+                    "fps" | "pod-a" | "pod-b" | "pitaya-left" | "ninja-left" => {
+                        local = cast.weapon(node, local);
+                    }
+                    _ => {}
+                }
             }
             if surge > 0. {
                 if let Some(deformation) = surge::deform(self, node, surge) {
@@ -1498,8 +1533,7 @@ impl Model {
             let world = if !state.boss_melee
                 && node.name == "rightFore"
                 && (state.windup > 0. || state.attack > 0.)
-                && matches!(self.id.as_str(), "maquinista" | "almirante" | "faroleiro")
-                && (self.id != "maquinista" || state.ranged)
+                && matches!(self.id.as_str(), "almirante" | "faroleiro")
             {
                 let strength =
                     smoothstep(0., 0.70, state.windup).max(smoothstep(0., 0.86, state.attack))
@@ -1567,9 +1601,11 @@ impl Model {
                     if state.detached_harpoon && self.detachable_harpoon.contains(&index) {
                         return local * Mat4::from_scale(Vec3::splat(0.0001));
                     }
+                    if let Some(hinge) = &p.swing {
+                        return hinge.pose(local, state, &globals);
+                    }
                     if let Some(root) = p.surge_root {
                         // Match the folded-away form convention used by equipment.
-                        let growth = surge.max(0.0001);
                         if self.id == "hortela" && matches!(self.rig.kind, Kind::Plant) {
                             // New shoots extend vertically through the rear
                             // corridor before the leaves widen. The same growth
@@ -1598,10 +1634,12 @@ impl Model {
                                 * Mat4::from_translation(-root)
                         } else {
                             local
-                                * Mat4::from_scale_rotation_translation(
-                                    Vec3::splat(growth),
-                                    Quat::IDENTITY,
-                                    root * (1. - growth),
+                                * surge::deployment(
+                                    self.rig.kind,
+                                    &self.id,
+                                    &self.rig.nodes[p.node].name,
+                                    root,
+                                    surge,
                                 )
                         }
                     } else {
@@ -1657,7 +1695,13 @@ impl Model {
         poses::popcorn_surface(self, part, amount)
     }
 
-    fn plant_pose(&self, node: &Node, time: f32, state: &State) -> Mat4 {
+    fn plant_joint(
+        &self,
+        node: &Node,
+        time: f32,
+        state: &State,
+        gesture: Option<ability::Gesture>,
+    ) -> Mat4 {
         if let Some(pose) = emission::world_outlet_pose(node, state) {
             return pose;
         }
@@ -1831,7 +1875,9 @@ impl Model {
                     + 0.255 * impulse.x)
                     * flexibility
                     * alive;
-                let mut tilt = Vec3::new(pitch, 0., roll);
+                let cast = gesture.unwrap_or_default();
+                scale.y -= 0.72 * cast.reach;
+                let mut tilt = Vec3::new(pitch + cast.turn.x, 0., roll + cast.turn.z);
                 {
                     // The stem has a finite joint range at the root crown.
                     // Preserve ordinary sway and absorb excess impulse before
@@ -1847,7 +1893,7 @@ impl Model {
                 }
                 rot = rotation(
                     tilt.x,
-                    (0.065 * bend_step + 0.028 * state.turn + twist) * alive,
+                    (0.065 * bend_step + 0.028 * state.turn + twist) * alive + cast.turn.y,
                     tilt.z,
                 );
                 pos.y -= spring * 0.34 * contraction * alive;
@@ -1866,8 +1912,15 @@ impl Model {
                 // Several roots share support. At toe-off the opposite
                 // group carries the plant, then the returning tips settle.
                 let wave = gait - angular_phase * 2.0;
-                let duty = 0.70 - 0.12 * running;
-                let step = foot_cycle(wave, duty, true);
+                let mut duty = 0.70 - 0.12 * running;
+                if node.name == "root-fibre" && state.step_length > 0. {
+                    // Hand support to the next root before this tip reaches
+                    // the end of its travel. Keep the stem sewn to the base.
+                    duty = duty.min(rest.length() * 0.36 / state.step_length);
+                }
+                // Shorter contacts still carry the weight in the middle of
+                // the supporting arc, instead of snapping back early.
+                let step = foot_cycle(wave - PI * (0.60 - duty).max(0.), duty, true);
                 let low_leaf = node.name == "root-fibre" || node.position.y < foliage::BASAL_HEIGHT;
                 let contact = if node.name == "root-fibre" { 1.0 } else { 0.18 };
                 if bend_axis.length_squared() > 0.1 {
@@ -2025,6 +2078,34 @@ impl Model {
     }
 
     /// Return the same nominal positions used by IK, in the actor frame.
+    fn zombie_gait(&self, time: f32, state: &State) -> ZombieGait {
+        let agile = matches!(self.id.as_str(), "sprinter" | "ninja" | "arqueiro");
+        let mut gait = ZombieGait::new(time, state, &self.rig.nodes[0].data, agile);
+        // A low gliding step keeps Nival's toes below her long mantle.
+        // Share it with the planted foot targets used by the world renderer.
+        if self.id == "geada" {
+            if state.step_length > 0. {
+                // A short support interval fits the shoe under the hem
+                // without making it slide at a fraction of body speed.
+                let length = state.step_length / (self.rig.nodes[0].data.height * 0.5);
+                let opening = 1. - 0.52 * gait.travel.x.abs();
+                let duty = (0.16 * opening / length).min(0.6);
+                gait.travel *= opening;
+                gait.extent = length * duty * gait.movement / opening;
+                gait.right_step = foot_cycle(gait.gait, duty, true);
+                gait.left_step = foot_cycle(gait.gait, duty, false);
+            } else {
+                gait.extent = (gait.extent * 0.46).min(0.16);
+                gait.travel.x *= 0.48;
+            }
+            for step in [&mut gait.left_step, &mut gait.right_step] {
+                step.lift *= 0.25;
+                step.pitch *= 0.28;
+            }
+        }
+        gait
+    }
+
     /// Ghosts and winged characters never plant a shoe on the ground.
     pub fn ground_feet(&self, time: f32, state: &State) -> Option<[FootContact; 2]> {
         let data = &self.rig.nodes[0].data;
@@ -2037,8 +2118,7 @@ impl Model {
         {
             return None;
         }
-        let agile = matches!(self.id.as_str(), "sprinter" | "ninja" | "arqueiro");
-        let motion = ZombieGait::new(time, state, data, agile);
+        let motion = self.zombie_gait(time, state);
         let position = |name, sign, step: FootCycle| {
             let hip = self.rig.nodes.iter().find(|n| n.name == name)?.position;
             Some(FootContact {
@@ -2057,7 +2137,7 @@ impl Model {
         let id = self.id.as_str();
         let jump = state.jump.clamp(-1.0, 1.0);
         let agile = matches!(id, "sprinter" | "ninja" | "arqueiro");
-        let motion = ZombieGait::new(time, state, data, agile);
+        let motion = self.zombie_gait(time, state);
         let ZombieGait {
             airborne,
             movement: move_amount,
@@ -2151,6 +2231,11 @@ impl Model {
                 // even while the pelvis rises through the middle of a step.
                 let mut outer_reach = extent * right_step.reach.abs().max(left_step.reach.abs())
                     + 0.025 * strafe.abs();
+                // Settle into a lateral stance before reaching out. The
+                // whole pelvis stays low instead of snapping down at contact.
+                if state.step_length > 0. {
+                    outer_reach = outer_reach.max((extent + 0.155) * strafe.abs());
+                }
                 for (name, anchor) in ["legR", "legL"].into_iter().zip(state.ankles) {
                     if let Some(anchor) = anchor {
                         if let Some(hip) = self.rig.nodes.iter().find(|n| n.name == name) {
@@ -2164,6 +2249,13 @@ impl Model {
                     0.17 + (0.607_f32.powi(2) - outer_reach.powi(2)).max(0.0).sqrt() - 0.802;
                 let flight_bob =
                     0.055 * smoothstep(0.0, 0.22, right_step.lift.min(left_step.lift)) * running;
+                // Her low steps need less vertical bounce. Keep the full
+                // contact correction for a planted foot at the edge of reach.
+                let stride_bob = if id == "geada" {
+                    stride_bob * 0.45
+                } else {
+                    stride_bob
+                };
                 let gait_bob = stride_bob.min(contact_bob) - 0.023 * retreat
                     + flight_bob
                     + airborne * (0.023 * rise - 0.018 * tuck)
@@ -2256,9 +2348,15 @@ impl Model {
                     angles.x -= 0.48 * raised * state.aim_pitch.clamp(-0.65, 0.65);
                     angles.y += 0.78 * raised * state.aim_yaw.clamp(-0.45, 0.45);
                 }
-                if self.grip.as_ref().is_some_and(|g|g.two_handed()) {
-                    // Present the support shoulder when bringing the sights up.
-                    angles.y += 0.61 * archer_motion(state).1 * alive;
+                if let Some(grip) = self.grip.as_ref().filter(|g| g.two_handed()) {
+                    // Turn the supporting shoulder forward on either side.
+                    angles.y += grip.trigger_side() * 0.61 * archer_motion(state).1 * alive;
+                }
+                // The full-length robe is sewn to the bodice. Let the arms
+                // and staff lead the cast while the hem stays over the boots.
+                if id == "geada" {
+                    angles.x *= 0.18;
+                    angles.z *= 0.36;
                 }
                 if id == "arqueiro" {
                     let (_, raise, draw) = archer_motion(state);
@@ -2558,9 +2656,19 @@ impl Model {
                     step.pitch * forward + airborne * (0.25 * rise + 0.07 * tuck - 0.13 * fall);
                 let pitch_lift = pitch.max(0.0) * 0.16 + (-pitch).max(0.0) * 0.09;
                 let mut target = motion.horizontal_target(hip_node.position.x, sign, step);
-                target.y = 0.17 + lift + pitch_lift;
+                // Keep high steps below the belt when a rigid skirt covers the
+                // front of the thighs. The planted heel and the stride are fixed.
+                let tuck_limit = if matches!(id, "ferreiro" | "ninja" | "arqueiro") {
+                    0.60
+                } else {
+                    1.
+                };
+                target.y = 0.17 + tuck_limit * lift + pitch_lift;
                 target.z += airborne * flight_lead * (0.11 + 0.09 * fall + 0.03 * tuck);
                 target.x += 0.076 * air_strafe;
+                if id == "ferreiro" {
+                    target.x += sign * 0.105 * airborne;
+                }
                 target.x = sign * (sign * target.x).max(0.049);
                 if let Some(anchor) = state.ankles[if right { 0 } else { 1 }] {
                     let anchor = anchor / (data.height * 0.5);
@@ -2578,7 +2686,10 @@ impl Model {
                     (upper_length - lower_length).abs() + 0.004,
                     upper_length + lower_length - 0.003,
                 );
-                let pole = Vec3::new(sign * 0.10 + strafe * 0.20, 0.0, 1.0);
+                // Bóris has wider greaves. His knees follow the outward
+                // spread of his feet during a jump, easing back on contact.
+                let spread = if id == "ferreiro" { 0.10 + airborne * 0.80 } else { 0.10 };
+                let pole = Vec3::new(sign * spread + strafe * 0.20, 0.0, 1.0);
                 let bend_axis = (pole - axis * pole.dot(axis)).normalize_or_zero();
                 let along =
                     (upper_length.powi(2) - lower_length.powi(2) + reach.powi(2)) / (2.0 * reach);
@@ -2902,13 +3013,21 @@ impl Model {
                 orient *= rotation(-0.172 * carry, 0.17 * carry, (-0.34 + 0.045 * bob) * carry);
             }
             _ => {
-                posture += Vec3::new(0.051, -0.065, -0.051 + 0.016 * bob) * carry;
-                orient *= rotation(-0.041 * carry, 0.061 * carry, (0.297 + 0.064 * lag) * carry);
+                // Show the broad face of Iara's leaf and bend the petiole
+                // towards the wrist. The swing keeps its original reach.
+                posture += Vec3::new(0.028, -0.061, 0.098 + 0.016 * bob) * carry;
+                orient *= rotation(0.143 * carry, 0.038 * carry, (0.126 + 0.064 * lag) * carry);
             }
         }
         matrix(posture, orient, Vec3::splat(0.91))
     }
-    fn weapon_pose(&self, node: &Node, time: f32, state: &State) -> Mat4 {
+    fn weapon_pose(
+        &self,
+        node: &Node,
+        time: f32,
+        state: &State,
+        gesture: Option<ability::Gesture>,
+    ) -> Mat4 {
         let plant = matches!(self.rig.kind, Kind::Weapon);
         let move_amount = state.movement.clamp(0.0, 1.0);
         let aim = ease(state.aim);
@@ -2942,6 +3061,7 @@ impl Model {
                 kick = 0.;
             }
         }
+        let steam_angle = -0.58 * action + 0.018 * kick;
         match node.name.as_str() {
             "fps" if matches!(self.id.as_str(), "maracuja" | "cebola") => {
                 return Mat4::IDENTITY;
@@ -3047,7 +3167,10 @@ impl Model {
                     self.rig.nodes[0].data.weapon_pose
                 };
                 let side = x.signum();
-                let aimed_rot = rotation(0.0, side * 0.01, roll * 0.38);
+                // Pivot plant stems under the muzzle, leaving the ability
+                // buttons clear while the tip remains on the same sightline.
+                let aimed_yaw = if plant { yaw * 0.56 } else { side * 0.01 };
+                let aimed_rot = rotation(0., aimed_yaw, roll * 0.38);
                 let muzzle = self
                     .rig
                     .muzzle
@@ -3079,7 +3202,10 @@ impl Model {
                     "apicultor" => (0.10, 0.14, 0.21, 0.045),
                     _ => (0.15, 0.07, 0.12, 0.04),
                 };
-                let skill_motion = skill * (1.0 - lift) * (1.0 - aim * 0.70);
+                // The authored gesture carries the wrist. Keep a small amount
+                // of the charge lift while the weapon body still powers up.
+                let carry = if gesture.is_some() { 0.20 } else { 1. };
+                let skill_motion = carry * skill * (1.0 - lift) * (1.0 - aim * 0.70);
                 pos += Vec3::new(
                     0.017 * bob * inertia * wrist
                         + 0.017 * state.sway_x * inertia
@@ -3234,6 +3360,19 @@ impl Model {
                 pos.z += slide - 0.03945 * (2. * action + skill);
                 angles.z = curl;
             }
+            // The grip is built around the receiver and follows its full
+            // transform. Only the steam shotgun opens at a separate hinge.
+            "support"
+                if matches!(
+                    self.id.as_str(),
+                    "arqueiro" | "mergulhador" | "bomba" | "cuspidor" | "medico"
+                ) => {}
+            "support" if self.id == "maquinista" => {
+                let hinge = Vec3::new(0., 0.034, -0.13);
+                // The rivet rifle replaces the hinged barrels with a fixed stock.
+                angles.x = steam_angle * (1. - ease(state.form));
+                pos = hinge + rotation(angles.x, 0., 0.) * (pos - hinge);
+            }
             "support" => {
                 pos.z += 0.035 * lift;
                 angles = Vec3::new(0.045 * lift, 0.0, 0.055 * lift);
@@ -3243,22 +3382,9 @@ impl Model {
                         pos.y += 0.012 * kick;
                         angles.x -= 0.16 * action;
                     }
-                    "cuspidor" => {
-                        pos.y += 0.062 * action;
-                        angles.z += 0.20 * action;
-                    }
-                    "mergulhador" => {
-                        pos.z += 0.16 * action;
-                        pos.y -= 0.015 * action;
-                    }
                     "geada" => {
                         pos.y += 0.055 * action;
                         angles.x -= 0.12 * action;
-                    }
-                    "bomba" => {
-                        pos.y += 0.045 * action;
-                        pos.z += 0.08 * action;
-                        angles.z += 0.08 * insert;
                     }
                     "apicultor" => {
                         pos.z += 0.10 * action;
@@ -3266,27 +3392,10 @@ impl Model {
                         pos.y += 0.055 * insert;
                         angles.z += 0.22 * action;
                     }
-                    "maquinista" => {
-                        let hinge = Vec3::new(0.0, 0.034, -0.13);
-                        let break_angle = -0.58 * action;
-                        pos = hinge + rotation(break_angle, 0.0, 0.0) * (pos - hinge);
-                        angles.x += break_angle;
-                    }
                     "ferreiro" => {
                         pos.y += 0.075 * action;
                         pos.z += 0.11 * insert;
                         angles.z += 0.22 * action;
-                    }
-                    "arqueiro" => {
-                        // The supporting fist stays around the central grip
-                        // through draw, release and reload.
-                        pos = node.position;
-                        angles = Vec3::ZERO;
-                    }
-                    "medico" => {
-                        pos.z += 0.065 * action;
-                        pos.y -= 0.024 * action;
-                        angles.x += 0.065 * insert;
                     }
                     "cartografo" => {
                         pos.z += 0.040 * action;
@@ -3367,7 +3476,7 @@ impl Model {
                 scale = Vec3::splat(0.43 + 0.72 * skill + 0.54 * kick + 0.16 * breath);
                 pos.z -= 0.10 * kick;
             }
-            "steam-barrels" => angles.x = -0.58 * action + 0.018 * kick,
+            "steam-barrels" => angles.x = steam_angle,
             "steam-shells" => {
                 pos.z += 0.20 * action;
                 pos.y += 0.035 * action;
@@ -3413,8 +3522,13 @@ impl Model {
                     * (1.0 - lift * (1.0 - smoothstep(0.48, 0.67, reload)));
                 scale = Vec3::splat(0.0001 + 0.9999 * ready);
             }
-            "draw-hand" => {
+            "draw-hand" | "draw-fingers" => {
                 pos.z += bow_pull + 0.048 * bow_release;
+                if node.name == "draw-fingers" {
+                    // Unhook the three pads at the knuckles as the string
+                    // springs forward. The wrist follows through separately.
+                    angles.y = -0.62 * bow_release;
+                }
             }
             "injector-left" | "injector-right" => {
                 let left = node.name == "injector-left";
@@ -3455,6 +3569,13 @@ fn intersects_edge(from: Vec3, to: Vec3, tri: [Vec3; 3]) -> Option<Vec3> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    impl Model {
+        // Standalone joint checks bypass the shared pose pass.
+        fn plant_pose(&self, node: &Node, time: f32, state: &State) -> Mat4 {
+            self.plant_joint(node, time, state, ability::sample(&self.id, state))
+        }
+    }
 
     #[test]
     fn corn_leaves_wrap_the_cob_in_every_stance() {
@@ -3686,7 +3807,7 @@ mod tests {
         for part in &model.parts {
             assert!(!part.vertices.is_empty());
             assert!(
-                part.surface <= 7,
+                part.surface <= 8,
                 "{} invalid surface {}",
                 model.id,
                 part.surface
@@ -3962,6 +4083,61 @@ mod tests {
     }
 
     #[test]
+    fn lateral_shoes_stay_planted_from_touchdown_to_liftoff() {
+        // Include the inside edge of each step, where the ankle used to
+        // hit the anti-crossing limit and drag across the floor.
+        for id in UNDEAD_WEAPON_IDS {
+            if id == "medico" {
+                // The floating ghost has no legs.
+                continue;
+            }
+            let mut model = actor(id);
+            model.apply_costume();
+            let shoes = ["legRFoot", "legLFoot"].map(|name| {
+                model
+                    .parts
+                    .iter()
+                    .position(|p| model.rig.nodes[p.node].name == name)
+                    .unwrap()
+            });
+            for strafe in [-1., 1.] {
+                for step_length in [0.51, 0.94, 1.65, 2.40] {
+                    let mut max_drift = 0_f32;
+                    for (index, shoe) in shoes.into_iter().enumerate() {
+                        let mut start = None;
+                        let mut samples = 0;
+                        for n in 0..100 {
+                            let phase = n as f32 / 200.;
+                            let state = State {
+                                movement: 1.,
+                                strafe,
+                                step_length,
+                                gait: (phase * 2. + index as f32) * PI,
+                                ..Default::default()
+                            };
+                            if model.ground_feet(0., &state).unwrap()[index].swing > 0. {
+                                break;
+                            }
+                            let ankle = model.pose(0., &state).matrices[shoe].w_axis.truncate();
+                            let world = ankle + Vec3::X * (strafe * phase * 2. * step_length);
+                            max_drift = max_drift.max(world.distance(*start.get_or_insert(world)));
+                            samples += 1;
+                        }
+                        assert!(
+                            samples >= if id == "geada" { 6 } else { 12 },
+                            "{id} missing ground contact"
+                        );
+                    }
+                    assert!(
+                        max_drift < 0.005,
+                        "{id} side {strafe} step {step_length} drift {max_drift}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn planted_ankle_override_reaches_the_ground_and_ignores_attacks() {
         let model = actor("marujo");
         let state = State {
@@ -4032,6 +4208,41 @@ mod tests {
         assert!(lifted.y > before.y + 0.1);
         assert_eq!(contact.transform_point3(Vec3::ZERO), root.position);
         assert_eq!(swing.transform_point3(Vec3::ZERO), root.position);
+    }
+
+    #[test]
+    fn root_tips_hold_the_floor_during_lateral_support() {
+        for id in PLANT_IDS {
+            let mut model = actor(id);
+            model.apply_costume();
+            let mut count = 0;
+            for root in model.rig.nodes.iter().filter(|n| n.name == "root-fibre") {
+                let rest = root.data.tip - root.position;
+                let phase = rest.x.atan2(rest.z) * 2.;
+                for strafe in [-1., 1.] {
+                    for step_length in [0.65, 1.6, 2.4] {
+                        let mut contact = None;
+                        for offset in [-0.24, 0., 0.24] {
+                            let delta = offset * rest.length();
+                            let state = State {
+                                movement: 1.,
+                                strafe,
+                                step_length,
+                                gait: phase + PI * (0.60 + delta / step_length),
+                                ..State::default()
+                            };
+                            let pose = model.plant_pose(root, 0., &state);
+                            let tip = pose.transform_point3(rest) + Vec3::X * (strafe * delta);
+                            assert!((tip.y - root.data.tip.y).abs() < 0.001, "{id}");
+                            assert!(tip.distance(*contact.get_or_insert(tip)) < 0.001, "{id}");
+                            assert_eq!(pose.transform_point3(Vec3::ZERO), root.position);
+                        }
+                    }
+                }
+                count += 1;
+            }
+            assert!(count > 0, "{id}");
+        }
     }
 
     #[test]
@@ -5145,6 +5356,55 @@ mod tests {
     }
 
     #[test]
+    fn robe_covers_boot_tops_through_the_stride() {
+        let model = actor("geada");
+        let body = model
+            .parts
+            .iter()
+            .position(|p| model.rig.nodes[p.node].name == "body")
+            .unwrap();
+        for (forward, strafe, running) in [
+            (1., 0., 1.),
+            (1., 0., 0.),
+            (-1., 0., 0.),
+            (0., 1., 0.),
+            (0., -1., 0.),
+        ] {
+            for step in 0..128 {
+                // Check the preview cycle and the distance-driven game cycle.
+                let gait = (step % 64) as f32 * PI / 32.;
+                let step_length = if step >= 64 { 1.4 } else { 0. };
+                let state = State {
+                    gait,
+                    forward,
+                    strafe,
+                    movement: 1.,
+                    running,
+                    step_length,
+                    ..State::default()
+                };
+                let pose = model.pose(0., &state);
+                let local = pose.matrices[body].inverse();
+                for (i, part) in model.parts.iter().enumerate() {
+                    let name = model.rig.nodes[part.node].name.as_str();
+                    if !name.ends_with("Foot") || part.surge_root.is_some() {
+                        continue;
+                    }
+                    let foot = local * pose.matrices[i];
+                    for v in &part.vertices {
+                        let p = foot.transform_point3(Vec3::from_slice(v));
+                        // Inside the narrow edge of the folds at the hem.
+                        if p.y >= 0.305 {
+                            let radius = (p.x / 0.412).hypot((p.z - 0.015) / 0.430);
+                            assert!(radius < 1., "{name} through hem at {p:?}, step {step}, {forward}/{strafe}/{running}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn fps_arrow_nock_meets_the_bowstring() {
         let model = weapon("arqueiro").unwrap();
         let state = State {
@@ -5168,7 +5428,52 @@ mod tests {
         let lower = Vec3::new(0., 0.045 + 0.638, 0.05 + 0.119);
         assert!(nock.distance(point("string-upper", upper)) < 0.001);
         assert!(nock.distance(point("string-lower", lower)) < 0.001);
+        let hook = part("draw-fingers");
+        for aim in [0., 1.] {
+            for draw in [0., 0.5, 1.] {
+                let held = model.pose(
+                    0.,
+                    &State {
+                        aim,
+                        draw,
+                        ..Default::default()
+                    },
+                );
+                let local = held.matrices[part("arrow")].inverse();
+                let fingers = local * held.matrices[hook];
+                // One pad above the nock, two below. Measure the actual
+                // distance to the tilted string in the arrow's local space.
+                for y in [0.030_f32, -0.031, -0.066] {
+                    let string = if y > 0. {
+                        "string-upper"
+                    } else {
+                        "string-lower"
+                    };
+                    let axis = (local * held.matrices[part(string)])
+                        .transform_point3(Vec3::ZERO)
+                        .normalize();
+                    let distance = model.parts[hook]
+                        .vertices
+                        .iter()
+                        .map(|v| fingers.transform_point3(Vec3::from_slice(v)))
+                        .filter(|p| (p.y - y).abs() < 0.012)
+                        .map(|p| p.cross(axis).length())
+                        .fold(f32::INFINITY, f32::min);
+                    assert!(
+                        distance < 0.012,
+                        "pad {y}, aim {aim}, draw {draw}: {distance}"
+                    );
+                }
+            }
+        }
         let shot = model.pose(0., &State { kick: 1., ..state });
+        let released = shot.matrices[part("string-upper")].transform_point3(upper);
+        assert!(
+            shot.matrices[hook]
+                .transform_point3(Vec3::ZERO)
+                .distance(released)
+                > 0.12
+        );
         assert!(
             shot.matrices[part("arrow")]
                 .transform_vector3(Vec3::Z)

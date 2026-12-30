@@ -1,7 +1,7 @@
 //! First-person twin knives and world grips for playable undead.
 use super::contacts::{Bounds, Torso};
 use super::{
-    archer_motion, gait_angle, matrix, rotation, smoothstep, Mat4, Model, Quat, State, Vec3,
+    archer_motion, ease, gait_angle, matrix, rotation, smoothstep, Mat4, Model, Quat, State, Vec3,
 };
 
 // Keep the lead knife below the reticle as the arm extends. The other
@@ -92,25 +92,47 @@ impl Grip {
         })
     }
 
-    pub(super) fn two_handed(&self) -> bool { self.left.is_some() }
+    pub(super) fn two_handed(&self) -> bool {
+        self.left.is_some()
+    }
+
+    pub(super) fn trigger_side(&self) -> f32 {
+        self.trigger.x.signum()
+    }
 
     // Both palms were sculpted around the same grip as in the viewmodel. Move
     // the receiver first, then solve the original jacket bones to both cuffs.
     pub(super) fn pose(&self, model: &Model, s: &State, globals: &mut [Mat4], body: &Torso) {
         let upper = globals[self.torso];
         let inv = upper.inverse();
-        let (charge, raise, recoil) = archer_motion(s);
-        let lean = (inv * globals[self.right[1]])
-            .transform_point3(model.rig.nodes[self.right[2]].position);
-        let shoulder = model.rig.nodes[self.right[0]].position;
+        let (charge, mut raise, recoil) = archer_motion(s);
+        let diver = model.id == "mergulhador";
+        if diver {
+            // The scope is held up between shots while the player aims.
+            raise = raise.max(s.aim * (1. - s.dead));
+        }
+        // The original rig names its arms by their side of the portrait.
+        // On a +Z actor the trigger of a right-handed rifle is on local -X.
+        let side = self.trigger_side();
+        let (main, off) = if side < 0. {
+            (self.left.expect("two-handed rifle"), Some(self.right))
+        } else {
+            (self.right, self.left)
+        };
+        let lean = (inv * globals[main[1]]).transform_point3(model.rig.nodes[main[2]].position);
+        let shoulder = model.rig.nodes[main[0]].position;
         let two_handed = self.left.is_some();
         let mut anchor = shoulder + Vec3::new(
-            if two_handed { -shoulder.x + 0.015 } else { 0.052 },
+            if two_handed { -shoulder.x + 0.015 * side } else { 0.052 },
             -0.171 + 0.080 * (lean.y - shoulder.y + 0.36) + 0.103 * raise,
             0.332 + 0.060 * (lean.z - 0.36) + 0.032 * charge - 0.016 * recoil,
         );
         let kick = smoothstep(0.12, 0.80, s.attack) * (1. - smoothstep(0.8, 1., s.attack));
-        let carry = if two_handed { rotation(0.20, -0.79, -0.08) } else { rotation(0.24, -0.15, -0.08) };
+        let carry = if two_handed {
+            rotation(0.20, -0.79 * side, -0.08 * side)
+        } else {
+            rotation(0.24, -0.15, -0.08)
+        };
         let aimed = Quat::from_rotation_y(s.aim_yaw.clamp(-0.45, 0.45))
             * Quat::from_rotation_x(-s.aim_pitch.clamp(-0.65, 0.65) - 0.09 * kick);
         let chest = (globals[self.rig].inverse() * upper)
@@ -142,30 +164,32 @@ impl Grip {
             if node.parent < self.mount as i32 {
                 break;
             }
-            let scaled = if node.name == "held-keg" && s.ranged {
-                (1. - smoothstep(0.06, 0.38, s.attack)).max(0.0001)
-            } else {
-                1.
-            };
+            let scaled = match node.name.as_str() {
+                "held-keg" if s.ranged => 1. - smoothstep(0.06, 0.38, s.attack),
+                "form-base" => 1. - ease(s.form),
+                "form-1" => ease(s.form),
+                _ => 1.,
+            }
+            .max(0.0001);
             globals[i] = globals[node.parent as usize]
                 * matrix(node.position, Quat::IDENTITY, Vec3::splat(scaled));
         }
         model.archer_arm(
             globals,
             upper,
-            self.right,
+            main,
             local.transform_point3(self.trigger),
             turn,
-            Vec3::new(1.23, -0.76, -0.40),
+            Vec3::new(1.23 * side, -0.76, -0.40),
         );
-        if let Some(left) = self.left {
+        if let Some(arm) = off {
             model.archer_arm(
                 globals,
                 upper,
-                left,
+                arm,
                 local.transform_point3(self.support),
                 turn,
-                Vec3::new(-1.13, -0.82, -0.18),
+                Vec3::new(-1.13 * side, -0.82, -0.18),
             );
         }
     }
@@ -267,10 +291,124 @@ mod tests {
     }
 
     #[test]
+    fn steam_grip_stays_under_the_hand_and_the_muzzles_are_separate() {
+        for (model, world) in [
+            (weapon("maquinista").unwrap(), false),
+            (actor("maquinista"), true),
+        ] {
+            let mut sides = [false; 2];
+            let mut fingers = [false; 4];
+            let mut saddle = false;
+            for part in &model.parts {
+                let node = &model.rig.nodes[part.node];
+                let joint = if world {
+                    node
+                } else {
+                    &model.rig.nodes[node.parent as usize]
+                };
+                if part.surge_root.is_some() {
+                    continue;
+                }
+                let barrels = matches!(joint.name.as_str(), "steam-barrels" | "npc-steam");
+                if !barrels && !matches!(joint.name.as_str(), "support" | "npc-receiver") {
+                    continue;
+                }
+                for v in &part.vertices {
+                    let mut p = Vec3::from_slice(v) + joint.position;
+                    if world {
+                        p.x = -p.x;
+                        p.z = -p.z;
+                    }
+                    if barrels && p.z < -0.613 {
+                        assert!(p.x.abs() > 0.004, "muzzle rims overlap at {p:?}");
+                        sides[usize::from(p.x > 0.)] = true;
+                    }
+                    // A contact at the bottom of the palm alone still lets
+                    // the fingertips hang clear of the narrower pressure gun.
+                    if !barrels && (-0.365..-0.2).contains(&p.z) {
+                        let radius = p.x.hypot(p.y + 0.032);
+                        if part.surface == 5 && p.y < -0.104 && (0.077..0.085).contains(&radius) {
+                            saddle = true;
+                        }
+                        if part.surface == 3
+                            && p.x > 0.065
+                            && p.y > -0.071
+                            && (0.076..0.086).contains(&radius)
+                        {
+                            for (i, touch) in fingers.iter_mut().enumerate() {
+                                *touch |= (p.z - (-0.346 + 0.036 * i as f32)).abs() < 0.013;
+                            }
+                        }
+                    }
+                }
+            }
+            assert_eq!(sides, [true; 2]);
+            assert!(saddle, "fore-end must stay outside both folding assemblies");
+            assert_eq!(fingers, [true; 4], "world = {world}");
+        }
+    }
+
+    #[test]
+    fn fitted_hands_stay_on_their_grips_during_reload_and_aim() {
+        for (id, receiver, form) in [
+            ("mergulhador", "body", 0.),
+            ("arqueiro", "body", 0.),
+            ("bomba", "body", 0.),
+            ("cuspidor", "body", 0.),
+            ("medico", "body", 0.),
+            ("maquinista", "steam-barrels", 0.),
+            ("maquinista", "form-1", 1.),
+        ] {
+            let model = weapon(id).unwrap();
+            let part = |name| {
+                model
+                    .parts
+                    .iter()
+                    .position(|p| {
+                        let parent = model.rig.nodes[p.node].parent;
+                        parent >= 0
+                            && model.rig.nodes[parent as usize].name == name
+                            && p.surge_root.is_none()
+                    })
+                    .unwrap_or_else(|| panic!("{id} missing {name}"))
+            };
+            let (stock, support) = (part(receiver), part("support"));
+            let offset = |s: &State| {
+                let pose = model.pose(0.43, s);
+                pose.matrices[stock].inverse() * pose.matrices[support]
+            };
+            let rest = offset(&State {
+                form,
+                ..Default::default()
+            });
+            if id == "mergulhador" {
+                assert!(rest.w_axis.z < -0.40, "hand should rest ahead of the reel");
+            }
+            for n in 0..=20 {
+                let t = n as f32 / 20.;
+                let actual = offset(&State {
+                    form,
+                    reload: t,
+                    kick: 1. - t,
+                    aim: t,
+                    movement: 0.7,
+                    surge: t,
+                    ..Default::default()
+                });
+                assert!(
+                    actual.abs_diff_eq(rest, 0.0001),
+                    "{id} {receiver} support slid at {t}: {actual:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn wrists_follow_the_grips_and_muzzles_follow_the_sightline() {
         for id in [
             "cuspidor",
             "mergulhador",
+            "maquinista",
             "geada",
             "bomba",
             "apicultor",
@@ -287,11 +425,13 @@ mod tests {
                     .unwrap()
             };
             for (pitch, yaw) in [(0., 0.), (-0.5, 0.3), (0.5, -0.3)] {
+                let aiming = id == "mergulhador" && pitch < 0.;
                 let pose = model.pose(
                     0.43,
                     &State {
                         ranged: true,
-                        windup: 1.,
+                        windup: if aiming { 0. } else { 1. },
+                        aim: if aiming { 1. } else { 0. },
                         aim_pitch: pitch,
                         aim_yaw: yaw,
                         movement: 0.7,
@@ -299,9 +439,15 @@ mod tests {
                     },
                 );
                 let body = pose.matrices[joint("npc-receiver")];
+                let (right, left) = if matches!(id, "mergulhador" | "maquinista") {
+                    assert!(grip.trigger.x < 0. && grip.support.x > 0.);
+                    (grip.support, grip.trigger)
+                } else {
+                    (grip.trigger, grip.support)
+                };
                 for (arm, point, name) in [
-                    (Some(grip.right), grip.trigger, "rightFore"),
-                    (grip.left, grip.support, "leftFore"),
+                    (Some(grip.right), right, "rightFore"),
+                    (grip.left, left, "leftFore"),
                 ] {
                     let Some(arm) = arm else { continue };
                     let end = pose.matrices[joint(name)]

@@ -6,6 +6,32 @@ use broto_stage::decode_volume;
 use broto_stage::{ambient_cell, ambient_size};
 use glam::vec3;
 
+// Coverage threshold, wind stretch and drift in sky space. Share the
+// same weather between the small, long and defence layouts of a map.
+pub(super) fn cloud_layer(level: &str, time: f32) -> Vec3 {
+    let (threshold, stretch, speed) = match level.rsplit('-').next().unwrap_or(level) {
+        "farol" | "porto" => (0.53, 0.68, 0.026),
+        "neve" | "vulcao" => (0.48, 0.81, 0.016),
+        "deserto" => (0.63, 0.47, 0.019),
+        "neon" | "fungos" => (0.56, 0.60, 0.008),
+        "fazenda" | "outono" => (0.54, 0.53, 0.015),
+        _ => (0.55, 0.87, 0.013),
+    };
+    vec3(threshold, stretch, time * speed)
+}
+
+// Intact paving, moss and dry litter on the six grassy maps.
+fn meadow(level: &str) -> Vec3 {
+    match level.rsplit('-').next().unwrap_or(level) {
+        "ruinas" => vec3(0.93, 1., 0.15),
+        "canais" => vec3(0.86, 0.47, 0.09),
+        "outono" => vec3(0.61, 0.17, 0.96),
+        "farol" => vec3(0.15, 0.41, 0.34),
+        "fazenda" => vec3(0., 0.03, 0.67),
+        _ => vec3(0.54, 0.14, 0.08),
+    }
+}
+
 // Two short, damped impacts. Time comes from the simulation, so a pause,
 // an FPS change or a menu transition cannot restart the shake.
 pub(super) fn tremor(age: f32) -> f32 {
@@ -223,6 +249,7 @@ impl Scene {
         // Map tint survives nightfall. Local lamps, bounce, gun flashes
         // and the emissive channels of enemies are unaffected.
         s.v3("keyLight", sky.sun_color.lerp(moon, night));
+        s.v3("meadow", meadow(&env.id));
         s.v3(
             "hemi",
             hemi.lerp(

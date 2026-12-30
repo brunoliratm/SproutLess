@@ -3,6 +3,14 @@ use crate::*;
 
 pub(crate) const COMBAT_VISION_RANGE: f32 = 34.;
 
+impl Obstacle {
+    // Only used on walkable surfaces. The narrowest landing is 3 m
+    // across in Neve. A stair tread must never count as a post.
+    pub(crate) fn firing_platform(&self) -> bool {
+        self.h > 1. && self.w.min(self.d) >= 3.
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum Tactic {
     #[default]
@@ -756,7 +764,9 @@ impl Game {
         let away = flat(z.pos - round.pos);
         let step = round.r + z.d.radius + 0.08 - away.length();
         let pace = if z.slow > 0. { 0.25 } else { 0.5 };
-        if step > round.life * z.d.speed * pace || !self.between(round.pos, z.center()) {
+        if step > round.life * z.d.speed * z.travel_pace() * pace
+            || !self.between(round.pos, z.center())
+        {
             return None;
         }
         let dir = away.try_normalize()?;
@@ -1321,7 +1331,7 @@ impl Game {
         if !retreat && (z.hero.is_none() || melee(&z.kind).is_none()) {
             for &i in &self.world.walkable {
                 if let Some(o) = self.world.obstacles.get(i) {
-                    if o.h > 1.0 && o.w.min(o.d) > 3.0 {
+                    if o.firing_platform() {
                         points.push(Vec3::new(o.x, o.h, o.z));
                     }
                 }
@@ -1334,10 +1344,38 @@ impl Game {
         } else {
             None
         };
-        let threat_eye = z
+        let friends = if z.ally { &self.allies } else { &self.enemies };
+        // Compare firing angles only after both shooters have reacted to
+        // the same contact. The target still comes from our own perception.
+        let contact = z
             .awareness
             .contact
-            .filter(|_| z.awareness.observed(self.time) == Some(threat))
+            .filter(|_| z.awareness.observed(self.time) == Some(threat));
+        let covering = if self.teams
+            && flank
+            && melee(&z.kind).is_none()
+            && self.time - z.awareness.seen_at <= 0.45
+        {
+            contact.and_then(|foe| {
+                friends
+                    .iter()
+                    .find(|a| {
+                        a.id != z.id
+                            && a.valid()
+                            && melee(&a.kind).is_none()
+                            && a.awareness.contact == Some(foe)
+                            && self.time - a.awareness.seen_at <= 0.45
+                            && a.awareness
+                                .observed(self.time)
+                                .is_some_and(|p| dist(p, threat) < 1.2)
+                            && self.team_engagement_lane(a, foe)
+                    })
+                    .map(|a| flat(a.pos - threat).normalize_or_zero())
+            })
+        } else {
+            None
+        };
+        let threat_eye = contact
             .and_then(|t| self.target_eye(t))
             .unwrap_or(threat + Vec3::Y * 1.6);
         let our_height = Self::observer_eye(z).y - z.pos.y;
@@ -1384,7 +1422,6 @@ impl Game {
                 self.world.can_stand_height(q, r, z.d.height)
                     && !line_of_sight(&self.world.obstacles, q + Vec3::Y * our_height, threat_eye)
             });
-            let friends = if z.ally { &self.allies } else { &self.enemies };
             let density = friends
                 .iter()
                 .filter(|a| {
@@ -1393,14 +1430,15 @@ impl Game {
                         && (dist(a.pos, p) < 2. || a.plan.is_some_and(|goal| dist(goal, p) < 1.9))
                 })
                 .count() as f32;
-            let angle = flat(p - threat).normalize_or_zero().dot(away);
+            let direction = flat(p - threat).normalize_or_zero();
+            let angle = direction.dot(away);
             let score = if retreat {
                 gap.min(16.) * 0.24 + if nearby_cover { 0.4 } else { 0. }
             } else {
                 -(gap - z.d.range * 0.70).abs() * 0.30
                     + if nearby_cover { 1.8 } else { 0. }
                     + if flank {
-                        (1. - angle) * 4.
+                        (1. - angle) * 4. - covering.map_or(0., |v| 2.25 * v.dot(direction).max(0.))
                     } else {
                         (1. - angle) * 0.6
                     }

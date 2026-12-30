@@ -37,6 +37,7 @@ pub(super) fn prepare(model: &mut Model) {
         surface: 1,
         surge_root: None,
         surge_accent: false,
+        swing: None,
     });
 }
 
@@ -52,8 +53,11 @@ pub(super) fn sample(model: &Model, state: &State) -> Option<Fabric> {
     {
         return None;
     }
-    let index = model.parts.len() - 1;
-    debug_assert!(socket(&model.rig.nodes[model.parts[index].node]));
+    // Wardrobe pieces may follow the canopy in the upload order.
+    let index = model
+        .parts
+        .iter()
+        .rposition(|part| socket(&model.rig.nodes[part.node]))?;
     let (vertices, _) = Shape::new(state).mesh(false);
     Some(Fabric { index, vertices })
 }
@@ -230,6 +234,21 @@ impl Shape {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn outfit_does_not_receive_the_gliding_leaf_vertices() {
+        let mut model = actor("orquidea");
+        let index = model.parts.len() - 1;
+        model.apply_costume();
+        assert!(model.parts.len() > index + 1);
+        let state = State {
+            glide: 1.,
+            ..Default::default()
+        };
+        let canopy = sample(&model, &state).unwrap();
+        assert_eq!(canopy.index, index);
+        assert_eq!(canopy.vertices.len(), model.parts[index].vertices.len());
+    }
 
     #[test]
     fn crown_opens_from_the_stem_with_finite_normals_and_a_clear_face() {
