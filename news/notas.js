@@ -2,6 +2,62 @@
 (() => {
   const releases = [
     {
+      "version": "1.7.0",
+      "date": "2026-12-30",
+      "pt": {
+        "title": "Três visuais para cada personagem",
+        "summary": "Vista a Naná de exploradora ou o Doca de viking. Cada um dos 30 personagens tem o visual original, uma nova combinação de cores e um figurino próprio.",
+        "added": [
+          "Abra Jogar → Personagem → Visuais. Clique no visual que quiser usar. Arraste o personagem para girá-lo e segure C para ver o Surto. O jogo salva a escolha de cada personagem. Todos os visuais mantêm a mesma velocidade, o mesmo dano e a mesma área de acerto.",
+          "Em rede local, duas pessoas podem jogar com o mesmo personagem e usar visuais diferentes. Todos na sala precisam da versão 1.7.0.",
+          "Os mirantes têm um muro baixo voltado para o objetivo. Use a ponta mais alta para se proteger ou desça pelo outro lado para voltar ao caminho principal."
+        ],
+        "changed": [
+          "Na Escolta, os bots podem se dividir para cobrir os dois lados de uma curva. Se um bot estiver sozinho na carga, ele espera um aliado chegar antes de sair.",
+          "Quando um aliado recupera vida ou ganha escudo, o efeito aparece junto a ele. Fica mais fácil ver quem recebeu ajuda em meio aos disparos."
+        ],
+        "fixed": [
+          "Corrigimos a velocidade dos jogadores e dos bots ao andar e correr em todas as direções. Doca anda a 4,5 m/s e corre a 6,66 m/s com o Shift esquerdo. Os passos acompanham a distância percorrida, inclusive nas mudanças de direção.",
+          "Aperte Q de novo com a Naná e dê um passo para o lado. Os espinhos agora acompanham o movimento dela na volta e param ao atingir uma parede, inclusive em rede local."
+        ]
+      },
+      "en": {
+        "title": "Three skins for every character",
+        "summary": "Dress Naná as an explorer or Doca as a Viking. Each of the 30 characters has an original look, a new color scheme and a costume.",
+        "added": [
+          "Open Play → Character → Skins. Click a skin to equip it. Drag to rotate the character and hold C to preview Surge. The game remembers your choice for each character. All three skins keep that character’s speed, damage and hitbox.",
+          "Two players in a LAN match can pick the same character and wear different skins. Everyone in the room needs version 1.7.0.",
+          "Hilltop lookouts have a low wall facing the objective. Take cover behind the high end or head down the other side to rejoin the main path."
+        ],
+        "changed": [
+          "In Escort, bots can split up to cover both sides of a bend. A bot holding the payload alone waits for a teammate to arrive before leaving.",
+          "Healing and shield effects now appear around the teammate who receives them, so you can see who got help in a firefight."
+        ],
+        "fixed": [
+          "We corrected walking and sprinting speeds in every direction for players and bots. Doca walks at 4.5 m/s and sprints at 6.66 m/s with Left Shift. Strides now match the distance traveled, even when changing direction.",
+          "Naná’s spines now follow her as she moves after recalling them. Walls block the return path, including in LAN matches."
+        ]
+      },
+      "es": {
+        "title": "Tres aspectos para cada personaje",
+        "summary": "Viste a Naná de exploradora o a Doca de vikingo. Cada uno de los 30 personajes tiene su aspecto original, una nueva combinación de colores y un traje propio.",
+        "added": [
+          "Abre Jugar → Personaje → Aspectos. Haz clic en el aspecto que quieras usar. Arrastra al personaje para girarlo y mantén pulsada la tecla C para ver el Impulso supremo. El juego guarda tu elección para cada personaje. Los tres aspectos mantienen la velocidad, el daño y el zona de impacto del personaje.",
+          "En red local, dos jugadores pueden elegir el mismo personaje y usar aspectos distintos. Todos en la sala necesitan la versión 1.7.0.",
+          "Los miradores tienen un muro bajo orientado hacia el objetivo. Cúbrete en el extremo más alto o baja por el otro lado para volver al camino principal."
+        ],
+        "changed": [
+          "En Escolta, los bots pueden dividirse para cubrir ambos lados de una curva. Si un bot está solo junto a la carga, espera a que llegue un compañero antes de irse.",
+          "Los efectos de curación y escudo aparecen alrededor del aliado que los recibe. Así es más fácil ver a quién has ayudado en pleno combate."
+        ],
+        "fixed": [
+          "Corregimos la velocidad al caminar y correr en todas las direcciones para jugadores y bots. Doca camina a 4,5 m/s y corre a 6,66 m/s con la tecla Mayús izquierda. Los pasos se ajustan a la distancia recorrida, incluso al cambiar de dirección.",
+          "Al pulsar Q por segunda vez, las espinas de Naná siguen sus movimientos en el camino de vuelta. Las paredes las detienen, incluso en partidas en red local."
+        ]
+      },
+      "art": "skins"
+    },
+    {
       "version": "1.6.1",
       "date": "2026-12-26",
       "pt": {

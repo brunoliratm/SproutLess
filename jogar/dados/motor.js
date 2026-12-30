@@ -583,7 +583,7 @@ let wasm_bindgen = (function(exports) {
                 const ret = new Array();
                 return ret;
             },
-            __wbg_now_f58a24ff4a5e2a39: function() {
+            __wbg_now_437be2e48199a471: function() {
                 const ret = performance.now();
                 return ret;
             },
@@ -605,7 +605,7 @@ let wasm_bindgen = (function(exports) {
                 const ret = arg0.push(arg1);
                 return ret;
             },
-            __wbg_random_c28a6ddabfde094a: function() {
+            __wbg_random_0fd0c9b4acf002d3: function() {
                 const ret = Math.random();
                 return ret;
             },
@@ -634,7 +634,7 @@ let wasm_bindgen = (function(exports) {
                 const ret = arg0.size;
                 return ret;
             },
-            __wbg_sproutModeClip_e8f9cf174c306abb: function(arg0, arg1, arg2, arg3, arg4, arg5, arg6) {
+            __wbg_sproutModeClip_e770da6c17598f60: function(arg0, arg1, arg2, arg3, arg4, arg5, arg6) {
                 sproutModeClip(getStringFromWasm0(arg0, arg1), arg2, arg3, arg4, arg5, arg6 !== 0);
             },
             __wbg_static_accessor_GLOBAL_THIS_003ee833af9699fc: function() {
