@@ -15,24 +15,40 @@ pub(super) fn drop(pitch: f32, aim: f32, lowered: f32, third: f32) -> f32 {
         + 1.38 * third
 }
 
-fn framing(tip: Vec3, aspect: f32, state: &State, lower: f32) -> (Mat4, Mat4) {
+fn framing(
+    root: Vec3,
+    tip: Vec3,
+    joint: Mat4,
+    aspect: f32,
+    state: &State,
+    lower: f32,
+) -> (Mat4, Mat4) {
     let side = -tip.x.signum();
     let lift = (0.78 + 0.15 * state.gait.cos()) * 0.034 * state.movement;
-    let edge = Vec3::new(
+    let mut edge = Vec3::new(
         (0.336 + 0.18 * (1.68 - aspect).max(0.)) * side - state.sway_x * 0.022,
         -0.698 + 0.045 * side - lower + lift + 0.022 * state.sway_y,
         0.,
     );
-    let scale = 0.76;
-    let base = Mat4::from_translation(Vec3::NEG_Z * 0.93)
+    // The sheriff's belt flares the husks almost horizontally. Turn the
+    // fitted blade upright for this camera only, keeping its animated bend.
+    let axis = tip - root;
+    let radial = axis.with_y(0.);
+    let raise = (40_f32.to_radians() - axis.y.atan2(radial.length())).max(0.);
+    let upright = Mat4::from_axis_angle(radial.cross(Vec3::Y).normalize_or(Vec3::X), raise);
+    let model = Mat4::from_translation(Vec3::NEG_Z * 0.93)
         * Mat4::from_scale(Vec3::new((aspect / 2.12).min(1.), 1., 1.))
         * Mat4::from_rotation_z(side * 0.10)
         * Mat4::from_rotation_y(side * 0.38)
-        * Mat4::from_scale(Vec3::splat(scale))
-        * Mat4::from_translation(-tip);
-    let projection = Mat4::from_translation(edge)
-        * Mat4::perspective_rh_gl(63f32.to_radians(), aspect, 0.04, 4.);
-    (projection, base)
+        * Mat4::from_scale(Vec3::splat(0.76))
+        * upright
+        * Mat4::from_translation(-tip)
+        * joint;
+    let projection = Mat4::perspective_rh_gl(63f32.to_radians(), aspect, 0.04, 4.);
+    // Keep the moving petiole just below the frame, even looking straight down.
+    let root_y = projection.project_point3(model.transform_point3(root)).y;
+    edge.y = edge.y.min(-1.06 - root_y);
+    (Mat4::from_translation(edge) * projection, model)
 }
 
 impl Scene {
@@ -41,10 +57,10 @@ impl Scene {
         self.solid.v3("tint", Vec3::new(0.96, 1.02, 0.85));
         self.solid.v3("flash", Vec3::ZERO);
         self.solid.int("surface", 1);
-        for (part, tip) in actor.model.front_husks() {
-            let (vp, base) = framing(tip, self.aspect(), state, lower);
+        for (part, root, tip) in actor.model.front_husks() {
+            let (vp, model) = framing(root, tip, pose.matrices[part], self.aspect(), state, lower);
             self.solid.mat("vp", vp);
-            self.solid.mat("model", base * pose.matrices[part]);
+            self.solid.mat("model", model);
             actor.draw_part(part, pose, &self.solid);
         }
         self.solid.int("surface", 0);
@@ -57,7 +73,14 @@ mod tests {
 
     #[test]
     fn husks_stay_on_the_lower_edges_during_wind_recoil_and_aim() {
-        let model = broto_cast::actor("milho");
+        for skin in Skin::choices("milho").unwrap() {
+            check_husks(skin);
+        }
+    }
+
+    fn check_husks(skin: Skin) {
+        let mut model = broto_cast::actor("milho");
+        fit_hero(&mut model, skin);
         let mut motion = broto_cast::FlexMotion::default();
         assert_eq!(model.front_husks().count(), 2);
         let mut highest = -1f32;
@@ -78,20 +101,31 @@ mod tests {
             };
             state.sway = Some(motion.step(time, 1. / 30., time, &state, 1.));
             let pose = model.husk_pose(time, &state);
-            for (part, tip) in model.front_husks() {
+            for (part, root, tip) in model.front_husks() {
+                let points = pose.points(&model, part);
                 if i == 40 {
                     let body = model.pose(time, &state);
                     assert_eq!(pose.blade(part).unwrap(), body.blade(part).unwrap());
                 }
                 for aspect in [0.62, 1., 4. / 3., 16. / 9., 21. / 9., 32. / 9.] {
                     for pitch in [-1.1, -0.49, 0., 0.09, 0.25, 1.1] {
-                        let (vp, base) =
-                            framing(tip, aspect, &state, drop(pitch, state.aim, 0., 0.));
-                        let matrix = vp * base * pose.matrices[part];
+                        let (vp, base) = framing(
+                            root,
+                            tip,
+                            pose.matrices[part],
+                            aspect,
+                            &state,
+                            drop(pitch, state.aim, 0., 0.),
+                        );
+                        let matrix = vp * base;
                         let mut visible = false;
-                        for v in pose.points(&model, part) {
+                        let mut bottom = f32::INFINITY;
+                        for &v in &points {
                             let p = matrix.project_point3(v);
                             assert!(p.is_finite());
+                            if p.x.abs() <= 1. {
+                                bottom = bottom.min(p.y);
+                            }
                             if p.y >= -1. && p.x.abs() <= 1. {
                                 visible = true;
                                 highest = highest.max(p.y);
@@ -99,6 +133,10 @@ mod tests {
                                 assert!(p.x * tip.x < 0.);
                             }
                         }
+                        assert!(
+                            !visible || bottom <= -1.,
+                            "{skin:?} floating husk {part} at frame {i}, pitch {pitch}, aspect {aspect}, bottom {bottom}"
+                        );
                         if pitch >= 0.25 || state.aim == 1. {
                             assert!(
                                 !visible,

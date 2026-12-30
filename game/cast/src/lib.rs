@@ -3167,10 +3167,14 @@ impl Model {
                     self.rig.nodes[0].data.weapon_pose
                 };
                 let side = x.signum();
-                // Pivot plant stems under the muzzle, leaving the ability
-                // buttons clear while the tip remains on the same sightline.
-                let aimed_yaw = if plant { yaw * 0.56 } else { side * 0.01 };
-                let aimed_rot = rotation(0., aimed_yaw, roll * 0.38);
+                // The viewmodel sits below and slightly beside the reticle.
+                // Pivot around the muzzle when sighting down a plant stem,
+                // so the bloom follows the shot instead of the hip-fire cant.
+                let aimed_rot = if plant {
+                    rotation(0.24, side * 0.067, roll * 0.38)
+                } else {
+                    rotation(0., side * 0.01, roll * 0.38)
+                };
                 let muzzle = self
                     .rig
                     .muzzle
@@ -3699,6 +3703,61 @@ mod tests {
                         assert!(opening > 0.06, "stuck hinge {id} {part}");
                     }
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn banana_petals_clear_the_peel_from_rest_to_full_opening() {
+        let model = weapon("bananeira").unwrap();
+        let nodes = &model.rig.nodes;
+        let parent = |i: usize| usize::try_from(nodes[i].parent).ok();
+        let peel = model
+            .parts
+            .iter()
+            .position(|part| {
+                part.surface == 0
+                    && parent(part.node).is_some_and(|i| nodes[i].name == "weapon-body")
+            })
+            .unwrap();
+        let petals: Vec<_> = model
+            .parts
+            .iter()
+            .enumerate()
+            .filter(|(_, part)| {
+                parent(part.node)
+                    .and_then(parent)
+                    .is_some_and(|i| nodes[i].name == "weapon-petal")
+            })
+            .collect();
+        assert_eq!(petals.len(), 2);
+        for t in [0., 0.25, 0.5, 0.75, 1.] {
+            let pose = model.pose(
+                t,
+                &State {
+                    aim: t,
+                    kick: t,
+                    reload: 0.4 * t,
+                    ..Default::default()
+                },
+            );
+            for &(i, petal) in &petals {
+                let to_peel = pose.matrices[peel].inverse() * pose.matrices[i];
+                let mut gap = f32::INFINITY;
+                for v in &petal.vertices {
+                    let p = to_peel.transform_point3(Vec3::from_slice(v));
+                    // Compare the height of each blade to the upper peel at
+                    // that spot, allowing for the spacing of the mesh rings.
+                    for q in &model.parts[peel].vertices {
+                        if (p.x - q[0]).abs() < 0.012 && (p.z - q[2]).abs() < 0.012 {
+                            gap = gap.min(p.y - q[1]);
+                        }
+                    }
+                }
+                assert!(
+                    gap.is_finite() && gap > 0.005,
+                    "petal {i}, phase {t}, gap {gap}"
+                );
             }
         }
     }

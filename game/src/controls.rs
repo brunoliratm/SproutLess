@@ -157,7 +157,7 @@ mod tests {
                 assert_eq!((input.side, input.sprint, input.dash), (1., sprint, false));
                 game.step(dt, &input);
             }
-            let expected = if sprint { 6.66 } else { 4.5 };
+            let expected = if sprint { 8.8125 } else { 7.05 };
             assert!(
                 (game.player.velocity.x - expected).abs() < 0.002,
                 "{:?}",

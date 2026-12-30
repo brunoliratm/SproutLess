@@ -875,10 +875,11 @@ function bananaBud(m,p){
     weaponBanana(m,points,[.037,.056,.067,.066,.050,.034],side===1?'#edb23a':'#f5c43c');
     socket(m,x*.83,.075,-.416,.037,'#d7be50','#a47a31');
   }
-  for(const a of [1.25,-1.25]){
-    const root=weaponPolar(a,.062,.025,.108),tip=weaponPolar(a,.123,.025,-.094);
+  // Seat the two hinges in the calyx and open into the gaps between fruits.
+  for(const a of [.82,-.82]){
+    const root=weaponPolar(a,.092,.022,.12),tip=weaponPolar(a,.17,.022,-.118);
     anchored(m,'weapon-petal',root,tip,b=>{
-      weaponPetal(b,a,.025,.108,-.118,.062,.122,.038,.018,['#618542','#c4cf61','#e3d884']);
+      weaponPetal(b,a,.022,.12,-.118,.092,.17,.028,.02,['#618542','#c4cf61','#e3d884']);
     });
   }
   return [0,.075,-.47];

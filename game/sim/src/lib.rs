@@ -1419,7 +1419,7 @@ impl Game {
                 * movement::WALK_PACE
                 * (if armored { forms::SHELL_SPEED } else { 1. })
                 * p.surge.speed(&self.hero.id, armored)
-                * (1. + 0.48 * p.sprint)
+                * (1. + 0.25 * p.sprint)
                 * (1. - 0.29 * p.aim)
                 * (if p.slow > 0. { 0.58 } else { 1. })
                 * (if boost || p.team_boost > 0. { 1.4 } else { 1. })

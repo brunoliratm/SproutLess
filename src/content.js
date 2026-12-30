@@ -68,12 +68,12 @@ export const ZOMBIES=[
 export const ZOMBIE=Object.fromEntries(ZOMBIES.map(z=>[z.id,z]));
 export const BOSSES=ZOMBIES.filter(z=>z.boss).map(z=>z.id);
 export const PERKS=[
-  {id:'damage',name:'Adubo turbo',text:'Mais 22% de dano com a arma principal.',icon:'bolt',color:'#ffce45'},
+  {id:'damage',name:'Adubo turbo',text:'Mais 22% de dano com a arma principal.',icon:'target',color:'#ffce45'},
   {id:'health',name:'Raízes fortes',text:'Ganhe 40 de vida máxima e recupere toda a vida.',icon:'health',color:'#73e886'},
   {id:'reload',name:'Brotação rápida',text:'Recargas 25% mais rápidas e 20% mais munição.',icon:'reload',color:'#6bdcff'},
   {id:'power',name:'Fotossíntese',text:'Reduz em 25% o tempo de espera do poder e do impulso.',icon:'sun',color:'#ffaf54'},
   {id:'steal',name:'Seiva doce',text:'Recupere 6 de vida a cada eliminação.',icon:'drop',color:'#f887b0'},
-  {id:'surge',name:'Surto acelerado',text:'Ganhe 15% mais carga de Surto.',icon:'sprout',color:'#b2f057'},
-  {id:'boots',name:'Folhas ao vento',text:'Ganhe 15% de velocidade e um escudo de 50 pontos a cada onda.',icon:'wind',color:'#dc99ff'},
+  {id:'surge',name:'Surto acelerado',text:'Ganhe 15% mais carga de Surto.',icon:'bolt',color:'#d9abff'},
+  {id:'boots',name:'Folhas ao vento',text:'Ganhe 15% de velocidade e um escudo de 50 pontos a cada onda.',icon:'wind',color:'#b2f057'},
   {id:'repair',name:'Enxerto',text:'Restaure 120 de vida do broto e aumente sua vida máxima em 80.',icon:'shield',color:'#62e2bc'}
 ];

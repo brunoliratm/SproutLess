@@ -2150,6 +2150,45 @@ mod tests {
     }
 
     #[test]
+    fn aimed_flower_barrels_point_from_the_muzzle_towards_the_reticle() {
+        for id in ["lirio", "orquidea"] {
+            let model = broto_cast::weapon(id).unwrap();
+            // The rigid stem is the largest continuous plant surface.
+            // Individual petals swivel independently during the shot.
+            let stem = model
+                .parts
+                .iter()
+                .enumerate()
+                .filter(|(_, part)| part.surface == 1)
+                .max_by_key(|(_, part)| part.vertices.len())
+                .unwrap()
+                .0;
+            for kick in [0., 0.25, 0.5, 0.75, 1.] {
+                let state = State {
+                    aim: 1.,
+                    kick,
+                    ..Default::default()
+                };
+                let pose = model.pose(1., &state);
+                let forward = pose.matrices[stem]
+                    .transform_vector3(Vec3::NEG_Z)
+                    .normalize();
+                for aspect in [4. / 3., 16. / 9., 21. / 9.] {
+                    let view = weapon_view(aspect, &state, id);
+                    let screen = |v| view.project_point3(v).truncate() * Vec2::new(aspect, 1.);
+                    let tip = screen(pose.muzzle);
+                    let bore = screen(pose.muzzle + forward * 0.25) - tip;
+                    let alignment = bore.normalize().dot(-tip.normalize());
+                    assert!(
+                        alignment > 0.97,
+                        "{id} kick {kick} aspect {aspect}: {alignment}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn centro_de_mira_livre_em_todas_as_armas() {
         let mut blocked = Vec::new();
         for h in broto_sim::data()

@@ -4,8 +4,7 @@ use crate::{space::*, tactics::*, *};
 
 /// Normal locomotion only. Dashes, burrowing, pulls and scripted charges
 /// keep their own speeds so their range and previews still match.
-// Doca's 7.05 m/s base is the reference for the entire roster.
-pub(crate) const WALK_PACE: f32 = 4.5 / 7.05;
+pub(crate) const WALK_PACE: f32 = 1.;
 
 #[derive(Clone, Copy, Default, Debug, Serialize, Deserialize)]
 pub(crate) struct Motion {
@@ -1390,7 +1389,7 @@ mod tests {
     }
 
     #[test]
-    fn ordinary_travel_scales_the_whole_roster_in_every_direction_but_not_dash() {
+    fn walk_uses_roster_speeds_in_all_directions_and_only_sprint_gets_the_bonus() {
         let mut game = Game::new(Config::default(), 11);
         game.world.obstacles.clear();
         let dt = 1. / 60.;
@@ -1414,12 +1413,7 @@ mod tests {
                         for _ in 0..30 {
                             game.move_player(dt, &input);
                         }
-                        let speed = if hero.id == "marujo" {
-                            4.5
-                        } else {
-                            hero.speed * WALK_PACE
-                        };
-                        let expected = speed * 0.5 * if sprint { 1.48 } else { 1. };
+                        let expected = hero.speed * 0.5 * if sprint { 1.25 } else { 1. };
                         let walked = flat(game.player.pos).length();
                         assert!(
                             (walked - expected).abs() < 0.001,
@@ -1488,9 +1482,10 @@ mod tests {
                     side - forward,
                     side + forward,
                 ] {
-                    let expected = velocity(dir, 1.) * WALK_PACE;
+                    let pace = 0.75;
+                    let expected = velocity(dir, 1.) * pace;
                     assert!(expected.length() > 0.5);
-                    assert!(velocity(dir, WALK_PACE).distance(expected) < 0.001);
+                    assert!(velocity(dir, pace).distance(expected) < 0.001);
                 }
             }
             let top = |dir| ground_velocity(dir * 8., angle, 8., 1.).length();

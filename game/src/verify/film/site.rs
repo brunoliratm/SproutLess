@@ -332,8 +332,8 @@ fn direct(g: &mut Game, take: Take, n: usize, dt: f32) {
         }
         Clash => {
             input.surge = n == 13;
-            // Close to firing range at the regular keyboard pace.
-            input.forward = 1. - ramp(n, 9, 21);
+            // Brake before the last opponent steps into the firing lane.
+            input.forward = 1. - ramp(n, 5, 14);
             input.fire = n > 30;
         }
     }

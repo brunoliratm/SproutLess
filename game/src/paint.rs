@@ -212,14 +212,23 @@ pub struct Paint {
     pub alpha: f32,
     pub language: crate::lang::Language,
 }
+fn atlas_sprites() -> HashMap<String, Rect> {
+    let mut sprites: HashMap<_, _> =
+        serde_json::from_str::<HashMap<String, [f32; 4]>>(include_str!("../assets/atlas.json"))
+            .unwrap()
+            .into_iter()
+            .map(|(k, [x, y, w, h])| (k, r(x, y, w, h)))
+            .collect();
+    // A flat fill must sample a single point. Stretching this 2×2 swatch
+    // lets linear filtering mix its transparent neighbours into every edge.
+    let white = sprites.get_mut("white").unwrap();
+    *white = r(white.cx(), white.cy(), 0., 0.);
+    sprites
+}
+
 impl Paint {
     pub fn new(g: &Device) -> Result<Self, String> {
-        let sprites =
-            serde_json::from_str::<HashMap<String, [f32; 4]>>(include_str!("../assets/atlas.json"))
-                .unwrap()
-                .into_iter()
-                .map(|(k, [x, y, w, h])| (k, r(x, y, w, h)))
-                .collect();
+        let sprites = atlas_sprites();
         let (aw, ah, mut pixels) = png_rgba(include_bytes!("../assets/atlas.png"));
         assert!(aw == 2048 && ah >= 2048 && ah < 4096);
         let base = pixels.len();
@@ -614,6 +623,21 @@ impl Drop for Paint {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn solid_fills_sample_only_opaque_white() {
+        let sprites = atlas_sprites();
+        let uv = sprites["white"];
+        assert_eq!((uv.w, uv.h), (0., 0.));
+        let (w, _, pixels) = png_rgba(include_bytes!("../assets/atlas.png"));
+        // Check the four texels used by linear filtering at this coordinate.
+        for y in [uv.y as usize - 1, uv.y as usize] {
+            for x in [uv.x as usize - 1, uv.x as usize] {
+                let i = (y * w as usize + x) * 4;
+                assert_eq!(&pixels[i..i + 4], &[255; 4]);
+            }
+        }
+    }
 
     #[test]
     fn portraits_leave_room_for_both_localized_fonts() {

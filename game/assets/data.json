@@ -1083,7 +1083,7 @@
       "id": "damage",
       "name": "Adubo turbo",
       "text": "Mais 22% de dano com a arma principal.",
-      "icon": "bolt",
+      "icon": "target",
       "color": "#ffce45"
     },
     {
@@ -1118,15 +1118,15 @@
       "id": "surge",
       "name": "Surto acelerado",
       "text": "Ganhe 15% mais carga de Surto.",
-      "icon": "sprout",
-      "color": "#b2f057"
+      "icon": "bolt",
+      "color": "#d9abff"
     },
     {
       "id": "boots",
       "name": "Folhas ao vento",
       "text": "Ganhe 15% de velocidade e um escudo de 50 pontos a cada onda.",
       "icon": "wind",
-      "color": "#dc99ff"
+      "color": "#b2f057"
     },
     {
       "id": "repair",

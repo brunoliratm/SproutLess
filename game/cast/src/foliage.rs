@@ -115,12 +115,12 @@ impl Model {
         leaves
     }
 
-    /// The two short forward leaves of the player's cob, in part coordinates.
-    pub fn front_husks(&self) -> impl Iterator<Item = (usize, Vec3)> + '_ {
+    /// Mesh index, root and tip of each forward husk in fitted part coordinates.
+    pub fn front_husks(&self) -> impl Iterator<Item = (usize, Vec3, Vec3)> + '_ {
         self.leaves
             .iter()
             .filter(|l| l.front_husk())
-            .map(|l| (l.part, l.tip))
+            .map(|l| (l.part, l.root, l.tip))
     }
 }
 

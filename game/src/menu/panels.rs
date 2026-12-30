@@ -413,12 +413,16 @@ impl Menu {
                 for (i, perk) in g.choices.iter().flatten().enumerate() {
                     let d = r(82. + i as f32 * 379., 252., 354., 305.);
                     let t = self.hit(d, Act::Perk(i));
+                    let d = d.offset(0., if self.reduced { 0. } else { -8. * t });
                     let c = hex(&perk.color);
-                    p.slant(d.offset(0., 6. - 8. * t), 12., c);
-                    p.slant(d.grow(-4.).offset(0., -8. * t), 12., INK);
-                    p.icon(&perk.icon, d.cx(), 328. - 10. * t, 66., c);
-                    p.center(&perk.name, d.cx(), 401., 30., CREAM);
-                    p.para(&perk.text, r(d.x + 36., 454., d.w - 68., 82.), 18., PALE);
+                    let face = d.grow(-3.).offset(0., -1.);
+                    p.slant(d, 12., c);
+                    p.slant(face, 12., INK);
+                    p.slant(face, 12., c.a(0.10 * t));
+                    p.icon(&perk.icon, d.cx(), d.y + 76., 66., c);
+                    let size = 30f32.min((d.w - 48.) / p.width(&perk.name, 1., true));
+                    p.center(&perk.name, d.cx(), d.y + 149., size, CREAM);
+                    p.para(&perk.text, r(d.x + 36., d.y + 202., d.w - 68., 82.), 18., PALE);
                     p.disc(d.x + 31., d.y + 30., 16., c);
                     p.center(&(i + 1).to_string(), d.x + 31., d.y + 30., 20., INK);
                 }
