@@ -1191,8 +1191,8 @@ impl Game {
                 goal = Some(spot);
             }
         }
-        if self.mode == "escolta" && tactic.can_escort() {
-            if let Some((order, p)) = self.escort_order(&z, observed) {
+        if self.mode == "escolta" {
+            if let Some((order, p)) = self.escort_assignment(&z, tactic, goal, observed, low) {
                 tactic = order;
                 goal = Some(p);
             }
@@ -1352,11 +1352,32 @@ impl Game {
         };
         let velocity = flat(self.target_velocity(foe)).clamp_length_max(8.);
         let predicted = point + velocity * (flight + anticipation);
-        if visible_segment(&self.world.obstacles, point, predicted, 0.03) {
-            predicted
-        } else {
-            point
+        if !visible_segment(&self.world.obstacles, point, predicted, 0.03) {
+            return point;
         }
+        // A barrel stays at the impact point during its fuse. Against a
+        // steady crossing, land it on the visible path, leaving room to dodge.
+        if self.mode == "escolta"
+            && z.kind == "bomba"
+            && z.awareness.contact == Some(foe)
+            && self.time - z.awareness.react_at >= 0.12
+            && velocity
+                .cross(flat(point - pos).normalize_or_zero())
+                .length()
+                > 3.
+        {
+            let ahead =
+                predicted + (velocity * 0.35).clamp_length_max(techniques::PRIMARY_BARREL_RADIUS);
+            let floor = self.surface(ahead) + Vec3::Y * targeting::projectile_spec(&z.kind).size;
+            if (floor.y - self.target_pos(foe).y).abs() < 0.65
+                && visible_segment(&self.world.obstacles, predicted, ahead, 0.03)
+                && self.team_lane_clear(z, pos, floor)
+                && !self.friendly_in_lane(z, pos, floor)
+            {
+                return floor;
+            }
+        }
+        predicted
     }
 
     pub(crate) fn team_shot_clear(&self, z: &Enemy, pos: Vec3, foe: Target, aim: Vec3) -> bool {
@@ -1979,6 +2000,23 @@ impl Game {
         // obstacle segment. The weapon's reach is a separate distance gate.
         let aim =
             contact.filter(|&foe| dist(z.pos, self.target_pos(foe)) <= self.firing_reach(&z, foe));
+        // A slow swing can turn with the same visible opponent during
+        // preparation. Commit the final 100 ms so a late sidestep works.
+        let tracking = contact.filter(|&foe| {
+            self.mode == "escolta"
+                && z.wind > 0.10
+                && melee(&z.kind).is_some()
+                && Some(foe) == z.shot_target
+                && !matches!(foe, Target::Defense(_) | Target::Core)
+                // A decoy stores the owner as the shot target. Keep the
+                // committed point instead of turning toward the real hero.
+                && !self.artifacts.ghosts.iter().any(|g| g.life > 0. && g.owner == self.actor_id(foe))
+                && self.melee_path_clear(z.center(), foe, self.target_body(foe))
+        });
+        if let Some(foe) = tracking {
+            z.last_aim = self.target_body(foe);
+            self.bot_mut(target).last_aim = z.last_aim;
+        }
         let flame_pressure = z.kind == "pimenta"
             && z.tactic == Tactic::Attack
             && z.via.is_none()
@@ -2042,7 +2080,7 @@ impl Game {
                             aim.is_none() && dist(goal, self.target_pos(t)) <= z.d.range
                         })
                     {
-                        0.1
+                        0.03
                     } else {
                         0.63
                     }
@@ -2077,12 +2115,32 @@ impl Game {
         } else {
             Vec3::ZERO
         };
+        // At the edge of the ring, leave room to brake before the blow
+        // lands. Stopping on the first frame in reach is already too late.
+        if self.mode == "escolta"
+            && matches!(z.tactic, Tactic::Capture | Tactic::Defend)
+            && melee(&z.kind).is_some()
+            && z.via.is_none()
+            && gap < 1.5
+            && dist(goal, self.mission.cart.pos) > ESCORT_RADIUS - 0.3
+            && self.last_escort(&z)
+        {
+            let coast = z.velocity.dot(delta).max(0.) * 0.09;
+            delta *= ((gap - coast) * 1.8).clamp(0., 1.);
+        }
         if z.via.is_none() && z.tactic == Tactic::Attack {
             if let Some(foe) = aim {
                 let threat = self.target_pos(foe);
                 if melee(&z.kind).is_some() && !matches!(foe, Target::Defense(_)) {
-                    delta =
-                        z.close_approach(if z.wind > 0. { z.last_aim } else { threat }, self.time);
+                    let mut point = if z.wind > 0. { z.last_aim } else { threat };
+                    if tracking == Some(foe) {
+                        // Brake against the closing distance. A target running
+                        // away should not trigger a backwards recovery step.
+                        let toward = flat(point - z.pos).normalize_or_zero();
+                        let retreat = self.target_velocity(foe).dot(toward).max(0.);
+                        point += toward * (retreat * z.wind).min(0.75);
+                    }
+                    delta = z.close_approach(point, self.time);
                 } else {
                     delta *= ((gap - stop) / 0.65).clamp(0., 1.);
                     let vec = flat(threat - z.pos).normalize_or_zero();
@@ -2217,8 +2275,8 @@ impl Game {
         } else {
             1.
         };
-        // Spend the same sprint (including its cooldown) to get out of
-        // a damaging field instead of shuffling at firing pace through it.
+        // Cross open ground and leave hazards at normal travel speed.
+        // The tactical window lets a fighter stop strafing, not outrun a player.
         let escaping =
             rushing && z.tactic == Tactic::Retreat && self.hazard_at(z.pos, z.d.radius, z.ally);
         let run = escaping || (aim.is_none() && aid.is_none() && self.crossing_run(&z, delta));
@@ -2248,9 +2306,7 @@ impl Game {
                 * z.travel_pace()
                 * z.surge.speed(&z.kind, z.armored())
                 * (if z.armored() { forms::SHELL_SPEED } else { 1. })
-                * (if sprint {
-                    1.26
-                } else if rushing || closing {
+                * (if rushing || sprint || closing {
                     0.84
                 } else {
                     0.60
@@ -4005,7 +4061,94 @@ mod tests {
     }
 
     #[test]
+    fn escort_swing_tracks_the_same_visible_foe_then_commits() {
+        let actor = Target::Enemy(0);
+        let mut g = pressure_bot("marujo", 3.);
+        g.mode = "escolta".into();
+        let z = g.bot_mut(actor);
+        z.hero = data().fighters.iter().find(|h| h.id == "marujo");
+        z.set_equipment(false);
+        z.shot_target = Some(Target::Player);
+        z.wind = 0.2;
+        g.player.pos.x = 0.9;
+        g.move_bot(actor, 1. / 45.);
+        let tracked = g.target_body(Target::Player);
+        assert_eq!(g.bot(actor).last_aim, tracked);
+        assert!(g.bot(actor).angle > 0. && g.bot(actor).angle < 0.14);
+        g.player.pos.x = -1.;
+        g.bot_mut(actor).wind = 0.08;
+        g.move_bot(actor, 1. / 45.);
+        assert_eq!(g.bot(actor).last_aim, tracked);
+        g.bot_mut(actor).wind = 0.2;
+        g.world.obstacles.push(Obstacle {
+            x: 0.,
+            z: 1.5,
+            w: 3.,
+            d: 0.3,
+            h: 3.,
+            base: 0.,
+            shape: 0,
+        });
+        g.move_bot(actor, 1. / 45.);
+        assert_eq!(g.bot(actor).last_aim, tracked);
+    }
+
+    #[test]
+    fn escort_swing_does_not_switch_from_a_decoy_to_its_owner() {
+        let mut g = pressure_bot("ferreiro", 2.5);
+        g.mode = "escolta".into();
+        g.hero = data().plants.iter().find(|h| h.id == "pitaya").unwrap();
+        g.artifacts_cast(&g.artifacts_preview());
+        g.artifact_attack(Target::Player);
+        let actor = Target::Enemy(0);
+        let z = g.bot_mut(actor);
+        z.hero = data().fighters.iter().find(|h| h.id == "ferreiro");
+        z.set_equipment(false);
+        z.target = Some(Target::Player);
+        z.shot_target = Some(Target::Player);
+        z.wind = 0.2;
+        g.player.pos.x = 1.;
+        let (_, decoy) = g.artifact_decoy(actor).unwrap();
+        g.bot_mut(actor).last_aim = decoy;
+        assert!(g.sees(g.bot(actor), Target::Player, COMBAT_VISION_RANGE));
+        g.move_bot(actor, 1. / 45.);
+        assert_eq!(g.bot(actor).last_aim, decoy);
+    }
+
+    #[test]
+    fn escort_swing_keeps_pace_with_a_retreating_target() {
+        let approach = |velocity: Vec3| {
+            let mut g = pressure_bot("ferreiro", 3.58);
+            g.mode = "escolta".into();
+            g.player.velocity = velocity;
+            let actor = Target::Enemy(0);
+            let z = g.bot_mut(actor);
+            z.hero = data().fighters.iter().find(|h| h.id == "ferreiro");
+            z.set_equipment(false);
+            z.shot_target = Some(Target::Player);
+            z.wind = 0.2;
+            z.phase = 0.;
+            z.velocity = Vec3::Z * 4.;
+            for _ in 0..4 {
+                g.move_bot(actor, 1. / 45.);
+                g.bot_mut(actor).wind -= 1. / 45.;
+            }
+            g.bot(actor).velocity.z
+        };
+        let still = approach(Vec3::ZERO);
+        assert_eq!(approach(Vec3::X * 2.35), still);
+        let following = approach(Vec3::Z * 2.35);
+        assert!(following > still, "{following} vs {still}");
+    }
+
+    #[test]
     fn escort_guard_actually_steps_into_melee_reach() {
+        for extra in [0.25, 1.35] {
+            check_guard_swing(extra);
+        }
+    }
+
+    fn check_guard_swing(extra: f32) {
         let mut g = combat_bot();
         g.mode = "escolta".into();
         g.mission.cart.attacking = false;
@@ -4022,19 +4165,29 @@ mod tests {
         guard.cd = 0.;
         guard.ability = 8.;
         guard.hp = guard.hp_max;
-        g.player.pos = Vec3::Z * (guard.d.range + 0.25);
+        g.player.pos = Vec3::Z * (guard.d.range + extra);
         g.player.spawn_protection = 0.;
         g.enemies[0] = guard;
         let (order, pos) = g.escort_order(g.bot(actor), Some(g.player.pos)).unwrap();
         assert_eq!(order, Tactic::Capture);
         g.bot_mut(actor).plan = Some(pos);
         g.bot_mut(actor).tactic = order;
-        for _ in 0..45 {
+        let hp = g.player.hp;
+        for _ in 0..90 {
             g.move_bot(actor, 1. / 45.);
-            assert!(g.contesting_cart(g.bot(actor)));
+            assert!(
+                g.contesting_cart(g.bot(actor)),
+                "{extra}: {:?}",
+                g.bot(actor).pos
+            );
             if g.bot(actor).wind > 0. {
                 assert_eq!(g.bot(actor).shot_target, Some(Target::Player));
-                return;
+                g.bot_mut(actor).wind -= 1. / 45.;
+                if g.bot(actor).wind <= 0. {
+                    g.fire_bot(actor);
+                    assert!(g.player.hp < hp);
+                    return;
+                }
             }
         }
         panic!("guard stopped before striking at {:?}", g.bot(actor).pos);
@@ -5507,6 +5660,48 @@ mod tests {
         g.enemies[0].awareness.has_visual = true;
         g.mission.zones[0].pos += Vec3::X * 4.;
         assert_eq!(reach(&g), g.enemies[0].d.range);
+    }
+
+    #[test]
+    fn escort_barrel_lands_ahead_of_a_crossing_but_does_not_track_a_dodge() {
+        for dodge in [false, true] {
+            let mut g = pressure_bot("bomba", 10.);
+            g.mode = "escolta".into();
+            g.world.bases = None;
+            g.world.walkable.clear();
+            g.solo_team_level = None;
+            let actor = Target::Enemy(0);
+            let foe = Target::Player;
+            let z = g.bot_mut(actor);
+            z.hero = data().fighters.iter().find(|h| h.id == "bomba");
+            z.set_equipment(false);
+            z.shot_target = Some(foe);
+            assert_eq!(
+                g.team_aim(g.bot(actor), Vec3::ZERO, foe),
+                g.target_body(foe)
+            );
+            g.player.velocity = Vec3::X * 6.;
+            let aim = g.team_firing_point(g.bot(actor), Vec3::ZERO, foe).unwrap();
+            assert!(aim.y < 0.3 && aim.x > 4.);
+            g.bot_mut(actor).last_aim = aim;
+            g.bot_mut(actor).angle = aim.x.atan2(aim.z);
+            g.player.pos += g.player.velocity * Game::ranged_windup(g.bot(actor));
+            let hp = g.player.hp;
+            g.fire_bot(actor);
+            assert_eq!(g.bullets.len(), 1);
+            if dodge {
+                g.player.velocity = -g.player.velocity;
+            }
+            let mut landed = false;
+            for _ in 0..65 {
+                g.player.pos += g.player.velocity / 45.;
+                g.update_shots(1. / 45.);
+                landed |= g.fields.iter().any(|f| f.primary_barrel());
+                g.update_bot_fields(1. / 45.);
+            }
+            assert!(landed && g.fields.is_empty());
+            assert_eq!(g.player.hp < hp, !dodge);
+        }
     }
 
     #[test]

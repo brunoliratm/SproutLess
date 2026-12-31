@@ -1,4 +1,5 @@
 use super::*;
+use crate::controls::Ability;
 
 impl Menu {
     fn panel(&mut self, p: &mut Paint, title: &str) {
@@ -66,18 +67,17 @@ impl Menu {
         self.panel(p, "Como jogar");
         let k = &profile.settings;
         let movement = (0..4).map(|i| k.key(i)).collect::<Vec<_>>().join("  ");
-        let targets = format!("{}  /  {}", k.key(9), k.key(10));
+        let targets = format!("{}  /  {}", k.key(8), k.key(9));
         let keys = [
             ("Movimento", movement.as_str()),
             ("Olhar ao redor", "Mouse"),
             ("Atirar", "Botão esquerdo"),
             ("Mirar ou se defender", "Botão direito"),
-            ("Correr", k.key(5)),
             ("Pular", k.key(4)),
-            ("Recarregar", k.key(6)),
-            ("Poder do personagem", k.key(7)),
-            ("Impulso", k.key(8)),
-            ("Surto", k.key(crate::controls::Ability::Surge.key())),
+            ("Recarregar", k.key(5)),
+            ("Poder do personagem", k.key(Ability::Power.key())),
+            ("Impulso", k.key(Ability::Dash.key())),
+            ("Surto", k.key(Ability::Surge.key())),
             #[cfg(not(target_arch = "wasm32"))]
             ("Alvo e movimento no treino", &targets),
             ("Trocar semente, plantar ou reparar", &targets),
@@ -91,7 +91,7 @@ impl Menu {
         }
         for (i, (symbol, head, caption, accent)) in [
             ("target", "Na mira", "Segure o botão direito para mirar. Menta cura, Dina se recolhe e Iara e Bóris erguem escudos.", LIME),
-            ("sprout", "Use a cobertura", "Entre nas construções para escapar do fogo cruzado. Correr e atirar fazem barulho e podem atrair a horda.", LIME),
+            ("sprout", "Use a cobertura", "Entre nas construções para escapar do fogo cruzado. O barulho dos passos e dos tiros pode atrair a horda.", LIME),
             ("bolt", "Antecipe a habilidade", "Toque para usar ou segure a tecla para ver o efeito. Solte para confirmar. O botão direito cancela sem gastar.", LIME),
             ("bolt", "Surto", if cfg!(target_arch = "wasm32") { "Carregue com dano, apoio e objetivos. Ative aos 100%." } else { "Carregue com dano, apoio e objetivos. Ative aos 100%. No treino, a carga retorna ao fim do efeito." }, rgb(0xd9abff)),
             ("flag", "Escolha seu lado", if cfg!(target_arch = "wasm32") { "Escolha plantas ou zumbis em Batalha e Escolta. Aliados são azuis e rivais são vermelhos no radar." } else { "Escolha plantas ou zumbis em Treino, Batalha, Escolta e Domínio. Aliados são azuis e rivais são vermelhos no radar." }, LIME),

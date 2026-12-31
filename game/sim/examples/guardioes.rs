@@ -241,7 +241,6 @@ fn plan_plant(
             continue;
         };
         // Ignore a bed if a round trip would take most of the countdown.
-        // Use walk speed even for the tactical profile, which may sprint.
         let lower_bound = (dist(g.player.pos, pot.pos) + dist(pot.pos, home) - 6.).max(0.);
         if lower_bound / speed + 2. > g.mission.prep {
             continue;
@@ -342,12 +341,10 @@ fn prepare(
                 .is_some_and(|p| p.id == pot.id && dist(g.player.pos, p.pos) >= 1.35)
             {
                 walk_tactical(g, &mut i, waypoint_at - g.player.pos, 1.);
-                i.sprint = tactical && dist(g.player.pos, waypoint_at) > 2.;
             }
         } else {
             look(g, &mut i, yaw(g.core.pos - g.player.pos), -0.165);
             walk_tactical(g, &mut i, waypoint_at - g.player.pos, 1.);
-            i.sprint = tactical && dist(g.player.pos, waypoint_at) > 2.;
         }
         i.reload = tactical && g.player.ammo < g.player.clip;
         let before = planted(g);
@@ -648,7 +645,6 @@ impl Tactical {
         }
         i.reload = close.is_none() && self.contact.is_none() && g.player.ammo < g.player.clip / 2;
         let movement = self.goal - g.player.pos;
-        i.sprint = !i.fire && !i.aim && dist(g.player.pos, self.goal) > 2.;
         // Don't sacrifice accuracy to full-speed strafing during aimed fire.
         let speed = if i.fire && close.is_none() { 0.5 } else { 1. };
         walk_tactical(g, &mut i, movement, speed);

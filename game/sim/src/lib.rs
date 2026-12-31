@@ -130,6 +130,7 @@ pub struct Input {
     #[serde(default)]
     pub cancel_fire: bool,
     pub aim: bool,
+    /// Retained on the party-5 wire. Old clients cannot request extra speed.
     pub sprint: bool,
     pub jump: bool,
     /// Held independently of the initial jump press.
@@ -1394,15 +1395,7 @@ impl Game {
         } else {
             movement
         };
-        let run = !buried
-            && !rooted
-            && !towing
-            && i.sprint
-            && mag > 0.1
-            && !i.fire
-            && !aiming
-            && !p.swing.active();
-        p.sprint += (if run { 1. } else { 0. } - p.sprint) * (dt * 11.).min(1.);
+        p.sprint = 0.;
         p.move_amount += (mag.min(1.) - p.move_amount) * (dt * 15.).min(1.);
         let previous_aim = p.aim;
         p.aim += (if !buried && aiming && p.reload <= 0. {
@@ -1419,7 +1412,6 @@ impl Game {
                 * movement::WALK_PACE
                 * (if armored { forms::SHELL_SPEED } else { 1. })
                 * p.surge.speed(&self.hero.id, armored)
-                * (1. + 0.25 * p.sprint)
                 * (1. - 0.29 * p.aim)
                 * (if p.slow > 0. { 0.58 } else { 1. })
                 * (if boost || p.team_boost > 0. { 1.4 } else { 1. })
@@ -1568,13 +1560,7 @@ impl Game {
             self.sound("land", (landing_speed * 0.067).min(0.85));
         }
         if step {
-            self.player_noise(if run {
-                13.
-            } else if aiming {
-                5.5
-            } else {
-                8.
-            });
+            self.player_noise(if aiming { 5.5 } else { 8. });
             self.sound("step", 0.24)
         }
     }

@@ -140,7 +140,6 @@ impl Defender {
         // Player movement is relative to the heading *after* this tick's turn.
         let heading = p.yaw + i.turn * dt * 2.65 * sensitivity;
         let toward = flat(self.goal - p.pos);
-        i.sprint = !i.fire && !i.aim && toward.length() > 2.;
         let movement = toward.clamp_length_max(if i.aim { 0.5 } else { 1. });
         i.forward = movement.dot(direction(heading, 0.));
         i.side = movement.dot(Vec3::new(heading.cos(), 0., heading.sin()));

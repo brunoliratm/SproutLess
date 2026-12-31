@@ -22,7 +22,7 @@ The default controls are **Q** for your character’s ability, **E** to dash, an
 
 Open **Play → Character → Skins** to try a new look. Dress Pipô as a sheriff or give Doca a Viking helmet. Each of the 30 heroes has an original look, a second color scheme and a costume. Click a skin to wear it. The game remembers your choice for each hero.
 
-You can play the same hero as a friend and wear different outfits. Skins have no effect on damage, reach, movement speed or hitboxes. Everyone in a LAN match needs the same game version.
+You can play the same hero as a friend and wear different outfits. Skins have no effect on damage, reach, movement speed or hitboxes. For LAN, install the latest 1.7.0 build on every PC, even if the menu already shows 1.7.0.
 
 ## Sound
 

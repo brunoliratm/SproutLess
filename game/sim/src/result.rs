@@ -39,7 +39,6 @@ impl Game {
             look: i.look,
             jump: i.jump,
             jump_held: i.jump_held,
-            sprint: i.sprint,
             fire: i.fire,
             cancel_fire: i.cancel_fire,
             aim: i.aim,

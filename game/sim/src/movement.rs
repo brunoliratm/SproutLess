@@ -1389,7 +1389,7 @@ mod tests {
     }
 
     #[test]
-    fn walk_uses_roster_speeds_in_all_directions_and_only_sprint_gets_the_bonus() {
+    fn walk_uses_roster_speeds_in_all_directions_even_with_legacy_sprint_input() {
         let mut game = Game::new(Config::default(), 11);
         game.world.obstacles.clear();
         let dt = 1. / 60.;
@@ -1413,7 +1413,8 @@ mod tests {
                         for _ in 0..30 {
                             game.move_player(dt, &input);
                         }
-                        let expected = hero.speed * 0.5 * if sprint { 1.25 } else { 1. };
+                        assert_eq!(game.player.sprint, 0.);
+                        let expected = hero.speed * 0.5;
                         let walked = flat(game.player.pos).length();
                         assert!(
                             (walked - expected).abs() < 0.001,

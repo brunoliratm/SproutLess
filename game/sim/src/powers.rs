@@ -234,6 +234,7 @@ impl Game {
             || z.pop_prepare > 0.
             || z.tow_target.is_some()
             || z.kind == "bomba" && (z.wind > 0. || z.attack > 0.)
+            || self.mode == "escolta" && z.kind == "maquinista" && z.wind > 0.
             || matches!(z.kind.as_str(), "pitaya" | "dioneia") && self.last_on_objective(&z)
         {
             return;
@@ -379,6 +380,7 @@ impl Game {
         } else {
             None
         };
+        let pull = gap.min(7.) * 0.5;
         let ready = match id {
             "coco" => {
                 gap < 15.
@@ -416,7 +418,17 @@ impl Game {
             "melancia" => gap < 23. && (clustered || objective || (5. ..16.).contains(&gap)),
             "maracuja" | "geada" => gap < 10. && (clustered || danger),
             "orquidea" => glide.is_some(),
-            "mergulhador" => cable.is_some() || gap > 3. && gap < 16.,
+            "mergulhador" => {
+                // Don't give a brawler a free approach. Even a wounded
+                // target may have enough protection to survive the cable.
+                cable.is_some()
+                    || gap > 3.
+                        && gap < 16.
+                        && (self.mode != "escolta"
+                            || nearest
+                                .and_then(|t| self.target_melee(t))
+                                .is_none_or(|m| gap <= m.reach || gap - pull > m.reach))
+            }
             _ => false,
         };
         let needs_aim = matches!(
@@ -525,8 +537,7 @@ impl Game {
                     self.bot_power_damage(z.id, z.ally, t, 31., pos);
                     self.status_target(t, 1.15, 0.48);
                     if self.target_alive(t) {
-                        let p = self.target_pos(t);
-                        self.push_target(t, pos, -dist(pos, p).min(7.) * 0.5);
+                        self.push_target(t, pos, -pull);
                     }
                 }
             }
@@ -930,6 +941,87 @@ mod tests {
         }
         assert_eq!(g.bot(actor).pos.y, 2.3);
         assert!(g.bot(actor).grounded());
+    }
+
+    #[test]
+    fn sole_spitter_keeps_the_cart_until_another_escort_arrives() {
+        let (mut g, actor) = arena("cuspidor", false, 4.5);
+        g.mode = "escolta".into();
+        g.mission.cart.pos = Vec3::ZERO;
+        g.mission.cart.attacking = false;
+        assert!(g.last_escort(g.bot(actor)));
+        assert!(!g.vanguard_bot(actor));
+        let mut mate = fighter("geada", false, Vec3::X);
+        mate.id = 55;
+        g.enemies.push(mate);
+        assert!(g.vanguard_bot(actor));
+    }
+
+    #[test]
+    fn sole_spitter_can_leave_an_uncontested_defense() {
+        let (mut g, actor) = arena("cuspidor", false, 4.5);
+        g.mode = "escolta".into();
+        g.mission.cart.pos = Vec3::ZERO;
+        g.mission.cart.attacking = true;
+        assert!(g.last_escort(g.bot(actor)));
+        assert!(g.vanguard_bot(actor));
+    }
+
+    #[test]
+    fn sole_spitter_can_slide_back_across_the_cart() {
+        let (mut g, actor) = arena("cuspidor", false, 4.5);
+        g.mode = "escolta".into();
+        g.mission.cart.pos = Vec3::NEG_Z * 2.;
+        g.mission.cart.attacking = false;
+        assert!(g.last_escort(g.bot(actor)));
+        assert!(g.vanguard_bot(actor));
+        for _ in 0..25 {
+            g.tick_vanguard(1. / 45.);
+        }
+        assert!(g.bot(actor).pos.z < -4.);
+        assert!(g.last_escort(g.bot(actor)));
+    }
+
+    #[test]
+    fn escort_diver_checks_melee_reach_after_the_pull() {
+        for (id, gap, hp, cast) in [
+            ("vitoria", 6., 200., false),
+            ("dioneia", 6., 200., true),
+            ("vitoria", 8., 200., true),
+            ("vitoria", 6., 20., false),
+            ("bambu", 6., 200., true),
+        ] {
+            let (mut g, actor) = arena("mergulhador", false, gap);
+            g.mode = "escolta".into();
+            g.mission.cart.pos = Vec3::ZERO;
+            g.allies[0] = fighter(id, true, Vec3::Z * gap);
+            g.allies[0].hp = hp;
+            g.maybe_bot_power(actor);
+            assert_eq!(g.allies[0].hp < hp, cast, "{id} at {gap}");
+        }
+    }
+
+    #[test]
+    fn escort_diver_waits_for_relief_before_towing_away() {
+        let (mut g, actor) = arena("mergulhador", false, 5.);
+        g.mode = "escolta".into();
+        g.mission.cart.pos = Vec3::ZERO;
+        g.mission.cart.attacking = false;
+        g.world.obstacles.push(Obstacle {
+            x: 0.,
+            z: -8.,
+            w: 8.,
+            d: 0.5,
+            h: 3.,
+            base: 0.,
+            shape: 0,
+        });
+        let threat = g.allies[0].pos;
+        assert!(g.bot_cable(actor, threat).is_none());
+        let mut relief = fighter("geada", false, Vec3::X * 2.);
+        relief.id = 55;
+        g.enemies.push(relief);
+        assert!(g.bot_cable(actor, threat).is_some());
     }
 
     #[test]
@@ -1442,6 +1534,42 @@ mod tests {
         assert!(g.allies[0].hp < 200.);
         assert_eq!(g.allies[1].hp, 200.);
         assert_eq!(g.allies[2].hp, 200.);
+    }
+
+    #[test]
+    fn escort_engineer_finishes_the_committed_shot_before_switching() {
+        for (rifle, gap, style) in [(false, 8.5, "scatter"), (true, 5., "sniper")] {
+            let (mut g, actor) = arena("maquinista", false, gap);
+            g.mode = "escolta".into();
+            g.mission.cart.countdown = 2.;
+            let foe = Target::Ally(0);
+            g.bot_mut(foe).frozen = 1.;
+            let aim = g.target_body(foe);
+            let bot = g.bot_mut(actor);
+            bot.set_equipment(rifle);
+            bot.wind = 0.03;
+            bot.cd = 0.;
+            bot.shot_target = Some(foe);
+            bot.last_aim = aim;
+            bot.repath = 1.;
+            bot.plan = Some(Vec3::ZERO);
+            g.maybe_bot_power(actor);
+            assert_eq!(g.bot(actor).shot_target, Some(foe));
+            assert_eq!(g.bot(actor).wind, 0.03);
+            assert_eq!(g.bot(actor).ability, 0.);
+            g.update_teams(0.04);
+            assert!(g
+                .events
+                .iter()
+                .any(|e| e.kind == "beam" && e.style == style));
+            assert_eq!(g.bot(actor).form, u8::from(!rifle));
+            assert!(g.bot(actor).ability > 0.);
+        }
+
+        let (mut g, actor) = arena("maquinista", false, 8.5);
+        g.bot_mut(actor).wind = 0.03;
+        g.maybe_bot_power(actor);
+        assert_eq!(g.bot(actor).form, 1, "equipes");
     }
 
     #[test]

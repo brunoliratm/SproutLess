@@ -271,7 +271,6 @@ fn movement(a: &mut App, gl: &Device, out: &Path, take: &str) -> io::Result<()> 
             dt,
             &Input {
                 forward: if run { 1. } else { 0. },
-                sprint: run,
                 side,
                 jump: !lateral && n == 176,
                 surge: !lateral && n == 310,

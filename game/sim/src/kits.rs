@@ -257,6 +257,7 @@ impl Game {
             };
             let end = plan.end();
             if dist(end, threat) > dist(z.pos, threat) + 1.
+                && !(self.mode == "escolta" && self.abandons_objective(z, Some(end)))
                 && !self.hazard_at(end, z.d.radius, z.ally) {
                 return Some(plan);
             }

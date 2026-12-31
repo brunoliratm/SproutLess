@@ -448,6 +448,16 @@ impl Game {
         if self.protected(foe) || !self.open_shot(z, foe) {
             return 0.;
         }
+        // Around the payload a broad swing can hit the entire escort.
+        // Use the attacker's actual reach and cover, not proximity alone.
+        if self.mode == "escolta"
+            && self.target_melee(foe).is_some_and(|m| gap <= m.reach)
+            && self.source_actor(z.id, z.ally).is_some_and(|actor| {
+                self.melee_path_clear(self.target_body(foe), actor, z.center())
+            })
+        {
+            return 12.;
+        }
         // A clear shot beats an equally useful target behind a teammate.
         // Preserve the higher priority of a visible threat to an ally.
         let cooperative_assist = self.partner_id.is_some()

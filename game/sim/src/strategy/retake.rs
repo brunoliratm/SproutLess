@@ -420,7 +420,10 @@ impl Game {
         }
         let at = self.rally_point(p.goal);
         let gap = dist(z.pos, at);
+        // Once a runner reaches the empty ring's approach, keep the
+        // escort assignment instead of recalling it to a firing angle.
         if gap < 4.
+            || p.goal == Goal::Cart && gap < 7. && !self.cart_occupied(z.ally, None)
             || seen.is_some_and(|s| {
                 dist(z.pos, s) <= z.d.range
                     && (gap < 6.
@@ -891,6 +894,64 @@ mod tests {
         runner.tactic = g.enemies[1].tactic;
         runner.hp = runner.hp_max * 0.25;
         assert!(!g.crossing_run(&runner, -Vec3::Z));
+    }
+
+    #[test]
+    fn escort_fighter_strikes_within_reach_before_following_a_distant_call() {
+        let mut g = game("escolta");
+        g.mission.cart.attacking = false;
+        g.mission.cart.pos = Vec3::ZERO;
+        g.enemies.truncate(2);
+        let hammer = data().fighters.iter().find(|h| h.id == "ferreiro").unwrap();
+        g.enemies[0] = g.squad_member(hammer, false, 0);
+        for (i, z) in g.enemies.iter_mut().enumerate() {
+            z.pos = Vec3::Z * (12. + i as f32 * 4.);
+            z.angle = std::f32::consts::PI;
+            z.hp = z.hp_max;
+            z.spawn_protection = 0.;
+        }
+        let mut foe = g.squad_member(g.hero, true, 0);
+        foe.hp = foe.hp_max;
+        foe.pos = Vec3::Z * 9.2;
+        foe.spawn_protection = 0.;
+        g.allies.push(foe);
+        g.player.pos = Vec3::Z * 4.;
+        g.strategy.retakes[0].push = Some(g.new_push(false, Goal::Cart).unwrap());
+        g.enemies[1].target = Some(Target::Player);
+        g.enemies[1].awareness.has_visual = true;
+        g.enemies[1].awareness.last_seen = Some(g.player.pos);
+        assert!(g.partner_focus(&g.enemies[0], Target::Player));
+        let pick = |g: &Game| {
+            g.perceive(&g.enemies[0], &[Target::Player, Target::Ally(0)], 20.)
+                .contact
+        };
+        assert_eq!(pick(&g), Some(Target::Ally(0)));
+        g.allies[0].pos.z = 8.;
+        assert_eq!(pick(&g), Some(Target::Player));
+    }
+
+    #[test]
+    fn wing_releases_the_firing_post_on_arrival_at_an_empty_cart() {
+        let mut g = game("escolta");
+        g.mission.cart.attacking = false;
+        g.mission.cart.pos = Vec3::ZERO;
+        g.enemies.truncate(2);
+        for (i, z) in g.enemies.iter_mut().enumerate() {
+            z.pos = Vec3::Z * (12. + i as f32 * 4.);
+            z.spawn_protection = 0.;
+        }
+        let mut pair = g.new_push(false, Goal::Cart).unwrap();
+        pair.angle = Some(Vec3::X * 8.);
+        g.strategy.retakes[0].push = Some(pair);
+        let wing = g.enemies.iter().find(|a| a.id == pair.wing).unwrap();
+        let mut runner = wing.clone();
+        runner.pos = Vec3::Z * 6.;
+        assert!(g.retake_order(&runner, Tactic::Capture, None).is_none());
+        runner.pos = Vec3::Z * 9.;
+        assert_eq!(
+            g.retake_order(&runner, Tactic::Capture, None),
+            Some((Tactic::Defend, Vec3::X * 8.))
+        );
     }
 
     #[test]

@@ -301,6 +301,13 @@ impl Game {
             Target::Enemy(i) => self.enemies[i].center(),
         }
     }
+    pub(crate) fn target_melee(&self, target: Target) -> Option<Melee> {
+        match target {
+            Target::Player => melee(&self.hero.id),
+            Target::Ally(_) | Target::Enemy(_) => melee(&self.bot(target).kind),
+            Target::Core | Target::Defense(_) => None,
+        }
+    }
     pub(crate) fn target_velocity(&self, target: Target) -> Vec3 {
         match target {
             Target::Player => self.player.velocity,
@@ -421,7 +428,19 @@ impl Game {
                                     - if d.hp < d.max_hp * 0.25 { 2. } else { 0. }
                             }
                         },
-                        _ if gap < 1.95 => -18.,
+                        // A partner's call should not make a fighter pass
+                        // up a clear swing to chase somebody out of reach.
+                        _ if gap < 1.95
+                            || self.mode == "escolta"
+                                && melee(&observer.kind).is_some_and(|m| gap <= m.reach)
+                                && self.melee_path_clear(
+                                    observer.center(),
+                                    f,
+                                    self.target_body(f),
+                                ) =>
+                        {
+                            -18.
+                        }
                         _ => {
                             -self
                                 .covering_fire(observer, f, gap)

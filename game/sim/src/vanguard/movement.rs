@@ -488,6 +488,7 @@ impl Game {
         }
         let away = flat(z.pos - self.target_pos(foe)).normalize_or(facing(self, a));
         let side = Vec3::new(away.z, 0., -away.x);
+        let stay = self.mode == "escolta" && self.last_on_objective(&z);
         let direction = [
             away,
             (away + side).normalize_or_zero(),
@@ -499,6 +500,9 @@ impl Game {
         .filter_map(|dir| {
             let path = self.drive_forecast(a, dir, SLIDE_REACH);
             let end = *path.last().unwrap();
+            if stay && !self.at_cart(end, z.d.height) {
+                return None;
+            }
             let length = end.distance(z.pos);
             (length > 2.2).then_some((dir, end.distance(self.target_pos(foe)) + 0.4 * length))
         })

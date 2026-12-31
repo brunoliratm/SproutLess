@@ -387,6 +387,15 @@ fn caption(p: &mut Paint, text: &str, x: f32, y: f32, size: f32, c: Color) {
     p.center(text, x + 1., y + 2., size, DEEP.a(0.92 * c.0[3]));
     p.center(text, x, y, size, c);
 }
+
+// Keep labels readable on both sky and shadow without obscuring the scene.
+fn outlined(color: Color, mut draw: impl FnMut(f32, f32, Color)) {
+    for (x, y) in [(-1.2, 0.), (1.2, 0.), (0., -1.), (0., 1.6)] {
+        draw(x, y, DEEP.a(0.92));
+    }
+    draw(0., 0., color);
+}
+
 fn scaled(x: f32) -> String {
     if x > 1. {
         format!("{}", x.ceil() as i32)
@@ -727,7 +736,7 @@ impl Hud {
         if !scope {
             let y = top + if s.radar { 169. } else { 15. };
             let text = if g.mode == "treino" {
-                format!("{}  alvo   ·   {}  movimento", s.key(9), s.key(10))
+                format!("{}  alvo   ·   {}  movimento", s.key(8), s.key(9))
             } else {
                 format!("{} pts", g.score)
             };
@@ -791,19 +800,15 @@ impl Hud {
                     } else if price > m.funds {
                         format!("Faltam {} pts para reparar", price - m.funds)
                     } else {
-                        format!("{}   Recuperar toda a vida", s.key(10))
+                        format!("{}   Recuperar toda a vida", s.key(9))
                     }
                 } else if blocked_pot.is_none()
                     && pot.is_some_and(|d| d.time <= 0.)
                     && m.funds >= seed.cost()
                 {
-                    format!(
-                        "{}   Trocar semente       {}   Plantar",
-                        s.key(9),
-                        s.key(10)
-                    )
+                    format!("{}   Trocar semente       {}   Plantar", s.key(8), s.key(9))
                 } else {
-                    format!("{}   Trocar semente", s.key(9))
+                    format!("{}   Trocar semente", s.key(8))
                 };
                 p.block(r(left + 14., y + 80., width - 28., 1.), PALE.a(0.23));
                 p.fit_title(&txt, left + 16., y + 96., 17., width - 32., GOLD);
@@ -812,10 +817,12 @@ impl Hud {
                     && (pl.pos.z - room.z).abs() <= room.d * 0.5
             }) {
                 let y = y + 15.;
-                let w = p.width(&room.name, 17., true) + 46.;
-                p.slant(r(left, y - 15., w, 30.), 2., DEEP.a(0.77));
-                p.icon("map", left + 17., y, 18., GOLD);
-                p.title(&room.name, left + 32., y, 17., WHITE);
+                outlined(GOLD, |dx, dy, ink| {
+                    p.icon("map", left + 17. + dx, y + dy, 18., ink)
+                });
+                outlined(WHITE, |dx, dy, ink| {
+                    p.title(&room.name, left + 32. + dx, y + dy, 17., ink)
+                });
                 allies_top += 37.;
             }
         }
@@ -1018,7 +1025,7 @@ impl Hud {
                     } else if let Some(reason) = blocked_pot {
                         reason.into()
                     } else {
-                        format!("{}  Plantar", s.key(10))
+                        format!("{}  Plantar", s.key(9))
                     };
                     caption(
                         p,
@@ -1274,43 +1281,46 @@ impl Hud {
         let side = if c.attacking { "Ataque" } else { "Defesa" };
         let lap = if c.first.is_some() { 2 } else { 1 };
         let y = top + 19.;
-        p.slant(around(640., top + 29., 386., 58.), 4., DEEP.a(0.91));
-        p.icon("cart", 475., y, 21., color);
-        p.title(&format!("{lap}/2  {side}"), 493., y, 18., CREAM);
+        let label = format!("{lap}/2  {side}");
+        outlined(color, |dx, dy, ink| {
+            p.icon("cart", 475. + dx, y + dy, 21., ink)
+        });
+        outlined(CREAM, |dx, dy, ink| {
+            p.title(&label, 493. + dx, y + dy, 18., ink)
+        });
         let time = if m.overtime {
             "Tempo extra".to_owned()
         } else {
             clock(m.remaining)
         };
-        p.center(
-            &time,
-            640.,
-            y,
-            if m.overtime { 16. } else { 23. },
-            if m.overtime || m.remaining <= 15. {
-                GOLD
-            } else {
-                WHITE
-            },
-        );
+        let size = if m.overtime { 16. } else { 23. };
+        let tint = if m.overtime || m.remaining <= 15. {
+            GOLD
+        } else {
+            WHITE
+        };
+        outlined(tint, |dx, dy, ink| {
+            p.center(&time, 640. + dx, y + dy, size, ink)
+        });
         let status = if c.contested() {
             "Em disputa".into()
         } else if c.moving() {
-            p.right(&format!("{}%", (100. * c.progress) as u32), 743., y, 18., color);
-            p.icon("person", 762., y, 17., color);
+            let percent = format!("{}%", (100. * c.progress) as u32);
+            outlined(color, |dx, dy, ink| {
+                p.right(&percent, 743. + dx, y + dy, 18., ink)
+            });
+            outlined(color, |dx, dy, ink| {
+                p.icon("person", 762. + dx, y + dy, 17., ink)
+            });
             format!("{}/{}", c.pushers(), broto_sim::Cart::PUSH_LIMIT)
         } else if c.defenders > 0 {
             "Bloqueado".into()
         } else {
             format!("{}%", (100. * c.progress) as u32)
         };
-        p.right(
-            &status,
-            810.,
-            y,
-            18.,
-            if c.contested() { GOLD } else { color },
-        );
+        outlined(if c.contested() { GOLD } else { color }, |dx, dy, ink| {
+            p.right(&status, 810. + dx, y + dy, 18., ink)
+        });
         let (x, y, w) = (468., top + 42., 342.);
         bar(p, r(x, y - 3., w, 6.), c.progress, color);
         for z in &m.zones {
@@ -1360,7 +1370,6 @@ impl Hud {
     fn vitals(&self, p: &mut Paint, g: &Game, s: &Settings, left: f32, right: f32, bottom: f32) {
         let a = &g.player;
         let c = hex(&g.hero.color);
-        p.slant(r(left, bottom - 76., 278., 76.), 6., DEEP.a(0.76));
         let (form, surge) = PortraitForm::current(g);
         let suffix = form.suffix(surge);
         let base = g.config.skin.portrait(&g.hero.id);
@@ -1373,21 +1382,17 @@ impl Hud {
             p.sprite(id, portrait, WHITE);
         }
         let life = if a.hp / a.hp_max < 0.3 { RED } else { LIME };
-        p.icon("heart", left + 107., bottom - 49., 23., life);
-        p.title(
-            &format!("{}", a.hp.ceil() as u32),
-            left + 127.,
-            bottom - 49.,
-            32.,
-            WHITE,
-        );
-        p.right(
-            &format!("/ {}", a.hp_max as u32),
-            left + 250.,
-            bottom - 47.,
-            20.,
-            PALE,
-        );
+        let hp = (a.hp.ceil() as u32).to_string();
+        let maximum = format!("/ {}", a.hp_max as u32);
+        outlined(life, |dx, dy, ink| {
+            p.icon("heart", left + 107. + dx, bottom - 49. + dy, 23., ink)
+        });
+        outlined(WHITE, |dx, dy, ink| {
+            p.title(&hp, left + 127. + dx, bottom - 49. + dy, 32., ink)
+        });
+        outlined(PALE, |dx, dy, ink| {
+            p.right(&maximum, left + 250. + dx, bottom - 47. + dy, 20., ink)
+        });
         bar(
             p,
             r(left + 99., bottom - 26., 153., 11.),

@@ -31,13 +31,12 @@ pub struct Settings {
     bindings_version: u8,
 }
 
-pub const KEYS: [(&str, &str); 14] = [
+pub const KEYS: [(&str, &str); 13] = [
     ("Avançar", "W"),
     ("Recuar", "S"),
     ("Esquerda", "A"),
     ("Direita", "D"),
     ("Pular", "Space"),
-    ("Correr", "Left Shift"),
     ("Recarregar", "R"),
     ("Poder", "Q"),
     ("Impulso", "E"),
@@ -67,7 +66,7 @@ impl Default for Settings {
             show_fps: false,
             reticle: 0,
             bindings: KEYS.iter().map(|p| p.1.into()).collect(),
-            bindings_version: 2,
+            bindings_version: 3,
         }
     }
 }
@@ -264,8 +263,14 @@ impl Profile {
         if s.bindings_version == 0 && s.bindings.len() == 15 {
             s.bindings.pop();
         }
-        if s.bindings_version < 2 && matches!(s.bindings.len(), 14 | 15) {
+        let had_assist = s.bindings_version < 2 && matches!(s.bindings.len(), 14 | 15);
+        if had_assist {
             s.bindings.remove(9);
+        }
+        // Sprint occupied slot 5 through version 2. Remove the action even
+        // when Shift has been swapped with another key.
+        if had_assist || (s.bindings_version == 2 && matches!(s.bindings.len(), 13 | 14)) {
+            s.bindings.remove(5);
         }
         if s.bindings.len() == KEYS.len() - 1 {
             let key = std::iter::once('C')
@@ -283,7 +288,7 @@ impl Profile {
         {
             s.bindings = Settings::default().bindings;
         }
-        s.bindings_version = 2;
+        s.bindings_version = 3;
     }
     pub fn level(&self) -> u64 {
         1 + self.xp / 1000
@@ -629,10 +634,29 @@ mod tests {
     }
 
     #[test]
+    fn removing_sprint_preserves_custom_bindings_and_round_trips() {
+        let mut kept = Settings::default().bindings;
+        kept[7] = "Left Shift".into();
+        kept[12] = "V".into();
+        let mut old = kept.clone();
+        old.insert(5, "E".into());
+        let mut p: Profile = serde_json::from_value(serde_json::json!({
+            "settings": { "bindings_version": 2, "bindings": old }
+        }))
+        .unwrap();
+        p.validate();
+        assert_eq!(p.settings.bindings, kept);
+        let mut q: Profile = serde_json::from_value(serde_json::to_value(&p).unwrap()).unwrap();
+        q.validate();
+        assert_eq!(q.settings, p.settings);
+    }
+
+    #[test]
     fn removing_assist_preserves_other_custom_bindings_and_round_trips() {
         let mut kept = Settings::default().bindings;
-        kept[9..].clone_from_slice(&["N".into(), "H".into(), "F".into(), "V".into(), "X".into()]);
+        kept[8..].clone_from_slice(&["N".into(), "H".into(), "F".into(), "V".into(), "X".into()]);
         let mut old = kept.clone();
+        old.insert(5, "Left Shift".into());
         old.insert(9, "B".into());
         let mut p: Profile = serde_json::from_value(serde_json::json!({
             "settings": { "bindings_version": 1, "bindings": old }
@@ -652,6 +676,7 @@ mod tests {
             original.pop();
             original[1] = "N".into();
             let mut old = original.clone();
+            old.insert(5, "Left Shift".into());
             old.insert(9, "F".into());
             if old_wave {
                 old.push("B".into());
@@ -661,13 +686,13 @@ mod tests {
             }))
             .unwrap();
             p.validate();
-            assert_eq!(&p.settings.bindings[..13], &original);
-            assert_eq!(p.settings.key(13), "C");
-            p.settings.assign(13, "V");
+            assert_eq!(&p.settings.bindings[..12], &original);
+            assert_eq!(p.settings.key(12), "C");
+            p.settings.assign(12, "V");
             let mut q: Profile = serde_json::from_value(serde_json::to_value(&p).unwrap()).unwrap();
             q.validate();
             assert_eq!(q.settings, p.settings);
-            assert_eq!(q.settings.key(13), "V");
+            assert_eq!(q.settings.key(12), "V");
         }
     }
     #[test]
@@ -676,15 +701,16 @@ mod tests {
         original.pop();
         original[1] = "C".into();
         let mut old = original.clone();
+        old.insert(5, "Left Shift".into());
         old.insert(9, "F".into());
         let mut p: Profile = serde_json::from_value(serde_json::json!({
             "settings": { "bindings": old }
         }))
         .unwrap();
         p.validate();
-        assert_eq!(&p.settings.bindings[..13], &original);
-        assert_ne!(p.settings.key(13), "C");
-        assert!(!original.contains(&p.settings.bindings[13]));
+        assert_eq!(&p.settings.bindings[..12], &original);
+        assert_ne!(p.settings.key(12), "C");
+        assert!(!original.contains(&p.settings.bindings[12]));
     }
     #[test]
     fn zombie_side_is_available_in_training_and_team_modes_only() {

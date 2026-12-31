@@ -263,6 +263,32 @@ impl Game {
     pub(crate) fn last_escort(&self, z: &Enemy) -> bool {
         self.contesting_cart(z) && !self.cart_occupied(z.ally, Some(z.id))
     }
+
+    pub(crate) fn escort_assignment(
+        &self,
+        z: &Enemy,
+        tactic: Tactic,
+        goal: Option<Vec3>,
+        observed: Option<Vec3>,
+        low: bool,
+    ) -> Option<(Tactic, Vec3)> {
+        if tactic.can_escort() {
+            return self.escort_order(z, observed);
+        }
+        // Ordinary cover can break an otherwise uncontested delivery. Keep
+        // the last guard inside while another fighter is still on the way.
+        if tactic != Tactic::Cover
+            || low
+            || z.evading(self.time)
+            || self.hazard_at(z.pos, z.d.radius, z.ally)
+            || !self.abandons_objective(z, goal)
+        {
+            return None;
+        }
+        self.escort_order(z, observed)
+            .filter(|&(_, p)| self.at_cart(p, z.d.height))
+    }
+
     /// A downed escort or an injured frontliner leaves the next healthy
     /// character in charge. Others screen the advance or hold a firing lane.
     pub(crate) fn escort_order(&self, z: &Enemy, observed: Option<Vec3>) -> Option<(Tactic, Vec3)> {
@@ -325,17 +351,34 @@ impl Game {
             && !attack
             && c.attackers > 0
             && (c.attackers > 1 || leading.hp < leading.hp_max * 0.72);
-        // If the designated escort is still off the cart, let a closer
-        // teammate step in instead of waiting for the tank to get back.
-        let uncovered = attack
-            && c.attackers == 0
-            && !self.contesting_cart(leading)
-            && (leading.pos.y >= 2.4 || dist(leading.pos, c.pos) > dist(z.pos, c.pos) + 2.);
-        let need_help = uncovered
-            || leading.hp < leading.hp_max * 0.46
+        // A runner already on the approach can beat both designated
+        // guards to an empty ring. Give just one teammate the second slot.
+        let vacant = (attack || c.attackers > 0 || urgent) && !self.cart_occupied(z.ally, None);
+        let closer = if vacant && rank > 0 {
+            mates
+                .iter()
+                .filter(eligible)
+                .filter(|a| a.pos.y < 2.4 && !a.evading(self.time))
+                .filter(|a| {
+                    leading.pos.y >= 2.4 || dist(leading.pos, c.pos) > dist(a.pos, c.pos) + 2.
+                })
+                .min_by_key(|a| ((dist(a.pos, c.pos) * 10.).round() as i32, a.squad))
+        } else {
+            None
+        };
+        // Bring a second zombie into the ring before a lone pusher falls
+        // or gets tied up in a duel. Leave the other firing lanes staffed.
+        let relief = attack
+            && !z.bot_plant
+            && c.attackers == 1
+            && (c.defenders > 0 || leading.hp < leading.hp_max * 0.72);
+        let need_help = leading.hp < leading.hp_max * 0.46
             || (attack && c.defenders > 1)
-            || backup;
-        let reserve = rank == 1 && !player_present && (need_help || urgent);
+            || backup
+            || relief;
+        let reserve = closer.map_or(rank == 1 && !player_present && (need_help || urgent), |a| {
+            a.id == z.id
+        });
         // A replacement can win the next assignment before arriving.
         // Keep the last occupant on the cart until the handoff is real.
         let escort = rank == 0 && (!player_present || attack || urgent)
@@ -365,6 +408,10 @@ impl Game {
                         && gap <= 6.8
                         && dist(foe, c.pos) < 6.3
                         && z.hp > z.hp_max * 0.42)
+                && !(escort
+                    && vacant
+                    && (urgent || dist(z.pos, c.pos) < 7.)
+                    && !self.at_cart(foe, z.d.height))
                 && !self.abandons_objective(z, Some(foe))
                 || !escort
                     && !contact
@@ -525,8 +572,13 @@ impl Game {
             let gap = dist(z.pos, foe);
             let reach = z.d.range;
             if gap <= reach + 2. * ESCORT_RADIUS {
-                let step = (gap - reach + 0.25).max(0.);
-                let p = flat(z.pos) + flat(foe - z.pos).normalize_or_zero() * step;
+                let toward = flat(foe - z.pos).normalize_or_zero();
+                let mut p = flat(z.pos) + toward * (gap - reach + 0.25).max(0.);
+                // The preferred follow-through can cross the boundary even
+                // when a short step is enough to land the swing from inside.
+                if dist(p, c.pos) > ESCORT_RADIUS {
+                    p = flat(z.pos) + toward * (gap - reach + 0.05).max(0.);
+                }
                 if self.at_cart(p, z.d.height)
                     && open(p)
                     && self.world.walk_segment(z.pos, p, z.d.radius, z.d.height)
@@ -667,6 +719,104 @@ mod tests {
             g.allies.push(z);
         }
         g
+    }
+
+    #[test]
+    fn last_gunner_uses_cart_cover_until_relieved_but_can_still_escape() {
+        let mut g = farol_terrace();
+        g.mission.cart.countdown = 0.;
+        let cart = g.mission.cart.pos;
+        let guard = &mut g.allies[1];
+        guard.pos = cart + Vec3::Z * 2.5;
+        guard.spawn_protection = 0.;
+        guard.hp = guard.hp_max * 0.65;
+        let outside = cart + Vec3::Z * 7.;
+        let assign = |g: &Game, tactic, goal, low| {
+            g.escort_assignment(&g.allies[1], tactic, Some(goal), Some(outside), low)
+        };
+        g.allies[0].spawn_protection = 0.;
+        assert!(assign(&g, Tactic::Cover, outside, false).is_none());
+        g.allies[0].hp = 0.;
+        let (order, post) = assign(&g, Tactic::Cover, outside, false).unwrap();
+        assert_eq!(order, Tactic::Capture);
+        assert!(g.at_cart(post, g.allies[1].d.height));
+        assert!(assign(&g, Tactic::Cover, post, false).is_none());
+        assert!(assign(&g, Tactic::Cover, outside, true).is_none());
+        assert!(assign(&g, Tactic::Retreat, outside, false).is_none());
+        assert!(assign(&g, Tactic::Support, outside, false).is_none());
+        g.field("danger", g.allies[1].pos, 1., 2., "#abc", 5., 0);
+        assert!(assign(&g, Tactic::Cover, outside, false).is_none());
+    }
+
+    #[test]
+    fn lone_zombie_gets_relief_when_contested_or_wounded() {
+        let mut g = farol_terrace();
+        let cart = g.mission.cart.pos;
+        g.mission.cart.attacking = false;
+        g.mission.cart.countdown = 0.;
+        g.mission.cart.attackers = 1;
+        g.enemies.clear();
+        for (i, id) in ["marujo", "arqueiro"].into_iter().enumerate() {
+            let hero = data().fighters.iter().find(|h| h.id == id).unwrap();
+            let mut z = g.squad_member(hero, false, i);
+            z.pos = cart + Vec3::Z * (2. + 6. * i as f32);
+            z.hp = z.hp_max;
+            z.spawn_protection = 0.;
+            z.tactic = Tactic::Capture;
+            g.enemies.push(z);
+        }
+        let assists = |g: &Game| {
+            let runner = &g.enemies[1];
+            let (_, post) = g.escort_order(runner, None).unwrap();
+            g.at_cart(post, runner.d.height)
+        };
+        assert!(!assists(&g));
+        g.mission.cart.defenders = 1;
+        assert!(assists(&g));
+        g.mission.cart.defenders = 0;
+        g.enemies[0].hp *= 0.6;
+        assert!(assists(&g));
+    }
+
+    #[test]
+    fn nearest_runner_can_fill_an_empty_cart_ahead_of_two_frontliners() {
+        let mut g = farol_terrace();
+        let cart = g.mission.cart.pos;
+        g.mission.cart.countdown = 0.;
+        let front = data().plants.iter().find(|h| h.id == "cacau").unwrap();
+        g.allies[1] = g.squad_member(front, true, 1);
+        for (z, gap) in g.allies.iter_mut().zip([9., 10., 4.]) {
+            z.pos = cart + Vec3::Z * gap;
+            z.hp = z.hp_max;
+            z.spawn_protection = 0.;
+            z.tactic = Tactic::Capture;
+        }
+        let runner = &g.allies[2];
+        let (_, post) = g.escort_order(runner, None).unwrap();
+        assert!(g.at_cart(post, runner.d.height));
+        g.allies[2].tactic = Tactic::Retreat;
+        let (_, post) = g.escort_order(&g.allies[1], None).unwrap();
+        assert!(!g.at_cart(post, g.allies[1].d.height));
+    }
+
+    #[test]
+    fn runner_enters_the_empty_ring_before_chasing_bait() {
+        let mut g = farol_terrace();
+        g.mission.cart.countdown = 0.;
+        let cart = g.mission.cart.pos;
+        let hero = data().fighters.iter().find(|h| h.id == "marujo").unwrap();
+        let mut guard = g.squad_member(hero, true, 0);
+        guard.hp = guard.hp_max;
+        guard.pos = cart + Vec3::Z * (ESCORT_RADIUS + 0.5);
+        guard.spawn_protection = 0.;
+        let bait = guard.pos + Vec3::Z * 2.;
+        g.allies = vec![guard];
+        for overtime in [false, true] {
+            g.mission.overtime = overtime;
+            let (order, post) = g.escort_order(&g.allies[0], Some(bait)).unwrap();
+            assert_eq!(order, Tactic::Capture);
+            assert!(g.at_cart(post, g.allies[0].d.height));
+        }
     }
 
     #[test]

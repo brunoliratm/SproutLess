@@ -17,9 +17,9 @@ impl Ability {
 
     pub fn key(self) -> usize {
         match self {
-            Self::Power => 7,
-            Self::Dash => 8,
-            Self::Surge => 13,
+            Self::Power => 6,
+            Self::Dash => 7,
+            Self::Surge => 12,
         }
     }
 }
@@ -64,10 +64,10 @@ impl Controls {
         } else if down {
             match i {
                 4 => self.pressed.jump = true,
-                6 => self.pressed.reload = true,
-                9 => self.pressed.next_target = 1,
-                10 => self.pressed.target_move = true,
-                11 => self.shot = true,
+                5 => self.pressed.reload = true,
+                8 => self.pressed.next_target = 1,
+                9 => self.pressed.target_move = true,
+                10 => self.shot = true,
                 _ => {}
             }
         }
@@ -118,11 +118,10 @@ impl Controls {
         i.side = self.keys[3] as i32 as f32 - self.keys[2] as i32 as f32;
         let preview = self.preview().is_some();
         i.cancel_fire |= preview;
-        i.fire = (self.shot || self.left || self.keys[11]) && !i.cancel_fire;
+        i.fire = (self.shot || self.left || self.keys[10]) && !i.cancel_fire;
         i.jump_held = self.keys[4];
-        i.power_alt = self.keys[12] || self.right;
+        i.power_alt = self.keys[11] || self.right;
         i.aim = i.power_alt && !preview;
-        i.sprint = self.keys[5];
         self.shot = false;
         i
     }
@@ -132,7 +131,7 @@ impl Controls {
 mod tests {
     use super::*;
     #[test]
-    fn keyboard_strafe_uses_full_input_and_only_shift_sprints() {
+    fn keyboard_strafe_keeps_normal_speed_with_shift() {
         let mut controls = Controls::default();
         let settings = Settings::default();
         let mut game = broto_sim::Game::new(
@@ -150,20 +149,42 @@ mod tests {
         game.player.yaw = 0.;
         let dt = 1. / 60.;
         controls.key(&settings, Scancode::D, true);
-        for sprint in [false, true] {
-            controls.key(&settings, Scancode::LShift, sprint);
+        for shift in [false, true] {
+            controls.key(&settings, Scancode::LShift, shift);
             for _ in 0..60 {
                 let input = controls.step(dt);
-                assert_eq!((input.side, input.sprint, input.dash), (1., sprint, false));
+                assert_eq!((input.side, input.sprint, input.dash), (1., false, false));
                 game.step(dt, &input);
             }
-            let expected = if sprint { 8.8125 } else { 7.05 };
             assert!(
-                (game.player.velocity.x - expected).abs() < 0.002,
+                (game.player.velocity.x - 7.05).abs() < 0.002,
                 "{:?}",
                 game.player.velocity
             );
         }
+    }
+
+    #[test]
+    fn reload_fire_and_aim_keep_their_default_keys() {
+        let mut controls = Controls::default();
+        let settings = Settings::default();
+        for key in [Scancode::R, Scancode::Return, Scancode::Z] {
+            controls.key(&settings, key, true);
+        }
+        let input = controls.step(0.016);
+        assert!(input.reload && input.fire && input.aim);
+        let held = controls.step(0.016);
+        assert!(!held.reload && held.fire && held.aim);
+    }
+
+    #[test]
+    fn shift_can_be_bound_to_dash() {
+        let mut controls = Controls::default();
+        let mut settings = Settings::default();
+        settings.assign(Ability::Dash.key(), "Left Shift");
+        controls.key(&settings, Scancode::LShift, true);
+        controls.key(&settings, Scancode::LShift, false);
+        assert!(controls.step(0.016).dash);
     }
 
     #[test]

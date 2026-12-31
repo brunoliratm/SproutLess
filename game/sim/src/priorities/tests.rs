@@ -353,6 +353,30 @@ fn practical_lane_avoids_a_blocked_shot_but_still_answers_a_close_threat() {
 }
 
 #[test]
+fn escort_gunner_answers_an_exposed_brawler_only_inside_striking_range() {
+    let mut g = team_arena();
+    g.mode = "escolta".into();
+    g.mission.cart.pos = Vec3::ZERO;
+    let gun = add_bot(&mut g, "geada", false, Vec3::ZERO);
+    let brawler = add_bot(&mut g, "vitoria", true, Vec3::Z * 3.3);
+    let other = add_bot(&mut g, "abacaxi", true, Vec3::new(1.6, 0., 2.));
+    g.bot_mut(other).hp = 1.;
+    let watch = |g: &Game| g.perceive(g.bot(gun), &[other, brawler], 20.).contact;
+    // A closer one-shot elimination still wins the tie on Normal.
+    assert_eq!(watch(&g), Some(other));
+    g.solo_team_level = None;
+    assert_eq!(watch(&g), Some(brawler));
+    g.solo_team_level = Some(1);
+    g.bot_mut(other).hp = g.bot(other).hp_max;
+    assert_eq!(watch(&g), Some(brawler));
+    g.bot_mut(brawler).pos.z = 3.6;
+    assert_eq!(watch(&g), Some(other));
+    g.bot_mut(brawler).pos.z = 3.3;
+    add_bot(&mut g, "marujo", false, Vec3::Z * 1.8);
+    assert_eq!(watch(&g), Some(other));
+}
+
+#[test]
 fn practical_lane_prioritizes_a_visible_contester_not_a_target_behind_cover() {
     for mode in ["dominio", "escolta"] {
         let mut g = team_arena();

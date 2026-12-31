@@ -115,7 +115,7 @@ fn base_spread(h: &Hero, p: &Player) -> f32 {
     let short = h.id == "maquinista";
     let sniper = matches!(h.id.as_str(), "bambu" | "mergulhador" | "arqueiro");
     let bloom = (p.spin - 0.10).max(0.);
-    let moving = p.move_amount * if p.sprint > 0.28 { 1.65 } else { 1. };
+    let moving = p.move_amount;
     let air = if p.grounded { 0. } else { 1. };
     if p.alternate && h.id == "maquinista" {
         let cone = 0.011 - 0.010 * p.aim + 0.01 * moving + 0.031 * air;

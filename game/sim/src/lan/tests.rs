@@ -2011,6 +2011,30 @@ fn lan_parity_raised_platform_and_jump_in_both_views() {
 }
 
 #[test]
+fn legacy_guest_cannot_sprint_in_a_new_session() {
+    let travel = |sprint| {
+        let mut g = pair("defesa", true);
+        let mut client = replica(&g);
+        let slot = expose(&mut g);
+        let input = Input {
+            forward: 1.,
+            sprint,
+            ..Default::default()
+        };
+        for _ in 0..30 {
+            g.step_lan(1. / 60., &Input::default(), &input);
+        }
+        check_frame(&mut g, &mut client);
+        assert_eq!(client.player.sprint, 0.);
+        assert_eq!(g.bot(slot).running, 0.);
+        client.player.pos
+    };
+    let regular = travel(false);
+    assert!(flat(regular).length() > 0.5);
+    assert_eq!(travel(true), regular);
+}
+
+#[test]
 fn lan_parity_remote_steps_have_one_source() {
     let mut g = pair("defesa", true);
     let slot = expose(&mut g);
