@@ -9,15 +9,17 @@
         "summary": "Vista a Naná de exploradora ou o Doca de viking. Cada um dos 30 personagens tem o visual original, uma nova combinação de cores e um figurino próprio.",
         "added": [
           "Abra Jogar → Personagem → Visuais. Clique no visual que quiser usar. Arraste o personagem para girá-lo e segure C para ver o Surto. O jogo salva a escolha de cada personagem. Todos os visuais mantêm a mesma velocidade, o mesmo dano e a mesma área de acerto.",
-          "Em rede local, duas pessoas podem jogar com o mesmo personagem e usar visuais diferentes. Todos na sala devem usar a mesma compilação da 1.7.0. Se você fez o download direto antes destas correções, baixe o jogo novamente.",
+          "Em rede local, duas pessoas podem jogar com o mesmo personagem e usar visuais diferentes. Instale a revisão mais recente em todos os PCs da sala, mesmo que o menu já mostre 1.7.0.",
           "Os mirantes têm um muro baixo voltado para o objetivo. Use a ponta mais alta para se proteger ou desça pelo outro lado para voltar ao caminho principal."
         ],
         "changed": [
-          "Na Escolta, os bots podem se dividir para cobrir os dois lados de uma curva. Se um bot estiver sozinho na carga, ele espera um aliado chegar antes de sair.",
+          "Na Escolta, se um zumbi empurra a carga sozinho, outro pode ajudar quando o primeiro fica com menos de 72% de vida ou uma planta entra na disputa.",
+          "O Shift deixou de acelerar o personagem, e os bots de equipe perderam a aceleração temporária. Para se esquivar, use o Impulso com E na direção do movimento.",
+          "O placar da Escolta, a barra de vida e o nome do local agora aparecem sem os painéis escuros ao fundo.",
           "Quando um aliado recupera vida ou ganha escudo, o efeito aparece junto a ele. Fica mais fácil ver quem recebeu ajuda em meio aos disparos."
         ],
         "fixed": [
-          "O WASD voltou à velocidade da 1.6.1. O Shift esquerdo agora aumenta a velocidade em 25%, em vez de 48%. O Doca anda a 7,05 m/s e corre a 8,81 m/s. As passadas acompanham o movimento, inclusive para os lados.",
+          "O WASD voltou à velocidade da 1.6.1. O Doca anda a 7,05 m/s. As passadas acompanham o movimento, inclusive para os lados.",
           "Ao mirar com o botão direito, as armas da Lira e da Íria apontam na direção dos disparos.",
           "Em primeira pessoa, as folhas do Pipô Xerife continuam ligadas à base, e as pétalas da Carmela abrem entre as bananas sem atravessar a casca.",
           "Os cartões de melhoria entre ondas têm fundo uniforme. Surto acelerado usa o mesmo raio lilás da barra de habilidades.",
@@ -29,15 +31,17 @@
         "summary": "Dress Naná as an explorer or Doca as a Viking. Each of the 30 characters has an original look, a new color scheme and a costume.",
         "added": [
           "Open Play → Character → Skins. Click a skin to equip it. Drag to rotate the character and hold C to preview Surge. The game remembers your choice for each character. All three skins keep that character’s speed, damage and hitbox.",
-          "Two players in a LAN match can pick the same character and wear different skins. Everyone in the room should use the same 1.7.0 build. If you downloaded the game directly before these fixes, download it again.",
+          "Two players in a LAN match can pick the same character and wear different skins. Install the latest build on every PC in the room, even if the menu already shows 1.7.0.",
           "Hilltop lookouts have a low wall facing the objective. Take cover behind the high end or head down the other side to rejoin the main path."
         ],
         "changed": [
-          "In Escort, bots can split up to cover both sides of a bend. A bot holding the payload alone waits for a teammate to arrive before leaving.",
+          "In Escort, a second zombie can help a lone pusher when the first drops below 72% health or a plant contests the payload.",
+          "Shift no longer makes you sprint. Team bots also lost their temporary speed boost. Press E while moving to dash in that direction.",
+          "We removed the dark panels behind the Escort scoreboard, health bar and location name.",
           "Healing and shield effects now appear around the teammate who receives them, so you can see who got help in a firefight."
         ],
         "fixed": [
-          "WASD movement is back to its 1.6.1 speed. Holding Left Shift now boosts speed by 25%, down from 48%. Doca walks at 7.05 m/s and sprints at 8.81 m/s. Footsteps match the distance traveled, even when strafing.",
+          "WASD movement is back to its 1.6.1 speed. Doca walks at 7.05 m/s. Footsteps match the distance traveled, even when strafing.",
           "When you hold right-click to aim, Lira and Íria point their weapons along the path of their shots.",
           "In first person, Sheriff Pipô’s leaves stay attached, and Carmela’s petals open between the bananas without clipping through the peel.",
           "Upgrade cards between waves now have a solid background. Faster Surge uses the same lilac lightning bolt as the ability bar.",
@@ -48,16 +52,18 @@
         "title": "Tres aspectos para cada personaje",
         "summary": "Viste a Naná de exploradora o a Doca de vikingo. Cada uno de los 30 personajes tiene su aspecto original, una nueva combinación de colores y un traje propio.",
         "added": [
-          "Abre Jugar → Personaje → Aspectos. Haz clic en el aspecto que quieras usar. Arrastra al personaje para girarlo y mantén pulsada la tecla C para ver el Impulso supremo. El juego guarda tu elección para cada personaje. Los tres aspectos mantienen la velocidad, el daño y el zona de impacto del personaje.",
-          "En red local, dos jugadores pueden elegir el mismo personaje y usar aspectos distintos. Todos en la sala deben usar la misma compilación de la versión 1.7.0. Si descargaste el juego directamente antes de estas correcciones, vuelve a descargarlo.",
+          "Abre Jugar → Personaje → Aspectos. Haz clic en el aspecto que quieras usar. Arrastra al personaje para girarlo y mantén pulsada la tecla C para ver el Impulso supremo. El juego guarda tu elección para cada personaje. Los tres aspectos mantienen la velocidad, el daño y la zona de impacto del personaje.",
+          "En red local, dos jugadores pueden elegir el mismo personaje y usar aspectos distintos. Instala la última revisión en todos los equipos de la sala, aunque el menú ya muestre la versión 1.7.0.",
           "Los miradores tienen un muro bajo orientado hacia el objetivo. Cúbrete en el extremo más alto o baja por el otro lado para volver al camino principal."
         ],
         "changed": [
-          "En Escolta, los bots pueden dividirse para cubrir ambos lados de una curva. Si un bot está solo junto a la carga, espera a que llegue un compañero antes de irse.",
+          "En Escolta, un segundo zombi puede ayudar al que empuja la carga solo si su salud baja del 72% o una planta disputa la carga.",
+          "Mayús ya no sirve para correr. Los bots de equipo también pierden el aumento temporal de velocidad. Pulsa E mientras te mueves para esquivar en esa dirección.",
+          "Se han retirado los fondos oscuros del marcador de Escolta, la barra de vida y el nombre del lugar.",
           "Los efectos de curación y escudo aparecen alrededor del aliado que los recibe. Así es más fácil ver a quién has ayudado en pleno combate."
         ],
         "fixed": [
-          "El movimiento con WASD recupera la velocidad de la versión 1.6.1. La tecla Mayús izquierda ahora aumenta la velocidad un 25% en lugar de un 48%. Doca camina a 7,05 m/s y corre a 8,81 m/s. Los pasos se ajustan a la distancia recorrida, incluso al moverse de lado.",
+          "El movimiento con WASD recupera la velocidad de la versión 1.6.1. Doca camina a 7,05 m/s. Los pasos se ajustan a la distancia recorrida, incluso al moverse de lado.",
           "Al mantener pulsado el botón derecho para apuntar, las armas de Lira e Íria se orientan en la dirección de los disparos.",
           "En primera persona, las hojas de Pipô con el aspecto de Sheriff se mantienen unidas al tallo. Los pétalos de Carmela se abren entre los plátanos sin atravesar la cáscara.",
           "Las tarjetas de mejora entre oleadas tienen un fondo uniforme. Impulso supremo acelerado usa el mismo rayo lila que la barra de habilidades.",
